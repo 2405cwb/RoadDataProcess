@@ -1,5 +1,9 @@
 #include "hn2d3dPixBaseWidget.h"
 #include <QEvent>
+#include "../hnConfigService/HnXRSettings.h"
+#include <QDir>
+#include "../hnQtCommon/MyCommonMethods.h"
+#include "../TunnelViewerSDK/include/ViewPerformanceRecorder.h"
 #include <QTimer>
 #include <QScrollBar>
 #include <QCoreApplication>
@@ -100,6 +104,11 @@ hn2d3dPixBaseWidget::~hn2d3dPixBaseWidget()
 	m_sdkImageView = nullptr;
 }
 
+void hn2d3dPixBaseWidget::setSdkThumbnailPreviewEnabled(bool enabled)
+{
+	if (m_sdkImageView) m_sdkImageView->setThumbnailPreviewEnabled(enabled);
+}
+
 void hn2d3dPixBaseWidget::ensureSdkImageView()
 {
 	if (m_sdkImageView && m_sdkImageController)
@@ -109,8 +118,13 @@ void hn2d3dPixBaseWidget::ensureSdkImageView()
 
 	setSkipLegacyImagePaint(true);
 	m_sdkImageView = new TiledGraphicsView(this);
+	m_sdkImageView->setThumbnailPreviewEnabled(HnXRSettings::getInstance()->useThumbnailPreview());
 	m_sdkImageView->setObjectName(QStringLiteral("sdkImageView"));
 	m_sdkImageView->setKeyboardNavigationEnabled(true);
+	m_sdkImageView->setNavigationHighResolutionGuard([this]()
+	{
+		return m_workMode != WorkMode::NO_MODE || m_isDrawingDisease || m_isContinuousDiseaseDrawing;
+	});
 	m_sdkImageView->setSingleFrameNavigationEnabled(m_singleFrameNavigationEnabled);
 	m_sdkImageView->setFocusPolicy(Qt::StrongFocus);
 	m_sdkImageView->setMouseTracking(true);
@@ -177,6 +191,7 @@ void hn2d3dPixBaseWidget::ensureSdkImageView()
 		}
 
 		const double encoderMile = sdkAnchorToEncoderMile(anchor);
+        prefetchEncoderMiles(QVector<double>());
 		syncLegacyBrowseStateFromEncoderMile(encoderMile);
 		emit signal_sdkUserBottomEncoderMileChanged(encoderMile);
 		scheduleSdkDiseaseRefresh();
@@ -263,6 +278,10 @@ void hn2d3dPixBaseWidget::loadSdkVerticalImageSequence(const QStringList& pixNam
 
 	ensureSdkImageView();
 	clearSdkLittleFrameRenderCache();
+    m_sdkImageView->beginPerformanceRecording(
+        QDir(MyCommonMethods::GetUserPath()).filePath(QStringLiteral("view-performance")),
+        m_widgetType == WIDGET_3D ? QStringLiteral("3D") : QStringLiteral("2D"),
+        QFileInfo(pixNames.first()).absolutePath());
 	m_sdkDiseaseRenderFingerprints.clear();
 	m_sdkDiseaseGraphicsLayer.clearAll();
 	m_sdkImageController->setSourceFactory(new WholeImageSourceFactory(LayoutOrientation::VerticalReverse, 50, 0, m_isHMirrored, m_isVMirrored));
@@ -270,6 +289,8 @@ void hn2d3dPixBaseWidget::loadSdkVerticalImageSequence(const QStringList& pixNam
 
 	SequenceLoadOptions sequenceOptions;
 	sequenceOptions.knownFrameSize = QSize(m_pixWidth, m_pixHeight);
+    sequenceOptions.decodedCacheBytes = 512LL * 1024LL * 1024LL;
+    sequenceOptions.prefetchForwardScreens = 2;
 	if (!m_sdkImageController->loadImages(pixNames, sequenceOptions))
 	{
 		qWarning().noquote() << "[HN_SDK_IMAGE_LOAD_FAIL]"
@@ -780,6 +801,13 @@ bool hn2d3dPixBaseWidget::resolveSdkImageName(const QString& sdkImageName, QStri
 	}
 
 	const QFileInfo sdkInfo(sdkImageName);
+	const int cachedIdx = m_sdkResolvedImageIndices.value(sdkImageName, -1);
+	if (cachedIdx > 0 && m_pixNameMap.contains(cachedIdx))
+	{
+		projectImageName = m_pixNameMap.value(cachedIdx);
+		if (frameIdx) *frameIdx = cachedIdx;
+		return true;
+	}
 	const QString sdkFileName = sdkInfo.fileName();
 	const QString sdkBaseName = sdkInfo.completeBaseName();
 
@@ -795,6 +823,9 @@ bool hn2d3dPixBaseWidget::resolveSdkImageName(const QString& sdkImageName, QStri
 			candidate.contains(sdkImageName))
 		{
 			projectImageName = candidate;
+			// 同一张图的病害顶点复用名称解析，避免每个顶点扫描整套影像。
+			if (m_sdkResolvedImageIndices.size() >= 512) m_sdkResolvedImageIndices.clear();
+			m_sdkResolvedImageIndices.insert(sdkImageName, it.key());
 			if (frameIdx) *frameIdx = it.key();
 			return true;
 		}
@@ -2388,6 +2419,8 @@ bool hn2d3dPixBaseWidget::centerSdkDiseaseInView(int diseaseId)
 
 bool hn2d3dPixBaseWidget::centerSdkDiseaseInView(const hnRoadDiseaseInfo& disease)
 {
+    if (!m_sdkBrowseActive) return false;
+    ViewPerformanceScope performanceScope(sdkPerformanceRecorder(), QStringLiteral("disease_center"));
 	if (!m_sdkImageView)
 	{
 		return false;
@@ -2397,7 +2430,7 @@ bool hn2d3dPixBaseWidget::centerSdkDiseaseInView(const hnRoadDiseaseInfo& diseas
 	const hnRoadDiseaseInfo selectedDisease = disease;
 	hnBrowsePixWidget::setSelectedDiseaseId(selectedDisease.nID);
 	m_selectedSdkDiseaseKey = sdkDiseaseKey(selectedDisease);
-	refreshSdkDiseaseItems();
+	if (!m_sdkDiseaseGraphicsLayer.containsDisease(m_selectedSdkDiseaseKey)) refreshSdkDiseaseItems();
 	m_sdkDiseaseGraphicsLayer.setSelectedDiseaseKey(m_selectedSdkDiseaseKey);
 
 	QRectF rect;
@@ -2413,21 +2446,19 @@ bool hn2d3dPixBaseWidget::centerSdkDiseaseInView(const hnRoadDiseaseInfo& diseas
 	}
 
 	m_sdkImageView->centerOn(rect.center());
+    m_sdkImageView->updateVisibleTiles();
 	refreshStatusInfoFromSdkCurrentMouseOrAnchor(m_sdkImageView->currentBottomAnchor());
 	if (m_sdkImageView->viewport())
 	{
 		m_sdkImageView->viewport()->update();
 	}
-	QTimer::singleShot(0, this, [this]()
-	{
-		refreshSdkDiseaseItems();
-		refreshSdkViewState();
-	});
+	scheduleSdkDiseaseRefresh();
 	return true;
 }
 
 void hn2d3dPixBaseWidget::clearSdkView()
 {
+    m_sdkDiseaseRefreshGate.reset();
 	clearContinuousDiseaseDrawing();
 	m_selectedSdkDiseaseKey.clear();
 	hnBrowsePixWidget::setSelectedDiseaseId(-1);
@@ -2532,6 +2563,12 @@ QPainterPath hn2d3dPixBaseWidget::sdkDiseaseScenePath(const hnRoadDiseaseInfo& d
 
 bool hn2d3dPixBaseWidget::shouldRenderSdkDisease(const hnRoadDiseaseInfo& disease) const
 {
+	// 景观自定义病害的 DrawType 可为 10，必须先按病害类别隔离。
+	// 同步选中、补绘等绕过范围查询的入口也不能把它画到路面。
+	if (disease.ndiseaseType != 0)
+	{
+		return false;
+	}
 	if (m_frameMode == FrameMode::BIG_FRAME)
 	{
 		return disease.nDrawType == 0;
@@ -2761,6 +2798,7 @@ void hn2d3dPixBaseWidget::cacheSdkLittleFrameScenePath(const hnRoadDiseaseInfo& 
 
 void hn2d3dPixBaseWidget::clearSdkLittleFrameRenderCache()
 {
+	m_sdkResolvedImageIndices.clear();
 	m_sdkLittleFrameRenderCache.clear();
 	m_sdkLittleFrameRenderCacheOrder.clear();
 	m_currentSdkLittleFrameHoverKey.clear();
@@ -2818,8 +2856,9 @@ void hn2d3dPixBaseWidget::updateSdkLittleFrameDeleteHover(const QPoint& viewport
 	}
 }
 
-void hn2d3dPixBaseWidget::addSdkDiseaseItem(const hnRoadDiseaseInfo& disease)
+void hn2d3dPixBaseWidget::addSdkDiseaseItem(const hnRoadDiseaseInfo& disease, const QPainterPath* preparedPath)
 {
+    ViewPerformanceScope performanceScope(sdkPerformanceRecorder(), QStringLiteral("disease_graphics_create"));
 	if (!m_sdkImageView || !shouldRenderSdkDisease(disease))
 	{
 		return;
@@ -2851,7 +2890,7 @@ void hn2d3dPixBaseWidget::addSdkDiseaseItem(const hnRoadDiseaseInfo& disease)
 		color = m_diseaseDrawStyle.mergedRectColor;
 	}
 
-	const QPainterPath diseasePath = sdkDiseaseScenePath(disease);
+	const QPainterPath diseasePath = preparedPath ? *preparedPath : sdkDiseaseScenePath(disease);
 	if (disease.nDrawType == 3)
 	{
 		if (diseasePath.elementCount() >= 2)
@@ -2937,18 +2976,23 @@ void hn2d3dPixBaseWidget::ensureSdkDiseaseItemVisible(const hnRoadDiseaseInfo& d
 }
 void hn2d3dPixBaseWidget::scheduleSdkDiseaseRefresh()
 {
+    if (!m_sdkBrowseActive) return;
 	if (!m_sdkImageView || m_sdkImageView->contentMode() != ContentMode::VirtualSequence || !m_sdkDiseaseRefreshTimer)
 	{
 		refreshSdkDiseaseItems();
 		return;
 	}
-	m_sdkDiseaseRefreshTimer->start(60);
+    if (isSdkNavigationPreviewActive())
+    {
+        if (!m_sdkDiseaseRefreshTimer->isActive())
+            m_sdkDiseaseRefreshTimer->start(m_sdkDiseaseRefreshGate.delayMs());
+        return;
+    }
+	m_sdkDiseaseRefreshTimer->start(m_sdkDiseaseRefreshGate.wasDragging() ? 0 : 60);
 }
 
-QByteArray hn2d3dPixBaseWidget::sdkDiseaseRenderFingerprint(const hnRoadDiseaseInfo& disease)
+QByteArray hn2d3dPixBaseWidget::sdkDiseaseRenderFingerprint(const hnRoadDiseaseInfo& disease, const QPainterPath& path)
 {
-	QPainterPath path;
-	path = sdkDiseaseScenePath(disease);
 	QByteArray bytes;
 	QDataStream stream(&bytes, QIODevice::WriteOnly);
 	stream.setVersion(QDataStream::Qt_5_8);
@@ -2972,6 +3016,8 @@ QByteArray hn2d3dPixBaseWidget::sdkDiseaseRenderFingerprint(const hnRoadDiseaseI
 
 void hn2d3dPixBaseWidget::refreshSdkDiseaseItems()
 {
+    if (!m_sdkBrowseActive) return;
+    ViewPerformanceScope performanceScope(sdkPerformanceRecorder(), QStringLiteral("disease_refresh"));
 	if (!m_sdkImageView || !hnDataManager::getDataManager()->isOpenProject())
 	{
 		m_currentWidgetDiseases.clear();
@@ -2983,6 +3029,13 @@ void hn2d3dPixBaseWidget::refreshSdkDiseaseItems()
 		return;
 	}
 
+	// 连续拖动时也定期更新病害，重复请求不能推迟既定刷新时间。
+	if (!m_sdkDiseaseRefreshGate.allowRefresh(isSdkNavigationPreviewActive()))
+	{
+		if (m_sdkDiseaseRefreshTimer && !m_sdkDiseaseRefreshTimer->isActive())
+            m_sdkDiseaseRefreshTimer->start(m_sdkDiseaseRefreshGate.delayMs());
+		return;
+	}
 	QRectF visibleSceneRect;
 	if (m_sdkImageView->viewport())
 	{
@@ -2996,7 +3049,10 @@ void hn2d3dPixBaseWidget::refreshSdkDiseaseItems()
 		m_sdkDiseaseGraphicsLayer.clearLabelPlacementContext();
 	}
 
-	refreshSdkMaterialMarks();
+    {
+        ViewPerformanceScope materialScope(sdkPerformanceRecorder(), QStringLiteral("material_marks"));
+        refreshSdkMaterialMarks();
+    }
 	QVector<hnRoadDiseaseInfo> diseases;
 	if (m_sdkImageView->contentMode() != ContentMode::VirtualSequence)
 	{
@@ -3016,7 +3072,10 @@ void hn2d3dPixBaseWidget::refreshSdkDiseaseItems()
 	const double visibleSpan = qMax(m_imageDistanceMeters, visibleEnd - visibleBegin);
 	const double queryBegin = qMax(0.0, visibleBegin - visibleSpan);
 	const double queryEnd = visibleEnd + visibleSpan;
-	hnDataManager::getDataManager()->getDiseaseService()->getRoadDiseasesInRange(queryBegin, queryEnd, diseases);
+    {
+        ViewPerformanceScope queryScope(sdkPerformanceRecorder(), QStringLiteral("disease_query"));
+        hnDataManager::getDataManager()->getDiseaseService()->getRoadDiseasesInRange(queryBegin, queryEnd, diseases);
+    }
 	m_currentWidgetDiseases = diseases.toStdVector();
 
 	QSet<QString> incomingKeys;
@@ -3025,12 +3084,17 @@ void hn2d3dPixBaseWidget::refreshSdkDiseaseItems()
 		const QString key = sdkDiseaseKey(disease);
 		if (key.isEmpty() || !shouldRenderSdkDisease(disease)) continue;
 		incomingKeys.insert(key);
-		const QByteArray fingerprint = sdkDiseaseRenderFingerprint(disease);
+        QPainterPath path;
+        {
+            ViewPerformanceScope geometryScope(sdkPerformanceRecorder(), QStringLiteral("disease_geometry"));
+            path = sdkDiseaseScenePath(disease);
+        }
+		const QByteArray fingerprint = sdkDiseaseRenderFingerprint(disease, path);
 		if (!m_sdkDiseaseGraphicsLayer.containsDisease(key)
 			|| m_sdkDiseaseRenderFingerprints.value(key) != fingerprint)
 		{
 			m_sdkDiseaseGraphicsLayer.removeDisease(key);
-			addSdkDiseaseItem(disease);
+			addSdkDiseaseItem(disease, &path);
 			m_sdkDiseaseRenderFingerprints.insert(key, fingerprint);
 		}
 	}
@@ -3358,6 +3422,8 @@ void hn2d3dPixBaseWidget::keyPressEvent(QKeyEvent * event)
 
 void hn2d3dPixBaseWidget::refreshSdkViewState()
 {
+    if (!m_sdkBrowseActive) return;
+    ViewPerformanceScope performanceScope(sdkPerformanceRecorder(), QStringLiteral("view_state_refresh"));
     if (!m_sdkImageView)
     {
         return;
@@ -3370,10 +3436,6 @@ void hn2d3dPixBaseWidget::refreshSdkViewState()
         refreshStatusInfoFromSdkCurrentMouseOrAnchor(anchor);
     }
     updateSdkDiseaseOverlay();
-    if (m_sdkImageView->scene())
-    {
-        m_sdkImageView->scene()->update();
-    }
     if (m_sdkImageView->viewport())
     {
         m_sdkImageView->viewport()->update();
@@ -3403,6 +3465,7 @@ void hn2d3dPixBaseWidget::refreshSdkDiseaseLayer()
 
 void hn2d3dPixBaseWidget::centerOnEncoderMile(double encoderMile)
 {
+    if (!m_sdkBrowseActive) return;
 	setSdkCenterEncoderMile(qMax(0.0, encoderMile));
 	if (m_sdkImageView)
 	{
@@ -3428,18 +3491,105 @@ void hn2d3dPixBaseWidget::centerOnEncoderMile(double encoderMile)
 		refreshSdkViewState();
 	});
 }
+void hn2d3dPixBaseWidget::prefetchEncoderMiles(const QVector<double>& miles)
+{
+    if (!m_sdkBrowseActive) return;
+    if (!m_sdkImageView || m_imageDistanceMeters <= 0.0) return;
+    QStringList names;
+    for (double mile : miles)
+    {
+        if (!qIsFinite(mile) || mile < 0.0) continue;
+        const int index = qFloor(mile / m_imageDistanceMeters);
+        const QString center = m_pixNameMap.value(index + 1);
+        if (!center.isEmpty() && !names.contains(center)) names.append(center);
+    }
+    // 所有病害目标的中心帧先入队，再补跨图边界，避免第一处邻图占满预算。
+    for (double mile : miles)
+    {
+        if (!qIsFinite(mile) || mile < 0.0) continue;
+        const int index = qFloor(mile / m_imageDistanceMeters);
+        const int offsets[] = { -1, 1 };
+        for (int offset : offsets)
+        {
+            const QString name = m_pixNameMap.value(index + offset + 1);
+            if (!name.isEmpty() && !names.contains(name)) names.append(name);
+        }
+    }
+    m_sdkImageView->setSequencePrefetchTargets(names);
+}
+
+bool hn2d3dPixBaseWidget::isSdkScrollbarDragging() const
+{
+    return m_sdkImageView && m_sdkImageView->isScrollbarDragging();
+}
+
+bool hn2d3dPixBaseWidget::isSdkNavigationPreviewActive() const
+{
+    return m_sdkImageView && m_sdkImageView->isNavigationPreviewActive();
+}
+
+ViewPerformanceRecorder* hn2d3dPixBaseWidget::sdkPerformanceRecorder() const
+{
+    return m_sdkImageView ? m_sdkImageView->performanceRecorder() : nullptr;
+}
+
+QString hn2d3dPixBaseWidget::takeSdkPerformanceStatus(QString* detail)
+{
+    double fps = 0.0;
+    double paintMs = 0.0;
+    qint64 hdMs = -1;
+    int pending = 0;
+    qint64 waitingMs = 0;
+    if (m_sdkImageView)
+        m_sdkImageView->takeSequencePerformance(fps, paintMs, hdMs, pending, waitingMs);
+    const QString hd = hdMs < 0 ? QStringLiteral("--") : QString::number(hdMs);
+    if (detail)
+        *detail = QStringLiteral("实际重绘：%1 FPS；平均绘制：%2 ms；最近高清请求到就绪：%3 ms；可见高清等待：%4 张 / %5 ms")
+            .arg(fps, 0, 'f', 1).arg(paintMs, 0, 'f', 1).arg(hd).arg(pending).arg(waitingMs);
+    if (detail && sdkPerformanceRecorder())
+        *detail += QStringLiteral("\n性能报告：%1").arg(sdkPerformanceRecorder()->path());
+    return pending > 0
+        ? QStringLiteral("%1 FPS / 等图 %2 ms").arg(fps, 0, 'f', 1).arg(waitingMs)
+        : QStringLiteral("%1 FPS / 高清 %2 ms").arg(fps, 0, 'f', 1).arg(hd);
+}
+
+void hn2d3dPixBaseWidget::setSdkLinkedNavigationPreview(bool active)
+{
+    if (!m_sdkImageView) return;
+    const bool wasPreview = m_sdkImageView->isNavigationPreviewActive();
+    m_sdkImageView->setNavigationPreviewActive(active);
+    if (wasPreview && !active && m_sdkDiseaseRefreshTimer) m_sdkDiseaseRefreshTimer->start(0);
+}
+
+void hn2d3dPixBaseWidget::setSdkBrowseActive(bool active)
+{
+    if (m_sdkBrowseActive == active) return;
+    m_sdkBrowseActive = active;
+    if (!active && m_sdkDiseaseRefreshTimer) m_sdkDiseaseRefreshTimer->stop();
+    if (!active && m_sdkInspectionRefreshTimer) m_sdkInspectionRefreshTimer->stop();
+    if (m_sdkImageView) m_sdkImageView->setBrowseSuspended(!active);
+    if (active) scheduleSdkDiseaseRefresh();
+}
+
 void hn2d3dPixBaseWidget::scrollBottomToEncoderMile(double encoderMile)
 {
+    if (!m_sdkBrowseActive) return;
+    ViewPerformanceScope performanceScope(sdkPerformanceRecorder(), QStringLiteral("mile_jump"));
     setSdkBottomEncoderMile(encoderMile);
     syncLegacyBrowseStateFromEncoderMile(encoderMile);
     // 程序定位后立即重建正式病害层，避免等待下一次滚动信号才显示当前视口数据库病害。
-    refreshSdkDiseaseItems();
-    refreshSdkViewState();
-    QTimer::singleShot(0, this, [this]()
+    if (isSdkNavigationPreviewActive())
+    {
+        // 联动槽只移动位置，病害更新交给计时器，不能占住鼠标拖动事件。
+        scheduleSdkDiseaseRefresh();
+    }
+    else
     {
         refreshSdkDiseaseItems();
-        refreshSdkViewState();
-    });
+    }
+    refreshSdkViewState();
+    // 定位已经完成，不再排队重复刷新；后续实际滚动仍由浏览定时器处理。
+    if (m_sdkDiseaseRefreshTimer && (!m_sdkImageView || !m_sdkImageView->isNavigationPreviewActive())) m_sdkDiseaseRefreshTimer->stop();
 }
 
 double hn2d3dPixBaseWidget::currentBottomEncoderMile() const

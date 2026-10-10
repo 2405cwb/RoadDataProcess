@@ -199,7 +199,8 @@ bool hnDiseaseImportRules::meetsRuralDiseaseAreaRequirement(
 	return area >= 20.0;
 }
 
-hn2dDiseaseExchangeService::Result hn2dDiseaseExchangeService::replaceDiseases(const std::function<bool()>& cancelled)
+hn2dDiseaseExchangeService::Result hn2dDiseaseExchangeService::replaceDiseases(const std::function<bool()>& cancelled,
+	const std::function<void(int, int, const QString&)>& progress)
 {
 	Result result;
 	if (!m_project || !m_project->get2DProject() || !m_project->getDB() || !m_project->getDB()->isOpen())
@@ -212,6 +213,7 @@ hn2dDiseaseExchangeService::Result hn2dDiseaseExchangeService::replaceDiseases(c
 	{
 		result.error = QStringLiteral("绘制模式或二维图像比例无效。"); return result;
 	}
+	if (progress) progress(0, 0, QStringLiteral("正在建立图片映射…"));
 	const QString root = QDir(m_project->get2DProPath()).filePath(QStringLiteral("RoadImg/Camera0"));
 	const QVector<ImageRef> images = roadImages();
 	if (!QDir(root).exists() || images.isEmpty())
@@ -224,10 +226,12 @@ hn2dDiseaseExchangeService::Result hn2dDiseaseExchangeService::replaceDiseases(c
 		sourceImages.insert(normalizedPath(image.imagePath + suffix).toLower(), image);
 	QMap<QString, QVector<hnRoadDiseaseInfo>> diseases;
 	QDirIterator files(root, QStringList() << (QStringLiteral("*.jpg") + suffix), QDir::Files, QDirIterator::Subdirectories);
+	int readFiles = 0;
 	while (files.hasNext())
 	{
 		if (cancelled && cancelled()) { result.stopped = true; return result; }
 		const QString path = files.next();
+		if (progress) progress(0, 0, QStringLiteral("读取路面文本（第 %1 个文件）：%2").arg(++readFiles).arg(path));
 		const QString key = normalizedPath(path).toLower();
 		if (!sourceImages.contains(key))
 		{
@@ -240,6 +244,8 @@ hn2dDiseaseExchangeService::Result hn2dDiseaseExchangeService::replaceDiseases(c
 		}
 		QTextStream stream(&file); stream.setCodec("UTF-8");
 		int lineNumber = 0;
+		int unmatched = 0;
+		int belowArea = 0;
 		while (!stream.atEnd())
 		{
 			const QString line = stream.readLine(); ++lineNumber;
@@ -248,7 +254,9 @@ hn2dDiseaseExchangeService::Result hn2dDiseaseExchangeService::replaceDiseases(c
 			hnRoadDiseaseInfo disease;
 			if (!parseRoadLine(line, sourceImages.value(key), disease, result.error))
 			{
-				// 二维允许混合规范；无法识别或不匹配当前绘制配置的文本静默跳过。
+				// 二维允许混合规范；跳过不匹配记录，并按文件汇总原因。
+				++result.skippedCount;
+				++unmatched;
 				result.error.clear();
 				continue;
 			}
@@ -256,15 +264,24 @@ hn2dDiseaseExchangeService::Result hn2dDiseaseExchangeService::replaceDiseases(c
 				QByteArray(disease.strDiseaseTableName), disease.dArea))
 			{
 				++result.skippedCount;
+				++belowArea;
 				continue;
 			}
 			diseases[QString::fromLocal8Bit(disease.strDiseaseTableName)].append(disease);
 			++result.roadCount;
 		}
+		if (unmatched > 0 || belowArea > 0)
+			result.warnings << QStringLiteral("%1：格式无法识别或与当前规范/绘制配置不匹配 %2 条；农村公路松散/露骨不足 20㎡ %3 条。").arg(path).arg(unmatched).arg(belowArea);
 		if (file.error() != QFile::NoError) { result.error = QStringLiteral("读取病害文件失败：%1").arg(path); return result; }
 	}
-	loadStreetChannel(streetImages(0), 0, diseases, result);
-	loadStreetChannel(streetImages(1), 1, diseases, result);
+	if (progress) progress(0, 0, QStringLiteral("正在读取左侧景观病害…"));
+	if (cancelled && cancelled()) { result.stopped = true; return result; }
+	loadStreetChannel(streetImages(0), 0, diseases, result, cancelled, progress);
+	if (result.stopped || !result.error.isEmpty()) return result;
+	if (progress) progress(0, 0, QStringLiteral("正在读取右侧景观病害…"));
+	if (cancelled && cancelled()) { result.stopped = true; return result; }
+	loadStreetChannel(streetImages(1), 1, diseases, result, cancelled, progress);
+	if (result.stopped) return result;
 	// 不匹配规范的景观记录仅跳过；文件读取失败仍阻止覆盖，避免丢失原病害。
 	if (!result.error.isEmpty()) return result;
 	if (cancelled && cancelled()) { result.stopped = true; return result; }
@@ -275,10 +292,13 @@ hn2dDiseaseExchangeService::Result hn2dDiseaseExchangeService::replaceDiseases(c
 	}
 	result.backupPath = QString::fromLocal8Bit(db->getDBPath()) + QStringLiteral(".before-2d-import-") +
 		QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMddHHmmsszzz")) + QUuid::createUuid().toString() + QStringLiteral(".db");
+	if (progress) progress(0, 0, QStringLiteral("正在备份成果库：%1").arg(result.backupPath));
+	if (cancelled && cancelled()) { result.stopped = true; return result; }
 	if (!db->backupDatabase(result.backupPath))
 	{
 		result.error = QStringLiteral("成果库备份失败，未修改病害：%1").arg(result.backupPath); return result;
 	}
+	if (cancelled && cancelled()) { result.stopped = true; return result; }
 	if (!db->executeDB("BEGIN IMMEDIATE"))
 	{
 		result.error = QStringLiteral("无法启动病害覆盖事务。"); return result;
@@ -286,6 +306,7 @@ hn2dDiseaseExchangeService::Result hn2dDiseaseExchangeService::replaceDiseases(c
 	bool ok = true;
 	try
 	{
+		if (progress) progress(0, 0, QStringLiteral("正在清理旧病害（事务内）…"));
 		// 清理所有病害表，包括旧版本按错误材质写入的同名记录。
 		const vector<string> tables = db->getDiseaseTable()->GetAllDiseaseTableNames();
 		for (const string& table : tables)
@@ -294,16 +315,22 @@ hn2dDiseaseExchangeService::Result hn2dDiseaseExchangeService::replaceDiseases(c
 			if (!QRegularExpression(QStringLiteral("^[A-Za-z][A-Za-z0-9_]*$")).match(name).hasMatch() ||
 				!db->executeDB(QStringLiteral("DELETE FROM [%1]").arg(name).toLocal8Bit().constData())) { ok = false; break; }
 		}
+		int written = 0;
+		const int total = result.roadCount + result.streetCount;
 		for (auto it = diseases.begin(); ok && it != diseases.end(); ++it)
 		{
 			int id = 1;
 			for (hnRoadDiseaseInfo& disease : it.value())
 			{
+				if (progress && written % 32 == 0)
+					progress(written, total, QStringLiteral("正在写入病害：%1 / %2 条；数据表 %3").arg(written).arg(total).arg(it.key()));
 				if (cancelled && cancelled()) { result.stopped = true; ok = false; break; }
 				disease.nID = id++;
 				if (!db->getDiseaseTable()->writeSingleDatas_Service(setting, disease)) { ok = false; break; }
+				++written;
 			}
 		}
+		if (ok && progress) progress(written, qMax(1, total), QStringLiteral("正在提交成果库，共 %1 条病害…").arg(written));
 		if (ok && cancelled && cancelled()) { result.stopped = true; ok = false; }
 		if (ok) ok = db->executeDB("COMMIT");
 	}
@@ -931,7 +958,7 @@ bool hn2dDiseaseExchangeService::parseStreetLine(
 void hn2dDiseaseExchangeService::loadStreetFile(
 	const QString& filePath, const ImageRef& image, int defaultSide,
 	bool userSign, QMap<QString, QVector<hnCommon::hnRoadDiseaseInfo>>& diseases,
-	Result& result) const
+	Result& result, const std::function<bool()>& cancelled) const
 {
 	QFile file(filePath);
 	if (!file.exists())
@@ -945,8 +972,10 @@ void hn2dDiseaseExchangeService::loadStreetFile(
 	}
 	QTextStream stream(&file);
 	stream.setCodec("UTF-8");
+	int lineNumber = 0;
 	while (!stream.atEnd())
 	{
+		if (++lineNumber % 64 == 0 && cancelled && cancelled()) { result.stopped = true; return; }
 		const QString line = stream.readLine();
 		if (line.trimmed().isEmpty())
 		{
@@ -975,14 +1004,21 @@ void hn2dDiseaseExchangeService::loadStreetFile(
 void hn2dDiseaseExchangeService::loadStreetChannel(
 	const QVector<ImageRef>& images, int defaultSide,
 	QMap<QString, QVector<hnCommon::hnRoadDiseaseInfo>>& diseases,
-	Result& result) const
+	Result& result, const std::function<bool()>& cancelled,
+	const std::function<void(int, int, const QString&)>& progress) const
 {
 	for (int i = 0; i < images.size(); ++i)
 	{
+		if (progress && i % 32 == 0)
+			progress(i, images.size(), QStringLiteral("读取%1侧景观文本：%2 / %3 张图片；%4")
+				.arg(defaultSide == 0 ? QStringLiteral("左") : QStringLiteral("右")).arg(i).arg(images.size()).arg(images.at(i).imagePath));
+		if (cancelled && cancelled()) { result.stopped = true; return; }
 		loadStreetFile(images.at(i).imagePath + QStringLiteral(".txt"),
-			images.at(i), defaultSide, false, diseases, result);
+			images.at(i), defaultSide, false, diseases, result, cancelled);
+		if (result.stopped || !result.error.isEmpty()) return;
 		loadStreetFile(images.at(i).imagePath + QStringLiteral("_UserSign.txt"),
-			images.at(i), defaultSide, true, diseases, result);
+			images.at(i), defaultSide, true, diseases, result, cancelled);
+		if (result.stopped || !result.error.isEmpty()) return;
 	}
 }
 

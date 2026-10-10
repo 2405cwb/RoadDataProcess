@@ -2,6 +2,7 @@
 #include "..\hnApplication\hnDataManager.h"
 #include "..\hnApplication\hnApplication.h"
 #include <QComboBox>
+#include <QButtonGroup>
 #include <QStatusBar>
 #include <QSignalBlocker>
 #include <QFileInfo>
@@ -83,6 +84,25 @@ hnStreetWidget::hnStreetWidget(QWidget *parent)
 	 brightnessSlider->setToolTip(QStringLiteral("向右提亮暗部，向左压暗；中间零位恢复原图，范围-100～300，超过100可增强隧道暗部；停止调节后保存到当前工程。"));
 	 toolBar->addWidget(brightLabel);
 	 toolBar->addWidget(brightnessSlider);
+	 QButtonGroup* selectionModes = new QButtonGroup(this);
+	 selectionModes->setExclusive(true);
+	 QRadioButton* pointMode = new QRadioButton(QStringLiteral("点选模式"), this);
+	 QRadioButton* boxMode = new QRadioButton(QStringLiteral("框选模式"), this);
+	 selectionModes->addButton(pointMode);
+	 selectionModes->addButton(boxMode);
+	 toolBar->addWidget(pointMode);
+	 toolBar->addWidget(boxMode);
+	 pointMode->setChecked(true);
+	 connect(pointMode, &QRadioButton::toggled, this, [this](bool checked) {
+		 if (!checked) return;
+		 m_pStreetView->setBoxSelectionMode(false);
+		 m_pStreetViewDouble->setBoxSelectionMode(false);
+	 });
+	 connect(boxMode, &QRadioButton::toggled, this, [this](bool checked) {
+		 if (!checked) return;
+		 m_pStreetView->setBoxSelectionMode(true);
+		 m_pStreetViewDouble->setBoxSelectionMode(true);
+	 });
 	  
 	QWidget* centralWidget = new QWidget;
 	centralWidget->setLayout(m_mainLayout);

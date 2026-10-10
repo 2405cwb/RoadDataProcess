@@ -101,6 +101,7 @@ void HnXRSettings::readData()
 	// Keep playback preferences beside the user INI, outside the legacy writer.
 	QSettings playback(QFileInfo(m_iniFilePath).dir().filePath(QStringLiteral("Playback.ini")), QSettings::IniFormat);
 	bool valid = false;
+	m_useThumbnailPreview = playback.value(QStringLiteral("View/UseThumbnailPreview"), false).toBool();
 	const int interval = playback.value(QStringLiteral("Playback/IntervalMs"),
 		int(DefaultAutoPlayIntervalMs)).toInt(&valid);
 	m_autoPlayIntervalMs = valid && interval >= MinAutoPlayIntervalMs && interval <= MaxAutoPlayIntervalMs
@@ -110,6 +111,17 @@ void HnXRSettings::readData()
 int HnXRSettings::autoPlayIntervalMs() const
 {
 	return m_autoPlayIntervalMs;
+}
+
+bool HnXRSettings::saveUseThumbnailPreview(bool enabled)
+{
+	if (m_iniFilePath.isEmpty()) return false;
+	QSettings settings(QFileInfo(m_iniFilePath).dir().filePath(QStringLiteral("Playback.ini")), QSettings::IniFormat);
+	settings.setValue(QStringLiteral("View/UseThumbnailPreview"), enabled);
+	settings.sync();
+	if (settings.status() != QSettings::NoError) return false;
+	m_useThumbnailPreview = enabled;
+	return true;
 }
 
 bool HnXRSettings::saveAutoPlayIntervalMs(int intervalMs)

@@ -124,6 +124,7 @@
     <ClCompile Include="hnwidget3dview.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="hnOpenProjectSettingsService.cpp" />
     <ClCompile Include="hnOpenProjectDlg.cpp">
       <Filter>对话框\打开工程对话框</Filter>
     </ClCompile>
@@ -253,6 +254,9 @@
     <ClCompile Include="CustomBaiduMapView.cpp">
       <Filter>停靠窗口\地图显示</Filter>
     </ClCompile>
+    <ClCompile Include="hnLedgerSamples.cpp" />
+    <ClCompile Include="hnLedgerTable.cpp" />
+    <ClCompile Include="hnLedgerReportPlan.cpp" />
     <ClCompile Include="hnOutExcelManage.cpp">
       <Filter>对话框\出表选择窗口</Filter>
     </ClCompile>
@@ -288,6 +292,7 @@
     <QtMoc Include="hnwidget3dview.h">
       <Filter>Header Files</Filter>
     </QtMoc>
+    <ClInclude Include="hnOpenProjectSettingsService.h" />
     <QtMoc Include="hnOpenProjectDlg.h">
       <Filter>对话框\打开工程对话框</Filter>
     </QtMoc>
@@ -480,6 +485,9 @@
     <ClInclude Include="MileAndDmi.h">
       <Filter>对话框\出表选择窗口</Filter>
     </ClInclude>
+    <ClInclude Include="hnLedgerSamples.h" />
+    <ClInclude Include="hnLedgerTable.h" />
+    <ClInclude Include="hnLedgerReportPlan.h" />
     <ClInclude Include="hnOutExcelManage.h">
       <Filter>对话框\出表选择窗口</Filter>
     </ClInclude>
@@ -510,6 +518,8 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="hnRoutePhotoExportService.cpp" />
+    <ClCompile Include="hnGpsMatchingDialog.cpp" />
+    <ClInclude Include="hnGpsMatchingDialog.h" />
     <ClCompile Include="hnRoutePhotoExportDialog.cpp" />
     <ClInclude Include="hnRoutePhotoExportService.h" />
     <QtMoc Include="hnRoutePhotoExportDialog.h" />
@@ -523,5 +533,28 @@
     <ClInclude Include="hnReportMergeDlg.h" />
     <ClCompile Include="hnRoadDiseaseImageExporter.cpp" />
     <ClInclude Include="hnRoadDiseaseImageExporter.h" />
+    <ClCompile Include="hnStreetDiseaseImageExporter.cpp" />
+    <ClInclude Include="hnStreetDiseaseImageExporter.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <Filter Include="影像拼接" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\hnImageStitcher\assembler\hnImageAssembler.cpp"><Filter>影像拼接</Filter></ClCompile>
+    <ClCompile Include="..\hnImageStitcher\assembler\hnAssemblyIO.cpp"><Filter>影像拼接</Filter></ClCompile>
+    <ClCompile Include="..\hnImageStitcher\assembler\hnAssemblyReplaceService.cpp"><Filter>影像拼接</Filter></ClCompile>
+    <ClCompile Include="..\hnImageStitcher\assembler\hnAssemblyPerformance.cpp"><Filter>影像拼接</Filter></ClCompile>
+    <ClCompile Include="..\hnImageStitcher\ui\hnAssemblyThread.cpp"><Filter>影像拼接</Filter></ClCompile>
+    <ClCompile Include="..\hnImageStitcher\ui\hnAssemblyReport.cpp"><Filter>影像拼接</Filter></ClCompile>
+    <ClCompile Include="..\hnImageStitcher\ui\hnImageStitchingDialog.cpp"><Filter>影像拼接</Filter></ClCompile>
+    <ClCompile Include="..\hnImageStitcher\ui\hnAssemblyHostGuard.cpp"><Filter>影像拼接</Filter></ClCompile>
+    <QtMoc Include="..\hnImageStitcher\assembler\hnImageAssembler.h"><Filter>影像拼接</Filter></QtMoc>
+    <QtMoc Include="..\hnImageStitcher\ui\hnAssemblyThread.h"><Filter>影像拼接</Filter></QtMoc>
+    <QtMoc Include="..\hnImageStitcher\ui\hnImageStitchingDialog.h"><Filter>影像拼接</Filter></QtMoc>
+    <ClInclude Include="..\hnImageStitcher\assembler\hnAssemblyIO.h"><Filter>影像拼接</Filter></ClInclude>
+    <ClInclude Include="..\hnImageStitcher\assembler\hnAssemblyReplaceService.h"><Filter>影像拼接</Filter></ClInclude>
+    <ClInclude Include="..\hnImageStitcher\assembler\hnAssemblyTiming.h"><Filter>影像拼接</Filter></ClInclude>
+    <ClInclude Include="..\hnImageStitcher\ui\hnAssemblyReport.h"><Filter>影像拼接</Filter></ClInclude>
+    <ClInclude Include="..\hnImageStitcher\ui\hnAssemblyHostGuard.h"><Filter>影像拼接</Filter></ClInclude>
   </ItemGroup>
 </Project>

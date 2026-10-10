@@ -7,6 +7,8 @@
 #include <QApplication>
 #include <QMessageBox>
 #include <algorithm>
+#include <climits>
+#include <QByteArray>
 #include "../hnQtCommon/MyCommonMethods.h" 
 //namespace hnDataTable
 //{
@@ -38,7 +40,13 @@ void hnRoadDiseaseTable::setDiseaseTableName(vector<string>& vecDiseaseTableName
 	m_vecDiseaseTableName = vecDiseaseTableName;
 }
 
-bool hnRoadDiseaseTable::readRoadDiseaseData_Service(const hnProjectSetInfo& setInfo , const QVector<hnMile>& miles, QVector<hnRoadDiseaseInfo>&vecData, const QVector<hnMarkInfo>& markinfo, double roadYDistance)
+// 保留原六参数接口，已有模块继续使用原工程材质过滤。
+bool hnRoadDiseaseTable::readRoadDiseaseData_Service(const hnProjectSetInfo& setInfo, const QVector<hnMile>& miles, QVector<hnRoadDiseaseInfo>& vecData, const QVector<hnMarkInfo>& markinfo, double roadYDistance)
+{
+    return readRoadDiseaseData_Service(setInfo, miles, vecData, markinfo, roadYDistance, true);
+}
+
+bool hnRoadDiseaseTable::readRoadDiseaseData_Service(const hnProjectSetInfo& setInfo , const QVector<hnMile>& miles, QVector<hnRoadDiseaseInfo>&vecData, const QVector<hnMarkInfo>& markinfo, double roadYDistance, bool filterProjectSurface)
 {
 	int line = setInfo.nLineType;
 	roadYDistance = qRound(roadYDistance * 100) / 100.0;//保留两位小数
@@ -203,7 +211,19 @@ bool hnRoadDiseaseTable::readRoadDiseaseData_Service(const hnProjectSetInfo& set
 		}
 
 		vecData.clear();
-		FilterOutDisrase(allDatas, vecData, markinfo, setInfo,false);
+        // 台账报表独立读取全部候选病害，保留原道路宽度、规范及删除状态约束。
+        if (filterProjectSurface)
+        {
+            FilterOutDisrase(allDatas, vecData, markinfo, setInfo, false);
+        }
+        else
+        {
+            for (const hnRoadDiseaseInfo& disease : allDatas)
+            {
+                if (disease.dDmiStart != disease.dDmiEnd) vecData.append(disease);
+            }
+            std::sort(vecData.begin(), vecData.end());
+        }
 	 
 	}
 	catch (...)
@@ -1715,6 +1735,90 @@ bool hnRoadDiseaseTable::writeSingleDatas_Service(const hnProjectSetInfo& projec
 	}
 
 	return true;
+}
+
+bool hnRoadDiseaseTable::saveMissing3dGeometry(const hnRoadDiseaseInfo& source, const hnRoadDiseaseInfo& mapped)
+{
+	return saveMissing3dGeometryOnConnection(m_sqliteDB.getDb(), m_vecDiseaseTableName, source, mapped);
+}
+
+QVector<int> hnRoadDiseaseTable::saveMissing3dGeometryBatch(const QString& path,
+	const vector<string>& tables, const QVector<QPair<hnRoadDiseaseInfo, hnRoadDiseaseInfo>>& batch)
+{
+	QVector<int> saved;
+	sqlite3* db = nullptr;
+	// 工作线程独占连接，禁止误建新数据库，也不借用界面连接。
+	if (sqlite3_open_v2(path.toUtf8().constData(), &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nullptr) != SQLITE_OK)
+	{
+		if (db) sqlite3_close(db);
+		return saved;
+	}
+	sqlite3_busy_timeout(db, 1500);
+	if (sqlite3_exec(db, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) == SQLITE_OK)
+	{
+		for (int i = 0; i < batch.size(); ++i)
+		{
+			if (saveMissing3dGeometryOnConnection(db, tables, batch.at(i).first, batch.at(i).second)) saved.append(i);
+		}
+		if (sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr) != SQLITE_OK)
+		{
+			sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
+			saved.clear();
+		}
+	}
+	sqlite3_close(db);
+	return saved;
+}
+
+bool hnRoadDiseaseTable::saveMissing3dGeometryOnConnection(sqlite3* db, const vector<string>& tables,
+	const hnRoadDiseaseInfo& source, const hnRoadDiseaseInfo& mapped)
+{
+	if (!db || !source.vec3dRect.empty() || source.vec2dRect.empty() ||
+		mapped.vec3dRect.size() != source.vec2dRect.size()) return false;
+	const std::string table(source.strDiseaseTableName);
+	if (std::find(tables.begin(), tables.end(), table) == tables.end() || table.find(']') != std::string::npos) return false;
+	const size_t bytes2d = source.vec2dRect.size() * sizeof(hn2dRectI);
+	const size_t bytes3d = mapped.vec3dRect.size() * sizeof(hn3dRectI);
+	if (bytes2d > INT_MAX || bytes3d > INT_MAX) return false;
+	sqlite3_stmt* read = nullptr;
+	const std::string select = "SELECT VecRect FROM [" + table + "] WHERE ID=? AND DrawType=? AND RectCnt=? "
+		"AND coalesce(n3dCnt,0)=0 AND coalesce(length(Vec3dPoint),0)=0";
+	if (sqlite3_prepare_v2(db, select.c_str(), -1, &read, nullptr) != SQLITE_OK) return false;
+	bool matches = sqlite3_bind_int(read, 1, source.nID) == SQLITE_OK &&
+		sqlite3_bind_int(read, 2, source.nDrawType) == SQLITE_OK &&
+		sqlite3_bind_int(read, 3, static_cast<int>(source.vec2dRect.size())) == SQLITE_OK &&
+		sqlite3_step(read) == SQLITE_ROW && sqlite3_column_bytes(read, 0) == static_cast<int>(bytes2d);
+	QByteArray original;
+	if (matches)
+	{
+		original = QByteArray(static_cast<const char*>(sqlite3_column_blob(read, 0)), static_cast<int>(bytes2d));
+		// 结构体有填充字节，复制构造后可能不同；按有效坐标比较，提交时匹配库内原始 BLOB。
+		std::vector<hn2dRectI> stored(source.vec2dRect.size());
+		memcpy(stored.data(), original.constData(), bytes2d);
+		for (size_t i = 0; i < stored.size() && matches; ++i)
+		{
+			const hn2dPointWithMileI* a[] = { &stored[i].p0, &stored[i].p1, &stored[i].p2, &stored[i].p3 };
+			const hn2dPointWithMileI* b[] = { &source.vec2dRect[i].p0, &source.vec2dRect[i].p1, &source.vec2dRect[i].p2, &source.vec2dRect[i].p3 };
+			for (int j = 0; j < 4; ++j)
+				matches = matches && a[j]->x == b[j]->x && a[j]->y == b[j]->y && a[j]->m_dmi == b[j]->m_dmi;
+		}
+	}
+	sqlite3_finalize(read);
+	if (!matches) return false;
+	// 单条 UPDATE 原子提交，只补坐标；二维轮廓已被编辑或已有三维数据时不覆盖。
+	const std::string sql = "UPDATE [" + table + "] SET Vec3dPoint=?,n3dCnt=? WHERE ID=? AND DrawType=? "
+		"AND VecRect=? AND RectCnt=? AND coalesce(n3dCnt,0)=0 AND coalesce(length(Vec3dPoint),0)=0";
+	sqlite3_stmt* stmt = nullptr;
+	if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) return false;
+	bool ok = sqlite3_bind_blob(stmt, 1, mapped.vec3dRect.data(), static_cast<int>(bytes3d), SQLITE_TRANSIENT) == SQLITE_OK &&
+		sqlite3_bind_int(stmt, 2, static_cast<int>(mapped.vec3dRect.size())) == SQLITE_OK &&
+		sqlite3_bind_int(stmt, 3, source.nID) == SQLITE_OK &&
+		sqlite3_bind_int(stmt, 4, source.nDrawType) == SQLITE_OK &&
+		sqlite3_bind_blob(stmt, 5, original.constData(), original.size(), SQLITE_TRANSIENT) == SQLITE_OK &&
+		sqlite3_bind_int(stmt, 6, static_cast<int>(source.vec2dRect.size())) == SQLITE_OK;
+	ok = ok && sqlite3_step(stmt) == SQLITE_DONE && sqlite3_changes(db) == 1;
+	sqlite3_finalize(stmt);
+	return ok;
 }
 
 bool hnRoadDiseaseTable::updaetSingleDataInfo_Service(hnRoadDiseaseInfo& inData)

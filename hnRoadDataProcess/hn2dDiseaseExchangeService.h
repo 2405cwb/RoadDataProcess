@@ -49,7 +49,9 @@ public:
 	Result importStreetDiseases();
 
 	// 原样覆盖当前目标工程；回调返回 true 时回滚当前工程。
-	Result replaceDiseases(const std::function<bool()>& cancelled = std::function<bool()>());
+	// 进度回调依次报告读取、备份和写入阶段；total 为 0 表示阶段工作量未知。
+	Result replaceDiseases(const std::function<bool()>& cancelled = std::function<bool()>(),
+		const std::function<void(int, int, const QString&)>& progress = std::function<void(int, int, const QString&)>());
 
 private:
 	struct ImageRef
@@ -80,10 +82,12 @@ private:
 
 	void loadStreetChannel(const QVector<ImageRef>& images, int defaultSide,
 		QMap<QString, QVector<hnCommon::hnRoadDiseaseInfo>>& diseases,
-		Result& result) const;
+		Result& result,
+		const std::function<bool()>& cancelled = std::function<bool()>(),
+		const std::function<void(int, int, const QString&)>& progress = std::function<void(int, int, const QString&)>()) const;
 	void loadStreetFile(const QString& filePath, const ImageRef& image, int defaultSide,
 		bool userSign, QMap<QString, QVector<hnCommon::hnRoadDiseaseInfo>>& diseases,
-		Result& result) const;
+		Result& result, const std::function<bool()>& cancelled = std::function<bool()>()) const;
 	bool parseStreetLine(const QString& line, const ImageRef& image, int defaultSide,
 		bool userSign, hnCommon::hnRoadDiseaseInfo& disease, QString& tableName) const;
 	bool parseRoadLine(const QString& line, const ImageRef& image,

@@ -29,6 +29,9 @@
 #include <QSortFilterProxyModel>
 #include "customTableView.h"
 #include <QComboBox>
+#include <QTimer>
+#include <QElapsedTimer>
+#include <QPersistentModelIndex>
 #include <QSortFilterProxyModel> 
 Q_DECLARE_METATYPE(hnRoadDiseaseInfo)
 class hnDiseaseListWidget : public QWidget
@@ -87,6 +90,8 @@ signals:
 
 	//设置病害进入被选中模式
 	void signal_setDiseaseIsChecked(const hnRoadDiseaseInfo& disease);
+    void signal_prefetchDiseaseMiles(const QVector<double>& miles, bool source2d);
+    void signal_navigationPerformance(double ms);
 signals:
 	void signal_road3dFrameIdxChanged(double encoderMile);
 signals:
@@ -102,6 +107,7 @@ protected:
 private slots:
 	//槽函数 表的某个表格双击
 	void slot_itemDoubleClicked(const QModelIndex &index);
+    void publishPrefetchTargets();
 
 	void on_section_clicked(int logicalIndex);
 	void on_section_doubleClicked(int logicalIndex);
@@ -130,6 +136,12 @@ private slots:
 private:
 	//路面病害跳转
 	void road2dDiseaseJump(const double encoderMile, const hnRoadDiseaseInfo& disease);
+    double diseaseJumpEncoderMile(double encoderMile, const hnRoadDiseaseInfo& disease) const;
+    int m_prefetchDirection = 1;
+    void scheduleListNavigation(const QModelIndex& index);
+    QTimer* m_listNavigationTimer = nullptr;
+    QElapsedTimer m_listNavigationClock;
+    QPersistentModelIndex m_pendingNavigationIndex;
 
 	//三维点云视图跳转
 	void road3dDiseaseJump(const double encoderMile, const hnRoadDiseaseInfo& disease);

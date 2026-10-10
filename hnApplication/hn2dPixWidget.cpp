@@ -36,6 +36,7 @@
 #include <QPushButton>
 #include <QToolTip>
 #include <functional>
+#include <climits>
 
 class hnLineCameraBoundaryItem : public QGraphicsLineItem
 {
@@ -1560,6 +1561,13 @@ void hn2dPixWidget::bigFrameMergeDiseases(const QPoint & screenPoint)
 		QRect diseaseRect2 = hn2dRectToImageQtRect(hnRect2);
 		//新的大image QRect
 		QRect newDiseaseRect = diseaseRect1.united(diseaseRect2);
+		if (!newDiseaseRect.isValid() || newDiseaseRect.isEmpty())
+		{
+			QMessageBox::warning(this, QStringLiteral("提示"),
+				QStringLiteral("合并后的病害范围无效，原病害未修改。"));
+			m_seclectedDiseases.clear();
+			return;
+		}
 
 		//新病害
 		auto newDisease = m_seclectedDiseases.at(0);
@@ -1577,6 +1585,13 @@ void hn2dPixWidget::bigFrameMergeDiseases(const QPoint & screenPoint)
 		//计算2d的坐标信息
 		vector<hn2dRectI> disease2dPointVector = this->generateLargeFrameHn2dRectVector(newDiseaseRect);
 		newDisease.vec2dRect = disease2dPointVector;
+		if (newDisease.vec2dRect.empty())
+		{
+			QMessageBox::warning(this, QStringLiteral("提示"),
+				QStringLiteral("合并后的病害几何生成失败，原病害未修改。"));
+			m_seclectedDiseases.clear();
+			return;
+		}
 
 		//清空3d坐标信息
 		newDisease.vec3dRect.clear();
@@ -1611,6 +1626,14 @@ void hn2dPixWidget::bigFrameMergeDiseases(const QPoint & screenPoint)
 		}
 
 		//中心里程
+		if (hnDataManager::getDataManager()->getCurrentProject()->get3DProject() &&
+			newDisease.vec3dRect.empty())
+		{
+			QMessageBox::warning(this, QStringLiteral("提示"),
+				QStringLiteral("合并后的三维病害几何生成失败，原病害未修改。"));
+			m_seclectedDiseases.clear();
+			return;
+		}
 		newDisease.dMileage = this->calculateBigFrameCenterMile(newDiseaseRect);
 		//开始里程
 		newDisease.dDmiStart = this->calculateBigFrameBeginMile(newDiseaseRect);
@@ -1621,6 +1644,13 @@ void hn2dPixWidget::bigFrameMergeDiseases(const QPoint & screenPoint)
 		hnApp::hnDataManager::getDataManager()->setDiseaseCalcuteSize(newDisease);
 
 		//重新设置ID
+		if (newDisease.dArea <= 0.0)
+		{
+			QMessageBox::warning(this, QStringLiteral("提示"),
+				QStringLiteral("合并后的病害面积为零，原病害未修改。"));
+			m_seclectedDiseases.clear();
+			return;
+		}
 		newDisease.nID = hnApp::hnDataManager::getDataManager()->getCurrentProject()
 			->getDB()->getDiseaseTable()->getMaxID(newDisease.strDiseaseTableName);
 
@@ -2613,8 +2643,11 @@ QString hn2dPixWidget::generateStatusInfo(const QPoint & eventPos)
     const double encoderMile = calculateEncoderMile(bigImagePoint);
     auto statusProject = hnDataManager::getDataManager()->getCurrentProject();
     const double roadWidth = statusProject ? statusProject->effectiveRoadWidth() : qMax(0.0, m_pixWidth * m_widthScale);
+    // 宽度坐标以显示区域左边界为起点，反转时从原图右边界计量。
     const double rawXMile = statusProject && statusProject->isLineCameraProject()
-        ? statusProject->getLineCameraInfo().roadXFromPixel(statusSingleImagePoint.x())
+        ? (m_isHMirrored
+            ? statusProject->getLineCameraInfo().distanceFromRight(statusSingleImagePoint.x())
+            : statusProject->getLineCameraInfo().roadXFromPixel(statusSingleImagePoint.x()))
         : singleImagePoint.x() * m_widthScale;
     const double xMile = roadWidth > 0.0 ? qBound(0.0, rawXMile, roadWidth) : qMax(0.0, rawXMile);
     const QString mileText = QString::fromLocal8Bit("(X:%1,Y:%2)").arg(xMile, 0, 'f', 3).arg(encoderMile, 0, 'f', 3);
@@ -3997,6 +4030,13 @@ void hn2dPixWidget::littleFrameMergeDiseases(const QPoint & screenPoint)
 
 		//合并两个病害的方格
 		auto newDiseaseRects = this->mergeRects(rects1, rects2, acrossRects);
+		if (!mergedRectsConnectSources(newDiseaseRects, rects1, rects2))
+		{
+			QMessageBox::warning(this, QStringLiteral("提示"),
+				QStringLiteral("未能生成连接两处病害的小框，原病害未修改。"));
+			m_seclectedDiseases.clear();
+			return;
+		}
 
 		//新病害
 		auto newDisease = m_seclectedDiseases.at(0);
@@ -4008,7 +4048,82 @@ void hn2dPixWidget::littleFrameMergeDiseases(const QPoint & screenPoint)
 		newDisease.dArea = 0.1 * 0.1 * newDiseaseRects.size();
 
 		//计算2d的坐标信息
-		vector<hn2dRectI> disease2dPointVector = this->generateLittleFrameHn2dRectVector(newDiseaseRects);
+		vector<hn2dRectI> disease2dPointVector;
+		if (!hasSdkImageView())
+		{
+			disease2dPointVector = this->generateLittleFrameHn2dRectVector(newDiseaseRects);
+		}
+		if (disease2dPointVector.size() != static_cast<size_t>(newDiseaseRects.size()))
+		{
+			// 合并可能由 SDK 影像视图触发，旧的大图坐标反查在边界帧会失败。
+			// 以原病害小框的图像原点和 DMI 还原合并后的每个小框。
+			QVector<QPair<QRect, hn2dRectI>> sourceCells;
+			for (const hnRoadDiseaseInfo& source : qAsConst(m_seclectedDiseases))
+			{
+				for (const hn2dRectI& sourceCell : source.vec2dRect)
+				{
+					sourceCells.append(qMakePair(hn2dRectToImageQtRect(sourceCell), sourceCell));
+				}
+			}
+			disease2dPointVector.clear();
+			for (const QRect& mergedRect : qAsConst(newDiseaseRects))
+			{
+				int nearestIndex = -1;
+				qint64 nearestDistance = LLONG_MAX;
+				for (int index = 0; index < sourceCells.size(); ++index)
+				{
+					const QPoint delta = mergedRect.center() - sourceCells.at(index).first.center();
+					const qint64 distance = qint64(delta.x()) * delta.x() + qint64(delta.y()) * delta.y();
+					if (distance < nearestDistance)
+					{
+						nearestDistance = distance;
+						nearestIndex = index;
+					}
+				}
+				if (nearestIndex < 0)
+				{
+					break;
+				}
+				const QRect sourceRect = sourceCells.at(nearestIndex).first;
+				const hn2dRectI sourceCell = sourceCells.at(nearestIndex).second;
+				if (sourceRect == mergedRect)
+				{
+					disease2dPointVector.push_back(sourceCell);
+					continue;
+				}
+				const int displayX = m_isHMirrored ? m_pixWidth - sourceCell.p0.x : sourceCell.p0.x;
+				const int displayY = m_isVMirrored ? m_pixHeight - sourceCell.p0.y : sourceCell.p0.y;
+				const QPoint imageOrigin = sourceRect.topLeft() - QPoint(displayX, displayY);
+				hn2dRectI mergedCell;
+				const QPoint corners[] = { mergedRect.topLeft(), mergedRect.topRight(),
+					mergedRect.bottomRight(), mergedRect.bottomLeft() };
+				hn2dPointWithMileI* points[] = { &mergedCell.p0, &mergedCell.p1,
+					&mergedCell.p2, &mergedCell.p3 };
+				for (int corner = 0; corner < 4; ++corner)
+				{
+					int x = qBound(0, corners[corner].x() - imageOrigin.x(), m_pixWidth - 1);
+					int y = qBound(0, corners[corner].y() - imageOrigin.y(), m_pixHeight - 1);
+					points[corner]->x = m_isHMirrored ? m_pixWidth - 1 - x : x;
+					points[corner]->y = m_isVMirrored ? m_pixHeight - 1 - y : y;
+					points[corner]->m_dmi = sourceCell.p0.m_dmi;
+				}
+				if (mergedCell.p0.x == mergedCell.p1.x ||
+					mergedCell.p0.y == mergedCell.p3.y)
+				{
+					disease2dPointVector.clear();
+					break;
+				}
+				disease2dPointVector.push_back(mergedCell);
+			}
+		}
+		if (newDiseaseRects.isEmpty() ||
+			disease2dPointVector.size() != static_cast<size_t>(newDiseaseRects.size()))
+		{
+			QMessageBox::warning(this, QStringLiteral("提示"),
+				QStringLiteral("合并后的病害小框无法转换为有效图像坐标，原病害未修改。"));
+			m_seclectedDiseases.clear();
+			return;
+		}
 		newDisease.vec2dRect = disease2dPointVector;
 
 		//清空3d坐标信息
@@ -4051,6 +4166,14 @@ void hn2dPixWidget::littleFrameMergeDiseases(const QPoint & screenPoint)
 		}
 
 		//中心里程
+		if (hnDataManager::getDataManager()->getCurrentProject()->get3DProject() &&
+			newDisease.vec3dRect.empty())
+		{
+			QMessageBox::warning(this, QStringLiteral("提示"),
+				QStringLiteral("合并后的三维病害几何生成失败，原病害未修改。"));
+			m_seclectedDiseases.clear();
+			return;
+		}
 		newDisease.dMileage = this->caculateLittleFrameMiddleMile(newDiseaseRects);
 		//开始里程
 		newDisease.dDmiStart = this->calculateLittleFrameBeginMile(newDiseaseRects);
@@ -4061,6 +4184,13 @@ void hn2dPixWidget::littleFrameMergeDiseases(const QPoint & screenPoint)
 		hnApp::hnDataManager::getDataManager()->setDiseaseCalcuteSize(newDisease);
 
 		//重新设置ID
+		if (newDisease.dArea <= 0.0)
+		{
+			QMessageBox::warning(this, QStringLiteral("提示"),
+				QStringLiteral("合并后的病害面积为零，原病害未修改。"));
+			m_seclectedDiseases.clear();
+			return;
+		}
 		newDisease.nID = hnApp::hnDataManager::getDataManager()->getCurrentProject()
 			->getDB()->getDiseaseTable()->getMaxID(newDisease.strDiseaseTableName);
 
@@ -4096,48 +4226,46 @@ void hn2dPixWidget::littleFrameMergeDiseases(const QPoint & screenPoint)
 QVector<QRect> hn2dPixWidget::caculateLittleFrameRects(QVector<hnRoadDiseaseInfo> diseases)
 {
 	QVector<QRect> resultRects;
-
-	const int diseasesCorrectSize = 2;
-	if (diseasesCorrectSize != diseases.size())
+	if (diseases.size() != 2 || m_singleImageLittleFrameRects.isEmpty())
 	{
 		return resultRects;
 	}
 
-	if (0 == diseases.size())
+	// 以原病害保存的帧 DMI 确定连接网格；SDK 视图的大图坐标不能用于反查帧。
+	int firstFrame = INT_MAX;
+	int lastFrame = 0;
+	for (const hnRoadDiseaseInfo& disease : qAsConst(diseases))
 	{
-		return resultRects;
+		if (disease.vec2dRect.empty())
+		{
+			return QVector<QRect>();
+		}
+		for (const hn2dRectI& cell : disease.vec2dRect)
+		{
+			QString imageName;
+			if (!resolve2dDiseaseImageNameByMile(cell.p0.m_dmi, imageName))
+			{
+			return QVector<QRect>();
+			}
+			const int frameIndex = m_reversePixNameMap.value(imageName, -1);
+			if (frameIndex <= 0)
+			{
+			return QVector<QRect>();
+			}
+			firstFrame = qMin(firstFrame, frameIndex);
+			lastFrame = qMax(lastFrame, frameIndex);
+		}
 	}
 
-	QVector<QRect> rects;
-
-	for (auto disease : diseases)
+	for (int frameIndex = firstFrame; frameIndex <= lastFrame; ++frameIndex)
 	{
-		//计算自动化模式病害的格子，这里返回的 rects 中点的坐标是在大图上的坐标，后续合并也是在大图上进行
-		rects += caculateLittleFrameBigImageRects(disease);
+		const QString imageName = m_pixNameMap.value(frameIndex);
+		if (imageName.isEmpty())
+		{
+			return QVector<QRect>();
+		}
+		resultRects += calculateBigImageRects(imageName);
 	}
-
-	QMap<int, QString> pixNames;
-	for (auto rect : qAsConst(rects))
-	{
-		QString imageName;
-		QPoint p = rect.center();
-		this->bigImagePointToSingleImagePoint(p, &imageName);			// 计算矩形自动化模式中心点所在的图像的名字
-		int frameNum = m_pixNameMap.key(imageName);
-		pixNames.insert(frameNum, imageName);
-	}
-
-	if (pixNames.isEmpty())
-	{
-		return resultRects;
-	}
-
-	for (auto i = pixNames.firstKey(); i <= pixNames.lastKey(); i++)
-	{
-		QString pixName = m_pixNameMap.value(i);
-		auto imageRects = this->calculateBigImageRects(pixName);			// 单张图像上的自动化模式点坐标转到大图上
-		resultRects += imageRects;
-	}
-
 	return resultRects;
 }
 
@@ -5610,8 +5738,11 @@ QString hn2dPixWidget::sdkStatusInfoFromContext(const hn2d3dPixBaseWidget::SdkSt
 	const double trueMile = hnDataManager::getDataManager()->getCurrentProject()->enclToTrueMile(encoderMile);
     auto statusProject = hnDataManager::getDataManager()->getCurrentProject();
     const double roadWidth = statusProject ? statusProject->effectiveRoadWidth() : qMax(0.0, projectSetInfo.dRoadWidth);
+    // 宽度坐标以显示区域左边界为起点，反转时从原图右边界计量。
     const double rawXMile = statusProject && statusProject->isLineCameraProject()
-        ? statusProject->getLineCameraInfo().roadXFromPixel(context.singleImagePoint.x())
+        ? (m_isHMirrored
+            ? statusProject->getLineCameraInfo().distanceFromRight(context.singleImagePoint.x())
+            : statusProject->getLineCameraInfo().roadXFromPixel(context.singleImagePoint.x()))
         : context.routeImagePoint.x() * projectSetInfo.dRadioX;
     const double xMile = roadWidth > 0.0 ? qBound(0.0, rawXMile, roadWidth) : qMax(0.0, rawXMile);
     const QString mileText = QString::fromLocal8Bit("(X:%1,Y:%2)").arg(xMile, 0, 'f', 3).arg(encoderMile, 0, 'f', 3);

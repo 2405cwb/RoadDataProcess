@@ -3,6 +3,9 @@
 #include "hnapplication_global.h"
 #include <QObject>
 #include <QVector>
+#include <QFutureWatcher>
+#include <QSet>
+#include <QTimer>
 #include <vector>
 #include "../hnCommon/hnRoadStruct.h"
 namespace hnPro
@@ -14,11 +17,13 @@ class HNAPPLICATION_EXPORT hnDiseaseService: public QObject
 	Q_OBJECT
 public:
 	explicit hnDiseaseService(QObject*parent = 0 );
+	~hnDiseaseService();
 
 	void setProject(hnPro::hnProject* project);
 
 	//清空缓存 切换工程 增删改病害后调用
 	void invalidateCache();
+	bool saveMissing3dGeometry(const hnCommon::hnRoadDiseaseInfo& source, const hnCommon::hnRoadDiseaseInfo& mapped);
 
 	//确保全局病害缓存已加载
 	void ensureAllDiseaseCache();
@@ -88,6 +93,20 @@ signals:
 
 
 private:
+	typedef QPair<hnCommon::hnRoadDiseaseInfo, hnCommon::hnRoadDiseaseInfo> GeometryWrite;
+	void startGeometryWrites();
+	void finishGeometryWrites();
+	void drainGeometryWrites();
+	QTimer* m_geometryWriteTimer = nullptr;
+	QFutureWatcher<QVector<int>> m_geometryWriteWatcher;
+	QVector<GeometryWrite> m_pendingGeometryWrites;
+	QVector<GeometryWrite> m_geometryWriteBatch;
+	QSet<QString> m_geometryWriteKeys;
+	QString m_geometryWritePath;
+	std::vector<std::string> m_geometryWriteTables;
+	bool m_geometryWriteBusy = false;
+	bool m_geometryDraining = false;
+	bool m_geometryRefreshPending;
 	bool isDiseaseInMileRange(const hnCommon::hnRoadDiseaseInfo& disease, double beginMile, double endMile,int split = 10) const;
 
 	QVector<hnCommon::hnRoadDiseaseInfo> getAllDisease();

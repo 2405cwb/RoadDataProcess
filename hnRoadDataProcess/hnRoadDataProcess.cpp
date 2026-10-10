@@ -1,12 +1,17 @@
 ﻿#include "hnViewModeHint.h"
+#include <QSaveFile>
+#include "../TunnelViewerSDK/include/ViewPerformanceRecorder.h"
+#include <exception>
 #include <QTimer>
 #include <QPushButton>
 #define 地图
 #include "hnRoadDataProcess.h"
+#include "../hnImageStitcher/ui/hnImageStitchingDialog.h"
 #include "hnProjectLedgerWriter.h"
 #include "hnReportMergeDlg.h"
 #include "hnDiseaseSampleExporter.h"
 #include "hnRoadDiseaseImageExporter.h"
+#include "hnStreetDiseaseImageExporter.h"
 #include <QDockWidget>
 #include <QTreeWidget>
 #include <QDesktopWidget>
@@ -19,6 +24,8 @@
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QDateTime>
+#include <QJsonDocument>
+#include <QJsonParseError>
 #include <QSignalBlocker>
 #include <QScopedValueRollback>
 #include <QTimer>
@@ -88,6 +95,9 @@
 #include "hnCalRoadGeometry.h"
 #include "hnGeometryCalculation.h"
 #include <QProgressDialog>
+#include <QProgressBar>
+#include <QPlainTextEdit>
+#include <QLabel>
 #include <QRegExp>
 #include <QSet>
 #include <QDialogButtonBox>
@@ -322,7 +332,7 @@ hnRoadDataProcess::hnRoadDataProcess(QWidget* parent)
 	: hnRibbonMainWindow(parent), m_pRel3dView(NULL), m_pHn3dView(NULL), m_DockManager(NULL), m_2dPixScrollWidget(NULL),
 	m_3dPixScrollWidget(NULL), m_diseaseListWidgetDockWidget(NULL), m_diseaseListWidget(NULL), m_pStreetViewWidget(NULL)
 	, m_projects(NULL), m_outExcelDialog(nullptr), m_projectConfgDialog(nullptr), m_projectDockWidget(NULL), m_projectWidget(NULL), m_IrmShowWidget(NULL), m_mapWidget(NULL)
-	, m_exportGJDatasAction(NULL)
+	, m_stitchImageAct(nullptr), m_exportGJDatasAction(NULL), m_updateAllDiseasesAct(nullptr)
 {
 	QElapsedTimer startupTimer;
 	startupTimer.start();
@@ -663,6 +673,18 @@ void hnRoadDataProcess::createView()
 	m_3dPixScrollDocWidget = new hn::CDockWidget(QStringLiteral("点云影像视图"), this);
 	m_3dPixScrollDocWidget->setFeatures(tFeatures);
 	m_3dPixScrollDocWidget->setWidget(m_3dPixScrollWidget);
+    connect(m_3dPixScrollDocWidget, &hn::CDockWidget::viewToggled, this, [this](bool open)
+    {
+        auto* pix = m_3dPixScrollWidget->getPixWidget();
+        pix->setSdkBrowseActive(open);
+        if (open && hnDataManager::getDataManager()->isOpenProject())
+        {
+            auto project = hnDataManager::getDataManager()->getCurrentProject();
+            if (project && project->get2DProject() && project->get3DProject())
+                pix->scrollBottomToEncoderMile(qMax(0.0, m_2dPixScrollWidget->getPixWidget()->currentBottomEncoderMile() - project->get2d3dMileDiff()));
+            pix->refreshSdkDiseaseLayer();
+        }
+    });
 	//m_3dPixScrollDocWidget->setMinimumWidth(550);
 
 	// 根据设定的停靠位置，将dockpane添加到widget中进行管理;
@@ -976,7 +998,7 @@ void hnRoadDataProcess::createConnect()
 			m_addFacetsDiseaseAct->setEnabled(enabled);
 			m_addLineDiseaseAct->setEnabled(enabled);
 			m_clearAllDiseasesAct->setEnabled(enabled);
-			m_updateAllDiseasesAct->setEnabled(enabled);
+			if (m_updateAllDiseasesAct) m_updateAllDiseasesAct->setEnabled(enabled);
 			m_input2dDiseaseAct->setEnabled(enabled);
 			m_inputSmartDiseaseAct->setEnabled(enabled);
 			m_outExcel->setEnabled(enabled);
@@ -1001,6 +1023,7 @@ void hnRoadDataProcess::createConnect()
 	connect(m_ComputeGeoaligAction, &QAction::triggered, this, &hnRoadDataProcess::slot_compute);
 
 	//影像生成
+	connect(m_stitchImageAct, &QAction::triggered, this, &hnRoadDataProcess::slot_stitchImages);
 	connect(m_createImageAct, &QAction::triggered, this, &hnRoadDataProcess::createImageSlot);
 
 	//裁切功能
@@ -1135,6 +1158,8 @@ void hnRoadDataProcess::createConnect()
 	//病害列表发出帧序号改变的信号   路面显示窗口对应跳转
 	connect(this->m_diseaseListWidget, &hnDiseaseListWidget::signal_road2dFrameIdxChanged,
 		[this](double encoderMile) {
+			ViewPerformanceScope jumpScope(m_2dPixScrollWidget->getPixWidget()->sdkPerformanceRecorder(), QStringLiteral("list_jump"));
+			m_2dPixScrollWidget->getPixWidget()->setSdkLinkedNavigationPreview(false);
 			const double targetMile = qMax(0.0, encoderMile);
 			this->m_2dPixScrollWidget->getPixWidget()->scrollBottomToEncoderMile(targetMile);
 			syncContinuousViews(ContinuousViewSyncSource::Road2D, targetMile);
@@ -1142,14 +1167,41 @@ void hnRoadDataProcess::createConnect()
 
 	connect(this->m_diseaseListWidget, &hnDiseaseListWidget::signal_setDiseaseIsChecked,
 		[this](const hnRoadDiseaseInfo& disease) {
+			ViewPerformanceScope selectionScope(m_2dPixScrollWidget->getPixWidget()->sdkPerformanceRecorder(), QStringLiteral("list_selection"));
 			this->m_2dPixScrollWidget->getPixWidget()->setSelectedDisease(disease);
 			this->m_3dPixScrollWidget->getPixWidget()->setSelectedDisease(disease);
-			QTimer::singleShot(0, this, [this, disease]() {
+			const int ticket = ++m_diseaseNavigationTicket;
+			QTimer::singleShot(0, this, [this, disease, ticket]() {
+                if (ticket != m_diseaseNavigationTicket
+                    || !hnDataManager::getDataManager()->isOpenProject()) return;
 				this->m_2dPixScrollWidget->getPixWidget()->centerSdkDiseaseInView(disease);
 				this->m_3dPixScrollWidget->getPixWidget()->centerSdkDiseaseInView(disease);
 				});
 			updatePixWidget();
 		});
+    connect(m_diseaseListWidget, &hnDiseaseListWidget::signal_navigationPerformance,
+        this, [this](double ms)
+    {
+        auto* recorder = m_2dPixScrollWidget->getPixWidget()->sdkPerformanceRecorder();
+        if (!recorder) recorder = m_3dPixScrollWidget->getPixWidget()->sdkPerformanceRecorder();
+        if (recorder) recorder->record(QStringLiteral("list_key_navigation"), ms);
+    });
+    connect(m_diseaseListWidget, &hnDiseaseListWidget::signal_prefetchDiseaseMiles,
+        this, [this](const QVector<double>& miles, bool source2d)
+    {
+        auto project = hnDataManager::getDataManager()->getCurrentProject();
+        if (!project) return;
+        QVector<double> miles2d;
+        QVector<double> miles3d;
+        const double diff = project->get2d3dMileDiff();
+        for (double mile : miles)
+        {
+            miles2d.append(qMax(0.0, source2d ? mile : mile + diff));
+            miles3d.append(qMax(0.0, source2d ? mile - diff : mile));
+        }
+        if (project->get2DProject()) m_2dPixScrollWidget->getPixWidget()->prefetchEncoderMiles(miles2d);
+        if (project->get3DProject()) m_3dPixScrollWidget->getPixWidget()->prefetchEncoderMiles(miles3d);
+    });
 	connect(hnDataManager::getDataManager()->getDiseaseService(), &hnDiseaseService::diseaseDeleted,
 		this, [this](const hnRoadDiseaseInfo&) {
 			this->m_2dPixScrollWidget->getPixWidget()->refreshSdkDiseaseLayer();
@@ -1159,6 +1211,7 @@ void hnRoadDataProcess::createConnect()
 
 	//三维
 	connect(m_diseaseListWidget, &hnDiseaseListWidget::signal_road3dFrameIdxChanged, [this](double encoderMile) {
+		m_3dPixScrollWidget->getPixWidget()->setSdkLinkedNavigationPreview(false);
 		const double targetMile = qMax(0.0, encoderMile);
 		m_3dPixScrollWidget->getPixWidget()->scrollBottomToEncoderMile(targetMile);
 		syncContinuousViews(ContinuousViewSyncSource::Road3D, targetMile);
@@ -1264,6 +1317,13 @@ void hnRoadDataProcess::createConnect()
 				m_3dPixScrollWidget->getPixWidget()->setSingleFrameNavigationEnabled(enabled);
 			}
 		});
+	connect(m_projectConfgDialog, &hnProjectConfig::signal_useThumbnailPreviewChanged, this, [this](bool enabled)
+	{
+		if (m_2dPixScrollWidget && m_2dPixScrollWidget->getPixWidget())
+			m_2dPixScrollWidget->getPixWidget()->setSdkThumbnailPreviewEnabled(enabled);
+		if (m_3dPixScrollWidget && m_3dPixScrollWidget->getPixWidget())
+			m_3dPixScrollWidget->getPixWidget()->setSdkThumbnailPreviewEnabled(enabled);
+	});
 
 #ifdef 地图
 
@@ -1395,11 +1455,18 @@ void hnRoadDataProcess::createProCategory(hnRibbonCategory* page)
 		m_adjustLineCameraAreaAct = new QAction(lineCameraIcon, QStringLiteral("调整线阵有效区域"), this);
 		m_adjustLineCameraAreaAct->setToolTip(QStringLiteral("在线阵二维视图中拖动左右边界，调整有效道路区域"));
 		m_adjustLineCameraAreaAct->setEnabled(false);
-		projectChangePanel->addLargeAction(m_adjustLineCameraAreaAct);
+		// 有效区域统一在导入/打开工程界面调整，不再提供主界面按钮。
 	}
 
 
 	hnRibbonPannel* dataStartHandelPanel = page->addPannel(QStringLiteral("数据预处理工具"));
+	{
+		// 双相机拼接入口固定排在影像生成前，二维工程也可使用。
+		QIcon stitchIcon(QStringLiteral(":/icons/iconsNew/影像拼接.png"));
+		m_stitchImageAct = new QAction(stitchIcon, QStringLiteral("影像拼接"), this);
+		m_stitchImageAct->setToolTip(QStringLiteral("双相机影像拼接"));
+		dataStartHandelPanel->addLargeAction(m_stitchImageAct);
+	}
 	{
 		//影像生成
 		QIcon projectIcon = QIcon::fromTheme(QStringLiteral("projectIcon"),
@@ -1413,7 +1480,7 @@ void hnRoadDataProcess::createProCategory(hnRibbonCategory* page)
 	QIcon cutImageIcon = QIcon::fromTheme(QStringLiteral("cutImageIcon"),
 		QIcon(QStringLiteral(":/icons/iconsNew/影像裁切.png")));
 	m_cutImageAct = new QAction(cutImageIcon, QStringLiteral("&影像裁切"), this);
-	m_cutImageAct->setToolTip(QString::fromLocal8Bit("二维影像裁切"));
+	m_cutImageAct->setToolTip(QStringLiteral("影像裁切"));
 	dataStartHandelPanel->addLargeAction(m_cutImageAct);
 
 
@@ -1605,6 +1672,10 @@ void hnRoadDataProcess::createOutputCategory(hnRibbonCategory* page)
 	diseaseImages->setToolTip(QStringLiteral("按病害逐张导出带病害框和名称的图像，并生成病害信息及 GPS 表。"));
 	commonOutput->addLargeAction(diseaseImages);
 	connect(diseaseImages, &QAction::triggered, this, &hnRoadDataProcess::slot_exportRoadDiseaseImages);
+	QAction* streetDiseaseImages = new QAction(QIcon(QStringLiteral(":/icons/iconsNew/输出报表.png")),
+		QStringLiteral("导出景观病害图像"), this);
+	commonOutput->addLargeAction(streetDiseaseImages);
+	connect(streetDiseaseImages, &QAction::triggered, this, &hnRoadDataProcess::slot_exportStreetDiseaseImages);
 #ifdef DEBUG
 	QIcon projectDatasIcon = QIcon::fromTheme("projectIcon", QIcon(QStringLiteral(":/icons/iconsNew/输出报表.png")));
 	m_allResultDatasAction = new QAction(projectDatasIcon, QStringLiteral("&导出定制报表"), this);
@@ -2508,20 +2579,79 @@ void hnRoadDataProcess::slot_exportRoadDiseaseImages()
 {
     hnApp::hnDataManager* data = hnApp::hnDataManager::getDataManager();
     if (!data->isOpenProject()) { QMessageBox::information(this, QStringLiteral("导出路面病害图像"), QStringLiteral("请先打开工程。")); return; }
-    hnPro::hnProject* currentProject = data->getCurrentProject();
-    if (!currentProject) { QMessageBox::information(this, QStringLiteral("导出路面病害图像"), QStringLiteral("当前工程不可用。")); return; }
+    const QString outputRoot = QFileDialog::getExistingDirectory(this,
+        QStringLiteral("选择路面病害图像输出目录"), m_xrSetting->OutPath);
+    if (outputRoot.isEmpty()) return;
     const auto projects = data->getProjectManager()->getAllBaseProject();
     QProgressDialog progress(QStringLiteral("正在准备病害图像导出…"), QStringLiteral("取消"), 0, 100, this);
     progress.setWindowTitle(QStringLiteral("导出路面病害图像")); progress.setWindowModality(Qt::ApplicationModal); progress.setMinimumDuration(0); progress.setAutoClose(false); progress.show();
     hnRoadDiseaseImageExporter exporter;
-    hnRoadDiseaseImageExporter::Result result = exporter.exportProjects(projects, currentProject->getAbsulotelyPath(), [&progress](int current, int total, const QString& projectName) {
+    hnRoadDiseaseImageExporter::Result result = exporter.exportProjects(projects, outputRoot, [&progress](int current, int total, const QString& projectName) {
         progress.setValue(total > 0 ? qMin(100, current * 100 / total) : 0);
         progress.setLabelText(QStringLiteral("正在处理：%1\n已完成 %2 / %3 张影像").arg(projectName).arg(current).arg(total));
         QApplication::processEvents(); return !progress.wasCanceled();
     });
     progress.close();
-    if (!result.success) { QMessageBox::warning(this, QStringLiteral("导出路面病害图像"), result.error); return; }
-    QMessageBox::information(this, QStringLiteral("导出路面病害图像"), QStringLiteral("导出完成。\n图像 %1 张，跳过 %2 条。\n输出目录：\n%3").arg(result.exported).arg(result.skipped).arg(QDir::toNativeSeparators(result.outputPath)));
+    if (!result.success)
+    {
+        QMessageBox message(QMessageBox::Warning, QStringLiteral("导出路面病害图像"),
+            result.error + QStringLiteral("\n已导出 %1 张，跳过 %2 条。")
+                .arg(result.exported).arg(result.skipped), QMessageBox::Ok, this);
+        if (!result.details.isEmpty()) message.setDetailedText(result.details.join(QStringLiteral("\n")));
+        message.exec();
+        return;
+    }
+    QMessageBox summary(QMessageBox::Information, QStringLiteral("导出路面病害图像"),
+        QStringLiteral("导出完成。\n图像 %1 张，跳过 %2 条。\n输出目录：\n%3")
+            .arg(result.exported).arg(result.skipped).arg(QDir::toNativeSeparators(result.outputPath)),
+        QMessageBox::Ok, this);
+    if (!result.details.isEmpty()) summary.setDetailedText(result.details.join(QStringLiteral("\n")));
+    summary.exec();
+}
+void hnRoadDataProcess::slot_exportStreetDiseaseImages()
+{
+    hnApp::hnDataManager* data = hnApp::hnDataManager::getDataManager();
+    if (!data->isOpenProject() || !data->getCurrentProject())
+    {
+        QMessageBox::information(this, QStringLiteral("导出景观病害图像"), QStringLiteral("请先打开工程。"));
+        return;
+    }
+    const QString outputRoot = QFileDialog::getExistingDirectory(this,
+        QStringLiteral("选择景观病害图像输出目录"), m_xrSetting->OutPath);
+    if (outputRoot.isEmpty()) return;
+    QProgressDialog progress(QStringLiteral("正在准备景观病害图像导出…"),
+        QStringLiteral("取消"), 0, 100, this);
+    progress.setWindowTitle(QStringLiteral("导出景观病害图像"));
+    progress.setWindowModality(Qt::ApplicationModal);
+    progress.setMinimumDuration(0);
+    progress.setAutoClose(false);
+    progress.show();
+    hnStreetDiseaseImageExporter exporter;
+    const hnStreetDiseaseImageExporter::Result result = exporter.exportProjects(
+        data->getProjectManager()->getAllBaseProject(), outputRoot,
+        [&progress](int current, int total, const QString& projectName) {
+            progress.setValue(total > 0 ? qMin(100, current * 100 / total) : 0);
+            progress.setLabelText(QStringLiteral("正在处理：%1\n%2 / %3 条病害")
+                .arg(projectName).arg(current).arg(total));
+            QApplication::processEvents();
+            return !progress.wasCanceled();
+        });
+    progress.close();
+    if (!result.success)
+    {
+        QMessageBox message(QMessageBox::Warning, QStringLiteral("导出景观病害图像"),
+            result.error + QStringLiteral("\n已导出 %1 张，跳过 %2 条。")
+                .arg(result.exported).arg(result.skipped), QMessageBox::Ok, this);
+        if (!result.details.isEmpty()) message.setDetailedText(result.details.join(QStringLiteral("\n")));
+        message.exec();
+        return;
+    }
+    QString message = QStringLiteral("导出完成。图像 %1 张，跳过 %2 条。\n输出目录：\n%3")
+        .arg(result.exported).arg(result.skipped).arg(QDir::toNativeSeparators(result.outputPath));
+    QMessageBox summary(QMessageBox::Information, QStringLiteral("导出景观病害图像"),
+        message, QMessageBox::Ok, this);
+    if (!result.details.isEmpty()) summary.setDetailedText(result.details.join(QStringLiteral("\n")));
+    summary.exec();
 }
 void hnRoadDataProcess::slot_exportRoadNegativeSamples()
 {
@@ -2556,6 +2686,79 @@ void hnRoadDataProcess::exportRoadDiseaseSamples(bool deleted)
         .arg(count).arg(QDir::toNativeSeparators(output)));
 }
 
+// 批量执行期间关闭窗口等同于请求停止；事务结束后才允许关闭。
+class hn2dImportProgressDialog : public QDialog
+{
+public:
+    explicit hn2dImportProgressDialog(QWidget* parent)
+        : QDialog(parent), m_stopped(false), m_finished(false),
+          m_summary(new QLabel(this)), m_stage(new QLabel(this)),
+          m_projects(new QProgressBar(this)), m_records(new QProgressBar(this)),
+          m_details(new QPlainTextEdit(this)), m_button(new QPushButton(QStringLiteral("停止"), this))
+    {
+        setWindowTitle(QStringLiteral("批量导入二维病害"));
+        setWindowModality(Qt::ApplicationModal);
+        resize(850, 580);
+        m_summary->setWordWrap(true);
+        m_stage->setWordWrap(true);
+        m_stage->setTextFormat(Qt::PlainText);
+        m_details->setReadOnly(true);
+        QVBoxLayout* layout = new QVBoxLayout(this);
+        layout->addWidget(m_summary);
+        layout->addWidget(m_projects);
+        layout->addWidget(m_stage);
+        layout->addWidget(m_records);
+        layout->addWidget(m_details, 1);
+        layout->addWidget(m_button);
+        connect(m_button, &QPushButton::clicked, this, &hn2dImportProgressDialog::reject);
+    }
+
+    bool wasCanceled() const { return m_stopped; }
+    void setSummary(int completed, int total, int successes, int failures, int stopped)
+    {
+        m_projects->setRange(0, total);
+        m_projects->setValue(completed);
+        m_projects->setFormat(QStringLiteral("已处理 %v / %m 个工程"));
+        m_summary->setText(QStringLiteral("成功 %1 个 ｜ 失败 %2 个 ｜ 已停止 %3 个 ｜ 待处理 %4 个")
+            .arg(successes).arg(failures).arg(stopped).arg(total - completed));
+    }
+    void setStage(int value, int total, const QString& text)
+    {
+        m_stage->setText(text);
+        m_records->setRange(0, total);
+        m_records->setValue(value);
+    }
+    void appendDetails(const QString& text) { m_details->appendPlainText(text); }
+    void finish(const QString& text)
+    {
+        m_finished = true;
+        setStage(1, 1, text);
+        m_button->setEnabled(true);
+        m_button->setText(QStringLiteral("关闭"));
+    }
+    void reject() override
+    {
+        if (m_finished)
+        {
+            QDialog::reject();
+            return;
+        }
+        m_stopped = true;
+        m_button->setEnabled(false);
+        m_button->setText(QStringLiteral("正在停止，请等待当前工程回滚…"));
+    }
+
+private:
+    bool m_stopped;
+    bool m_finished;
+    QLabel* m_summary;
+    QLabel* m_stage;
+    QProgressBar* m_projects;
+    QProgressBar* m_records;
+    QPlainTextEdit* m_details;
+    QPushButton* m_button;
+};
+
 void hnRoadDataProcess::slot_import2dDiseases()
 {
     hnApp::hnDataManager* data = hnApp::hnDataManager::getDataManager();
@@ -2574,7 +2777,11 @@ void hnRoadDataProcess::slot_import2dDiseases()
             continue;
         }
         const QString key = QDir::cleanPath(QString::fromLocal8Bit(project->getDB()->getDBPath())).toLower();
-        if (databases.contains(key)) continue;
+        if (databases.contains(key))
+        {
+            details << QStringLiteral("【跳过】%1：成果库与其他工程重复，避免重复覆盖。数据库：%2").arg(project->getProjectName(), key);
+            continue;
+        }
         databases.insert(key);
         eligible.append(project);
     }
@@ -2587,30 +2794,25 @@ void hnRoadDataProcess::slot_import2dDiseases()
         QStringLiteral("将处理全部 %1 个可导入工程。\n\n将清空这些工程已有的路面和景观病害，包括在二三维软件内新增和修改的病害，再按二维源文件原样导入，不合并病害。\n\n每个工程覆盖前自动备份成果库；导入失败保留原病害。是否继续？").arg(eligible.size()),
         QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
 
-    QProgressDialog progress(this);
-    progress.setMinimumDuration(0);
-    progress.setWindowTitle(QStringLiteral("批量导入二维病害"));
-    progress.setWindowModality(Qt::ApplicationModal);
-    progress.setCancelButtonText(QStringLiteral("停止"));
-    progress.setRange(0, eligible.size());
-    progress.setAutoClose(false);
-    progress.setAutoReset(false);
-    progress.setFixedSize(560, 150);
-    progress.setLabelText(QStringLiteral("准备导入，请稍候…"));
-    progress.ensurePolished();
-    progress.setValue(0);
+    hn2dImportProgressDialog progress(this);
+    progress.setSummary(0, eligible.size(), 0, 0, 0);
+    progress.setStage(0, 0, QStringLiteral("准备导入，请稍候…"));
+    progress.appendDetails(details.join(QStringLiteral("\n")));
     progress.show();
+    QApplication::processEvents();
     int successes = 0;
     int failures = 0;
     int skippedRecords = 0;
+    int stopped = 0;
     int next = 0;
     for (; next < eligible.size(); ++next)
     {
         if (progress.wasCanceled()) break;
         hnPro::hnProject* project = eligible.at(next);
         const QString name = project->getProjectName();
-        progress.setLabelText(QStringLiteral("正在处理 %1 / %2\n%3").arg(next + 1).arg(eligible.size()).arg(progress.fontMetrics().elidedText(name, Qt::ElideMiddle, 510)));
-        progress.setToolTip(name);
+        const int detailStart = details.size();
+        progress.appendDetails(QStringLiteral("\n【开始】%1 / %2：%3\n二维源工程：%4\n目标成果库：%5")
+            .arg(next + 1).arg(eligible.size()).arg(name, project->get2DProPath(), QString::fromLocal8Bit(project->getDB()->getDBPath())));
         hn2dDiseaseExchangeService service(project);
         hn2dDiseaseExchangeService::Result result;
         try
@@ -2618,6 +2820,9 @@ void hnRoadDataProcess::slot_import2dDiseases()
             result = service.replaceDiseases([&progress]() {
                 QApplication::processEvents();
                 return progress.wasCanceled();
+            }, [&progress, &name](int value, int total, const QString& stage) {
+                progress.setStage(value, total, name + QStringLiteral("\n") + stage);
+                QApplication::processEvents();
             });
         }
         catch (...)
@@ -2629,30 +2834,33 @@ void hnRoadDataProcess::slot_import2dDiseases()
             ++successes;
             skippedRecords += result.skippedCount;
             details << QStringLiteral("【成功】%1：路面 %2 条，景观 %3 条，跳过 %4 条。\n备份：%5").arg(name).arg(result.roadCount).arg(result.streetCount).arg(result.skippedCount).arg(result.backupPath);
-            if (!result.warnings.isEmpty())
-                details << result.warnings.join(QStringLiteral("\n"));
+
         }
         else
         {
-            if (!result.stopped) ++failures;
-            details << QStringLiteral("【%1】%2：%3").arg(result.stopped ? QStringLiteral("停止") : QStringLiteral("失败"), name, result.error);
+            if (result.stopped) ++stopped;
+            else ++failures;
+            details << QStringLiteral("【%1】%2：%3").arg(result.stopped ? QStringLiteral("停止") : QStringLiteral("失败"), name,
+                result.error.isEmpty() ? QStringLiteral("已停止，尚未覆盖原病害。") : result.error);
+            if (!result.backupPath.isEmpty())
+                details << QStringLiteral("备份路径（请确认文件存在）：%1").arg(result.backupPath);
         }
-        progress.setValue(next + 1);
+        if (!result.warnings.isEmpty()) details << result.warnings.join(QStringLiteral("\n"));
+        for (int i = detailStart; i < details.size(); ++i) progress.appendDetails(details.at(i));
+        progress.setSummary(next + 1, eligible.size(), successes, failures, stopped);
         if (result.stopped) { ++next; break; }
     }
     for (int i = next; i < eligible.size(); ++i)
-        details << QStringLiteral("【未处理】%1：用户停止。").arg(eligible.at(i)->getProjectName());
-    progress.close();
+        progress.appendDetails(QStringLiteral("【未处理】%1：用户停止。").arg(eligible.at(i)->getProjectName()));
     // 服务始终显式使用目标工程，批次期间无需切换当前工程。
     data->getDiseaseService()->setProject(data->getCurrentProject());
     data->getDiseaseService()->invalidateCache();
     updateAllWidget();
-    QMessageBox result(this);
-    result.setWindowTitle(QStringLiteral("二维病害批量导入结果"));
-    result.setIcon(failures > 0 || skippedRecords > 0 ? QMessageBox::Warning : QMessageBox::Information);
-    result.setText(QStringLiteral("导入结束：成功 %1 个，失败 %2 个，跳过记录 %3 条。\n各工程处理状态、跳过原因及备份路径见详细信息。").arg(successes).arg(failures).arg(skippedRecords));
-    result.setDetailedText(details.join(QStringLiteral("\n\n")));
-    result.exec();
+    const QString summary = QStringLiteral("导入结束：成功 %1 个，失败 %2 个，停止 %3 个，未处理 %4 个；成功工程跳过记录 %5 条。\n已完成工程已提交；停止或失败的工程请查看上述明细。")
+        .arg(successes).arg(failures).arg(stopped).arg(eligible.size() - next).arg(skippedRecords);
+    progress.appendDetails(summary);
+    progress.finish(summary);
+    progress.exec();
 }
 
 void hnRoadDataProcess::slot_output2dDiseases()
@@ -2806,7 +3014,7 @@ void hnRoadDataProcess::slot_changeRgb3dMode()
 void hnRoadDataProcess::slot_cutImage()
 {
 	auto project = hnDataManager::getDataManager()->getCurrentProject();
-	if (!project || project->getProjectType() == PROJECT_2D_TYPE)
+	if (!project)
 	{
 		return;
 	}
@@ -3011,6 +3219,12 @@ bool hnRoadDataProcess::canUseContinuousViewSync() const
 
 void hnRoadDataProcess::syncStreetViewBy2dEncoderMile(double encoderMile)
 {
+	// 拖动进度条时不同步读取景观图片；松开后的最终联动仍按原流程加载。
+	if ((m_2dPixScrollWidget && m_2dPixScrollWidget->getPixWidget()->isSdkNavigationPreviewActive())
+		|| (m_3dPixScrollWidget && m_3dPixScrollWidget->getPixWidget()->isSdkBrowseActive()
+            && m_3dPixScrollWidget->getPixWidget()->isSdkNavigationPreviewActive())) return;
+	ViewPerformanceScope streetScope(m_2dPixScrollWidget ? m_2dPixScrollWidget->getPixWidget()->sdkPerformanceRecorder() : nullptr,
+		QStringLiteral("street_sync"));
 	if (!hnDataManager::getDataManager()->isOpenProject() || !m_pStreetViewWidget)
 	{
 		return;
@@ -3038,6 +3252,9 @@ void hnRoadDataProcess::syncStreetViewBy2dEncoderMile(double encoderMile)
 
 void hnRoadDataProcess::syncContinuousViews(ContinuousViewSyncSource source, double sourceEncoderMile)
 {
+    auto* recorder = m_2dPixScrollWidget ? m_2dPixScrollWidget->getPixWidget()->sdkPerformanceRecorder() : nullptr;
+    if (!recorder && m_3dPixScrollWidget) recorder = m_3dPixScrollWidget->getPixWidget()->sdkPerformanceRecorder();
+    ViewPerformanceScope syncScope(recorder, QStringLiteral("view_link"), QString::number(static_cast<int>(source)));
 	if (m_isProgrammaticViewSync)
 	{
 		return;
@@ -3058,7 +3275,8 @@ void hnRoadDataProcess::syncContinuousViews(ContinuousViewSyncSource source, dou
 	const bool has2dView = project->get2DProject()
 		&& m_2dPixScrollWidget && m_2dPixScrollWidget->getPixWidget();
 	const bool has3dView = project->get3DProject()
-		&& m_3dPixScrollWidget && m_3dPixScrollWidget->getPixWidget();
+		&& m_3dPixScrollWidget && m_3dPixScrollWidget->getPixWidget()
+        && m_3dPixScrollWidget->getPixWidget()->isSdkBrowseActive();
 	const bool canSync23d = has2dView && has3dView;
 	const double sourceMile = qMax(0.0, sourceEncoderMile);
 	const double syncToleranceMeters = 0.01;
@@ -3085,6 +3303,8 @@ void hnRoadDataProcess::syncContinuousViews(ContinuousViewSyncSource source, dou
 		{
 			const double diff2d3d = project->get2d3dMileDiff();
 			const double target3dMile = qMax(0.0, sourceMile - diff2d3d);
+            m_3dPixScrollWidget->getPixWidget()->setSdkLinkedNavigationPreview(
+                m_2dPixScrollWidget->getPixWidget()->isSdkNavigationPreviewActive());
 			scrollBottomIfNeeded(m_3dPixScrollWidget->getPixWidget(), target3dMile);
 		}
 
@@ -3102,6 +3322,8 @@ void hnRoadDataProcess::syncContinuousViews(ContinuousViewSyncSource source, dou
 		{
 			const double diff2d3d = project->get2d3dMileDiff();
 			const double target2dMile = qMax(0.0, sourceMile + diff2d3d);
+            m_2dPixScrollWidget->getPixWidget()->setSdkLinkedNavigationPreview(
+                m_3dPixScrollWidget->getPixWidget()->isSdkNavigationPreviewActive());
 			scrollBottomIfNeeded(m_2dPixScrollWidget->getPixWidget(), target2dMile);
 			syncStreetViewBy2dEncoderMile(target2dMile);
 			m_3dPixScrollWidget->getPixWidget()->refreshSdkViewState();
@@ -4202,7 +4424,7 @@ void hnRoadDataProcess::updateProjectTypeActionVisibility(PROJECT_TYPE projectTy
 	m_ComputeGeoaligAction->setVisible(isVisible);
 	m_2d3dMileCorrentAct->setVisible(isVisible);
 	m_createImageAct->setVisible(isVisible);
-	m_cutImageAct->setVisible(isVisible);
+	m_cutImageAct->setVisible(true);
 	m_oDViewportAct->setVisible(isVisible);
 	m_3dGrayModeAct->setVisible(isVisible);
 	m_3dRgbModeAct->setVisible(isVisible);
@@ -4248,6 +4470,7 @@ void hnRoadDataProcess::updateProjectTypeActionVisibility(PROJECT_TYPE projectTy
 
 void hnRoadDataProcess::clearCurrentProjectUiState()
 {
+    ++m_diseaseNavigationTicket;
 	if (m_IrmShowWidget) m_IrmShowWidget->resetData();
 	// 无工程时恢复初始功能区状态，避免保留上一工程的隐藏状态。
 	updateProjectTypeActionVisibility(PROJECT_23D_TYPE);
@@ -4582,8 +4805,6 @@ void hnRoadDataProcess::openProjectSlot()
 		return;
 	}
 
-	m_projectListTreeWidget->clear();
-
 	m_xrSetting->DefaultPath = projectPath;
 	m_xrSetting->writeData();
 	hnCommon::PROJECT_TYPE  nWorkType = PROJECT_2D_TYPE;
@@ -4610,6 +4831,11 @@ void hnRoadDataProcess::openProjectSlot()
 	{
 		return;
 	}
+	if (m_projectDataInfos.empty())
+	{
+		QMessageBox::information(this, QStringLiteral("\u63d0\u793a"), QStringLiteral("\u8bf7\u81f3\u5c11\u9009\u62e9\u4e00\u4e2a\u5de5\u7a0b\u3002"));
+		return;
+	}
 	if (!validateProjectsBeforeOpen(m_projectDataInfos, this))
 	{
 		return;
@@ -4628,6 +4854,12 @@ void hnRoadDataProcess::openProjectSlot()
 	//初始化工程
 	loading.setMessage(QStringLiteral("正在初始化工程..."));
 	bool initok = m_projects->initProject(m_projectDataInfos);
+	if (!initok)
+	{
+		qWarning().noquote() << "[HN_PROJECT][ImportOpenFailed]" << "reason=initProjectFailed" << "path=" << projectPath;
+		QMessageBox::critical(this, QStringLiteral("\u5bfc\u5165\u5de5\u7a0b\u5931\u8d25"), QStringLiteral("\u5de5\u7a0b\u521d\u59cb\u5316\u5931\u8d25\uff0c\u8bf7\u68c0\u67e5\u5de5\u7a0b\u6570\u636e\u548c\u65e5\u5fd7\u3002"));
+		return;
+	}
 	if (initok)
 	{
 		// 初始化只负责把工程对象加入管理器，当前工程仍需显式选定。
@@ -4650,6 +4882,8 @@ void hnRoadDataProcess::openProjectSlot()
 			qWarning().noquote() << "[HN_PROJECT][ImportOpenFailed]"
 				<< "reason=currentProjectNotSelected"
 				<< "project=" << initialProjectName;
+			QMessageBox::critical(this, QStringLiteral("\u5bfc\u5165\u5de5\u7a0b\u5931\u8d25"),
+				QStringLiteral("\u5de5\u7a0b\u5df2\u521d\u59cb\u5316\uff0c\u4f46\u672a\u80fd\u9009\u4e2d\u9996\u4e2a\u5de5\u7a0b\uff1a%1\u3002\u8bf7\u68c0\u67e5\u5de5\u7a0b\u540d\u79f0\u548c\u65e5\u5fd7\u3002").arg(initialProjectName));
 			return;
 		}
 
@@ -4667,6 +4901,8 @@ void hnRoadDataProcess::openProjectSlot()
 		hnPro::hnProject* currentProject = m_projects->getCurrentProject();
 		emit signal_updateProject(currentProject->getCurProSetInfo(),
 			currentProject->getCurrentMarkVector(), currentProject->getCurrentMilePileVector());
+		// 导入流程清空过地图页面，选定工程后须重新加载；当前工程双击会提前返回。
+		emit signal_loadBaiduMap();
 		//更新所有界面
 		this->updateAllWidget();
 
@@ -5209,126 +5445,115 @@ QMessageBox::about(this, QStringLiteral("提示"), QStringLiteral("输出完毕!
 
 void hnRoadDataProcess::slot_gpsMatching()
 {
-	if (!m_projects->isHasProject())
+	if (!m_projects->isHasProject()) return;
+	hnPro::hnProjectManager* manager = hnApp::hnDataManager::getDataManager()->getProjectManager();
+	QVector<hnPro::hnProject*> projects;
+	for (auto project : manager->getAllBaseProject())
 	{
+		if (project && project->get2DProject() &&
+			(project->getProjectType() == hnCommon::PROJECT_2D_TYPE || project->getProjectType() == hnCommon::PROJECT_23D_TYPE))
+			projects.append(project);
+	}
+	if (projects.isEmpty())
+	{
+		QMessageBox::information(this, QStringLiteral("GPS 桩号匹配"), QStringLiteral("当前没有可匹配的二维或二三维工程。"));
 		return;
 	}
-
-	hnPro::hnProjectManager* manager = hnApp::hnDataManager::getDataManager()->getProjectManager();
-	auto allPorject = manager->getAllBaseProject();
-	QMessageBox msgBox;
-	msgBox.setWindowTitle(QStringLiteral("设备选择"));
-	msgBox.setText(QStringLiteral("二三维设备采集选择【是】, 模块化设备采集选择【否】"));
-	msgBox.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
-	msgBox.setDefaultButton(QMessageBox::Yes);
-	int ret = msgBox.exec();
-	if (ret == QMessageBox::Yes)
-	{
-		m_xrSetting->equipType = 1;
-	}
-	else if (ret == QMessageBox::No)
-	{
-		m_xrSetting->equipType = 0;
-	}
-	m_xrSetting->writeData();
-	for (auto project : allPorject)
-	{
-		auto type = project->getProjectType();
-		switch (type)
+	hnGpsMatchingDialog dialog(projects, m_xrSetting->equipType,
+		[this](hnPro::hnProject* project, int equipment, hnGpsMatchContext* context)
 		{
-		case hnCommon::PROJECT_XD_3D_TYPE:
-			break;
-		case hnCommon::PROJECT_JD_3D_TYPE:
-			break;
-		case hnCommon::PROJECT_2D_TYPE:
-		case hnCommon::PROJECT_23D_TYPE:
-		{
-			QString projectBase2dPath = project->get2DProPath();
-
-			QApplication::setOverrideCursor(Qt::WaitCursor);
-			MappingGPS2Mile(project, projectBase2dPath);
-
-			break;
-		}
-		default:
-			break;
-		}
-	}
-
-	QApplication::restoreOverrideCursor();
-
+			m_xrSetting->equipType = equipment;
+			m_xrSetting->writeData();
+			return MappingGPS2Mile(project, project->get2DProPath(), context);
+		}, this);
+	dialog.exec();
 }
 
-void hnRoadDataProcess::MappingGPS2Mile(hnPro::hnProject* project, QString baseProjectPath)
+hnGpsMatchResult hnRoadDataProcess::MappingGPS2Mile(hnPro::hnProject* project, QString baseProjectPath, hnGpsMatchContext* context)
 {
-	bool IsIRIMap = false;
-	bool IsRoadMap = false;
-	bool IsRutMap = false;
-	bool IsStreetMap = false;
-
-	IsRoadMap = GetRoadGPSTime2Dmi(project, "Road");
-
-	if (!IsRoadMap)
+	hnGpsMatchResult result;
+	hnGpsMatchBackup backup;
+	if (!context->report(0, QStringLiteral("备份已有 GPS 匹配结果")))
 	{
-		IsRoadMap = GetRoadGPSTime2Dmi(project, "Street");
+		result.cancelled = true;
+		return result;
 	}
-	if (IsRoadMap)
+	if (!backup.prepare(baseProjectPath, result.error)) return result;
+	result.backupPath = backup.path();
+	try
 	{
-		bool ok = false;
-		QStringList subpath = { "\\GPSModel\\gps.txt","\\gps.dat", "\\RoadImg\\SYN\\gps.txt", "\\StreetImg\\SYN\\gps.txt",
-			"\\IRIMTD\\SYN0\\gps.txt","\\IRIMTD\\SYN1\\gps.txt","\\camera0\\gps.txt","\\camera1\\gps.txt" };
-		QString gpsfile;
-
-		for (int i = 0; i < subpath.size(); i++)
+		do
 		{
-			gpsfile = project->get2DProPath() + subpath.at(i);
-			QFile gpsFile(gpsfile);
-			if (gpsFile.exists() && !ok)
+			bool triggerMatched = false;
+			const QStringList modules = QStringList() << QStringLiteral("Road") << QStringLiteral("Street");
+			for (const QString& module : modules)
 			{
-				ok = GetGPSMileMapping(project, gpsfile);
-				if (!ok)
-				{
-					continue;
-				}
-				break;
+				const QString path = QDir(baseProjectPath).filePath(module + QStringLiteral("Img/SYN/trigger.txt"));
+				const QString name = module == QStringLiteral("Road") ? QStringLiteral("路面相机") : QStringLiteral("景观相机");
+				if (!context->report(5, QStringLiteral("检查 %1 trigger：%2").arg(name, path))) break;
+				context->error.clear();
+				triggerMatched = GetRoadGPSTime2Dmi(project, module, context);
+				result.details << QStringLiteral("%1 trigger：%2\n%3").arg(name, path, triggerMatched ? QStringLiteral("采用")
+					: context->error.isEmpty() ? QStringLiteral("未采用：读取、格式或时间校验未通过") : context->error);
+				if (triggerMatched) { result.triggerModule = name; result.triggerPath = path; break; }
 			}
-
-		}
-		if (ok)
-		{
-			QString  highGpsFilePath = baseProjectPath + "/GPSModel/gps.txt";
-			if (QFile::exists(highGpsFilePath))
+			if (!triggerMatched) { result.error = QStringLiteral("没有可用的 trigger 同步数据，未完成时间与里程匹配。"); break; }
+			const QStringList paths = QStringList() << QStringLiteral("GPSModel/gps.txt") << QStringLiteral("gps.dat")
+				<< QStringLiteral("RoadImg/SYN/gps.txt") << QStringLiteral("StreetImg/SYN/gps.txt")
+				<< QStringLiteral("IRIMTD/SYN0/gps.txt") << QStringLiteral("IRIMTD/SYN1/gps.txt")
+				<< QStringLiteral("camera0/gps.txt") << QStringLiteral("camera1/gps.txt");
+			const QStringList names = QStringList() << QStringLiteral("高精度定位模块") << QStringLiteral("工程 GPS")
+				<< QStringLiteral("路面相机") << QStringLiteral("景观相机") << QStringLiteral("平整度 / 构造深度 SYN0")
+				<< QStringLiteral("平整度 / 构造深度 SYN1") << QStringLiteral("Camera0") << QStringLiteral("Camera1");
+			bool gpsMatched = false;
+			for (int i = 0; i < paths.size(); ++i)
 			{
-
-				HighAccuracyPositioning  position(project);
-				position.writeHighAccPicture();
+				const QString path = QDir(baseProjectPath).filePath(paths.at(i));
+				if (!QFile::exists(path)) { result.details << QStringLiteral("GPS 未采用（文件缺失）：%1").arg(path); continue; }
+				if (!context->report(25, QStringLiteral("读取 %1 GPS：%2").arg(names.at(i), path))) break;
+				context->error.clear();
+				gpsMatched = GetGPSMileMapping(project, path, context);
+				result.details << QStringLiteral("GPS %1：%2\n%3").arg(names.at(i), path, gpsMatched ? QStringLiteral("采用")
+					: context->error.isEmpty() ? QStringLiteral("未采用：时间匹配或结果写入未通过") : context->error);
+				if (gpsMatched) { result.gpsModule = names.at(i); result.gpsPath = path; break; }
 			}
+			if (!gpsMatched) { result.error = QStringLiteral("未找到可完成匹配的 GPS 数据，详见各候选文件处理记录。"); break; }
+			if (!context->report(90, QStringLiteral("检查生成结果、统计桩号范围与 GPS 缺测"))) break;
+			if (!result.inspectOutputs(baseProjectPath)) { result.error = QStringLiteral("生成结果为空、格式异常或无法读取。"); break; }
+			if (QFile::exists(QDir(baseProjectPath).filePath(QStringLiteral("GPSModel/gps.txt"))))
+			{
+				if (!context->report(95, QStringLiteral("生成高精度影像定位结果"))) break;
+				HighAccuracyPositioning position(project);
+				if (result.matchedRows >= 2 && position.writeHighAccPicture())
+					result.outputs << QDir(baseProjectPath).filePath(QStringLiteral("HighGps2Mile.txt"));
+				else result.warnings << QStringLiteral("基本匹配已完成，高精度影像定位结果未生成。");
+			}
+			if (!context->report(100, QStringLiteral("匹配完成，刷新工程定位数据"))) break;
 			project->get2DProject()->initGpsInfos();
-		}
-		if (!ok)
-		{
-			QMessageBox msgBox;
-			msgBox.setWindowTitle(QStringLiteral("错误"));
-			msgBox.setText(project->get2DProName() + QStringLiteral("所有gps文件有效gps信息不足5条,gps计算失败!"));
-			msgBox.setStandardButtons(QMessageBox::Ok);
-			msgBox.setDefaultButton(QMessageBox::Ok);
-			int ret = msgBox.exec();
-		}
+			result.success = true;
+		} while (false);
 	}
-	else
+	catch (const std::exception& exception)
 	{
-		QMessageBox msgBox;
-		msgBox.setWindowTitle(QStringLiteral("错误"));
-		msgBox.setText(QStringLiteral("生成 GPSTime2Dmi.txt GPS时间和里程映射文件 失败！"));
-		msgBox.setStandardButtons(QMessageBox::Ok);
-		msgBox.setDefaultButton(QMessageBox::Ok);
-		int ret = msgBox.exec();
+		result.error = QStringLiteral("GPS 匹配异常：%1").arg(QString::fromLocal8Bit(exception.what()));
 	}
-
-
+	catch (...)
+	{
+		result.error = QStringLiteral("GPS 匹配发生未知异常。");
+	}
+	if (!result.success)
+	{
+		result.cancelled = context->cancelled && context->cancelled();
+		QString restoreError;
+		if (!backup.restore(restoreError)) result.error += QStringLiteral("\n") + restoreError;
+		else result.details << QStringLiteral("本次未完成，已恢复本工程原有匹配结果。");
+		result.outputs.clear();
+		if (result.cancelled && restoreError.isEmpty()) result.error = QStringLiteral("用户取消，本工程原有结果已恢复。");
+	}
+	return result;
 }
 
-bool hnRoadDataProcess::GetRoadGPSTime2Dmi(hnPro::hnProject* project, QString ImgSource)
+bool hnRoadDataProcess::GetRoadGPSTime2Dmi(hnPro::hnProject* project, QString ImgSource, hnGpsMatchContext* context)
 {
 	QString gpsModelFile = project->get2DProPath() + "/GPSModel/gps.txt";
 	bool needSub1s = false;
@@ -5344,7 +5569,7 @@ bool hnRoadDataProcess::GetRoadGPSTime2Dmi(hnPro::hnProject* project, QString Im
 	}
 
 	QString fpath = QString("%1/%2Img/SYN/trigger.txt").arg(project->get2DProPath()).arg(ImgSource);
-	if (!QFile::exists(fpath)) return false;
+	if (!QFile::exists(fpath)) { if (context) context->error = QStringLiteral("同步文件不存在"); return false; }
 
 	QFile file(fpath);
 	if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return false;
@@ -5354,8 +5579,56 @@ bool hnRoadDataProcess::GetRoadGPSTime2Dmi(hnPro::hnProject* project, QString Im
 	while (!in.atEnd()) {
 		QString line = in.readLine();
 		syntrigstrs.append(line);
+		if (context && syntrigstrs.size() % 1000 == 0 && !context->report(10, QStringLiteral("读取 trigger 同步记录"))) return false;
 	}
 	file.close();
+	if (syntrigstrs.isEmpty()) { if (context) context->error = QStringLiteral("同步文件为空"); return false; }
+
+	// 线阵路面同步文件使用十进制帧号、日期、时分秒、毫秒、DMI(mm)。
+	// 保留实际触发里程，禁止按面阵的两米帧距压缩；失败时保留旧映射文件。
+	if (project->isLineCameraProject() && ImgSource == QStringLiteral("Road"))
+	{
+		QList<SynTrigInfo> triggers;
+		int rowNumber = 0;
+		for (const QString& line : syntrigstrs)
+		{
+			if (context && ++rowNumber % 500 == 0 && !context->report(15, QStringLiteral("解析线阵路面实际触发里程"))) return false;
+			const QStringList fields = line.trimmed().split(',');
+			bool frameOk = false;
+			if (fields.size() != 7) continue;
+			fields.at(0).mid(1).toULongLong(&frameOk, 10);
+			if (!frameOk || !fields.at(0).startsWith(QChar('%'))) continue;
+			bool dmiOk = false;
+			const double dmi = fields.at(5).toDouble(&dmiOk) / 1000.0;
+			const QString time = fields.at(2) + fields.at(3).rightJustified(3, QChar('0'));
+			if (!dmiOk || !qIsFinite(dmi) || dmi < 0.0 ||
+				!QDateTime::fromString(fields.at(1) + time, QStringLiteral("yyyyMMddHHmmsszzz")).isValid())
+				return false;
+			if (!triggers.isEmpty() && dmi <= triggers.last()._trigdmi)
+			{
+				if (dmi == triggers.last()._trigdmi) continue;
+				return false;
+			}
+			triggers.append(SynTrigInfo(fields.at(0).mid(1), fields.at(1), time, QString::number(dmi, 'f', 3)));
+		}
+		if (triggers.size() >= 3)
+		{
+			if (context && !context->report(20, QStringLiteral("生成 GPS 时间与里程映射"))) return false;
+			QSaveFile output(project->get2DProPath() + QStringLiteral("/GPSTime2Dmi.txt"));
+			if (!output.open(QIODevice::WriteOnly | QIODevice::Text)) return false;
+			QTextStream stream(&output);
+			const double start = 0.0;
+			const double end = project->getCurProSetInfo().dEndEnclMile;
+			if (start < triggers.first()._trigdmi)
+				stream << SynTrigInfo(triggers.at(0), triggers.at(1), start).toString() << "\n";
+			for (const SynTrigInfo& trigger : triggers)
+				stream << trigger.toString() << "\n";
+			if (end > triggers.last()._trigdmi)
+				stream << SynTrigInfo(triggers.at(triggers.size() - 2), triggers.last(), end).toString() << "\n";
+			stream.flush();
+			return stream.status() == QTextStream::Ok && output.commit();
+		}
+	}
 
 	QList<QString> tempStrs;
 	QSet<QString> filterSet = { "G", "g", "?" };
@@ -5539,6 +5812,7 @@ bool hnRoadDataProcess::GetRoadGPSTime2Dmi(hnPro::hnProject* project, QString Im
 	for (const QString& linestr : syntrigstrs) {
 		errorRow++;
 		++linecnt;
+		if (context && linecnt % 500 == 0 && !context->report(15, QStringLiteral("解析 trigger 触发里程"))) return false;
 		if (linestr.startsWith("%CDA") || linestr.startsWith("%BDA")) {
 			try {
 				tidx = linestr.lastIndexOf('%');
@@ -5679,52 +5953,60 @@ bool hnRoadDataProcess::GetRoadGPSTime2Dmi(hnPro::hnProject* project, QString Im
 			tempTrigInfo = SynTrigInfo(syntriglist[0], syntriglist[1], i);
 			gpstrigstrs.append(tempTrigInfo.toString());
 		}
-		double otherDmi = 0;
-		int times = 0;
-		for (int i = 1; i < triglen; ++i)
+		if (project->isLineCameraProject())
 		{
-			QString synValueString = syntriglist[i - 1].toString();
-			gpstrigstrs.append(syntriglist[i - 1].toString());
-			for (double j = syntriglist[i - 1]._trigdmi + 2; j < syntriglist[i]._trigdmi; j += 2)
+			for (const SynTrigInfo& trigger : syntriglist) gpstrigstrs.append(trigger.toString());
+		}
+		else
+		{
+			double otherDmi = 0;
+			int times = 0;
+			for (int i = 1; i < triglen; ++i)
 			{
+				QString synValueString = syntriglist[i - 1].toString();
+				gpstrigstrs.append(syntriglist[i - 1].toString());
+				for (double j = syntriglist[i - 1]._trigdmi + 2; j < syntriglist[i]._trigdmi; j += 2)
+				{
 
-				int indexSub = qAbs(syntriglist[i - 1]._FrameIndex - syntriglist[i]._FrameIndex) * 2;
-				bool needAdd = indexSub == (syntriglist[i]._trigdmi - syntriglist[i - 1]._trigdmi);
-				if (needAdd) {
-					times++;
-					tempTrigInfo = SynTrigInfo(syntriglist[i - 1], syntriglist[i], j);
-					synValueString = tempTrigInfo.toString();
+					int indexSub = qAbs(syntriglist[i - 1]._FrameIndex - syntriglist[i]._FrameIndex) * 2;
+					bool needAdd = indexSub == (syntriglist[i]._trigdmi - syntriglist[i - 1]._trigdmi);
+					if (needAdd) {
+						times++;
+						tempTrigInfo = SynTrigInfo(syntriglist[i - 1], syntriglist[i], j);
+						synValueString = tempTrigInfo.toString();
+						gpstrigstrs.append(tempTrigInfo.toString());
+					}
+
+				}
+			}
+			double sumStopLength = 0;
+			for (int i = 1; i < gpstrigstrs.size(); ++i) {
+				double preDmi = gpstrigstrs[i - 1].split(' ')[1].toDouble();
+				double nowDmi = gpstrigstrs[i].split(' ')[1].toDouble();
+				otherDmi = (nowDmi - preDmi - 2);
+				if (otherDmi != 0) {
+					sumStopLength += otherDmi;
+					for (int d = i; d < gpstrigstrs.size(); d++) {
+						double newDmi = gpstrigstrs[d].split(' ')[1].toDouble() - otherDmi;
+						QString newStr = gpstrigstrs[d].split(' ')[0] + " " + QString::number(newDmi);
+						gpstrigstrs[d] = newStr;
+					}
+				}
+			}
+			triglen--;
+			QString lastMsg = syntriglist[triglen]._trigtime + " " + QString::number(syntriglist[triglen]._trigdmi - sumStopLength);
+			gpstrigstrs.append(lastMsg);
+			double endEnclMile = project->getCurProSetInfo().dEndEnclMile;
+			for (double i = syntriglist[triglen]._trigdmi + 2; i <= endEnclMile; i += 2) {
+				try {
+					tempTrigInfo = SynTrigInfo(syntriglist[triglen - 1], syntriglist[triglen], i);
 					gpstrigstrs.append(tempTrigInfo.toString());
 				}
-
-			}
-		}
-		double sumStopLength = 0;
-		for (int i = 1; i < gpstrigstrs.size(); ++i) {
-			double preDmi = gpstrigstrs[i - 1].split(' ')[1].toDouble();
-			double nowDmi = gpstrigstrs[i].split(' ')[1].toDouble();
-			otherDmi = (nowDmi - preDmi - 2);
-			if (otherDmi != 0) {
-				sumStopLength += otherDmi;
-				for (int d = i; d < gpstrigstrs.size(); d++) {
-					double newDmi = gpstrigstrs[d].split(' ')[1].toDouble() - otherDmi;
-					QString newStr = gpstrigstrs[d].split(' ')[0] + " " + QString::number(newDmi);
-					gpstrigstrs[d] = newStr;
+				catch (...) {
+					throw;
 				}
 			}
-		}
-		triglen--;
-		QString lastMsg = syntriglist[triglen]._trigtime + " " + QString::number(syntriglist[triglen]._trigdmi - sumStopLength);
-		gpstrigstrs.append(lastMsg);
-		double endEnclMile = project->getCurProSetInfo().dEndEnclMile;
-		for (double i = syntriglist[triglen]._trigdmi + 2; i <= endEnclMile; i += 2) {
-			try {
-				tempTrigInfo = SynTrigInfo(syntriglist[triglen - 1], syntriglist[triglen], i);
-				gpstrigstrs.append(tempTrigInfo.toString());
-			}
-			catch (...) {
-				throw;
-			}
+
 		}
 
 		if (QFile::exists(gPath)) {
@@ -5768,14 +6050,16 @@ bool hnRoadDataProcess::GetRoadGPSTime2Dmi(hnPro::hnProject* project, QString Im
 			}
 		}
 
-		QFile outFile(QString("%1/GPSTime2Dmi.txt").arg(project->get2DProPath()));
+		if (context && !context->report(20, QStringLiteral("生成 GPS 时间与里程映射"))) return false;
+		QSaveFile outFile(QString("%1/GPSTime2Dmi.txt").arg(project->get2DProPath()));
 		if (!outFile.open(QIODevice::WriteOnly | QIODevice::Text)) return false;
 
 		QTextStream out(&outFile);
 		for (const QString& line : gpstrigstrs) {
 			out << line << "\n";
 		}
-		outFile.close();
+		out.flush();
+		if (out.status() != QTextStream::Ok || !outFile.commit()) return false;
 
 	}
 	catch (...) {
@@ -5785,7 +6069,7 @@ bool hnRoadDataProcess::GetRoadGPSTime2Dmi(hnPro::hnProject* project, QString Im
 	return true;
 }
 
-bool hnRoadDataProcess::GetGPSMileMapping(hnPro::hnProject* project, QString gps_fname)
+bool hnRoadDataProcess::GetGPSMileMapping(hnPro::hnProject* project, QString gps_fname, hnGpsMatchContext* context)
 {
 	int i = 0, j = 0;
 	int hour = 0;
@@ -5796,13 +6080,14 @@ bool hnRoadDataProcess::GetGPSMileMapping(hnPro::hnProject* project, QString gps
 	QList<GPSInfo> GPSInfoList;
 	QList<QString> GPSInfoStrs;
 	QFile gpsFile(gps_fname);
-	if (!gpsFile.open(QIODevice::ReadOnly | QIODevice::Text)) return false;
+	if (!gpsFile.open(QIODevice::ReadOnly | QIODevice::Text)) { if (context) context->error = QStringLiteral("GPS 文件无法读取：%1").arg(gpsFile.errorString()); return false; }
 	double elevation = 0;
 	QTextStream gpsIn(&gpsFile);
 	int tempIdx = 0;
 	while (!gpsIn.atEnd())
 	{
 		tempIdx++;
+		if (context && tempIdx % 500 == 0 && !context->report(30, QStringLiteral("解析 GPS 原始定位记录"))) return false;
 
 		QString line = gpsIn.readLine();
 		GPSInfo tgpsinfo(line);
@@ -5842,16 +6127,19 @@ bool hnRoadDataProcess::GetGPSMileMapping(hnPro::hnProject* project, QString gps
 
 	int gps_len = GPSInfoList.size();
 	if (gps_len < 5) {
+		if (context) context->error = QStringLiteral("有效 GPS 仅 %1 条，至少需要 5 条。").arg(gps_len);
 		return false;
 	}
 	else {
-		QFile gpsInfoFile(QString("%1/GPSInfo.txt").arg(project->get2DProPath()));
+		if (context && !context->report(40, QStringLiteral("保存原始有效 GPS 定位记录"))) return false;
+		QSaveFile gpsInfoFile(QString("%1/GPSInfo.txt").arg(project->get2DProPath()));
 		if (!gpsInfoFile.open(QIODevice::WriteOnly | QIODevice::Text)) return false;
 		QTextStream gpsInfoOut(&gpsInfoFile);
 		for (const QString& line : GPSInfoStrs) {
 			gpsInfoOut << line << "\n";
 		}
-		gpsInfoFile.close();
+		gpsInfoOut.flush();
+		if (gpsInfoOut.status() != QTextStream::Ok || !gpsInfoFile.commit()) return false;
 	}
 
 	for (i = 1; i < gps_len; ++i) {
@@ -5878,7 +6166,8 @@ bool hnRoadDataProcess::GetGPSMileMapping(hnPro::hnProject* project, QString gps
 	QTextStream utc_dmi_in(&utc_dmi_file);
 	while (!utc_dmi_in.atEnd()) {
 		QString line = utc_dmi_in.readLine();
-		QStringList strs = line.split(' ');
+		QStringList strs = line.split(' ', QString::SkipEmptyParts);
+		if (strs.size() < 2) { if (context) context->error = QStringLiteral("时间与里程映射记录格式异常"); return false; }
 		MapGPSMile tmap;
 		tmap._gpsinfo = GPSInfo();
 		tmap._gpsinfo._utctime = QDateTime();
@@ -5920,9 +6209,7 @@ bool hnRoadDataProcess::GetGPSMileMapping(hnPro::hnProject* project, QString gps
 		}
 
 
-		MyCommonMethods::printDateTime(nowValid);
-		qDebug() << "_____________________________";
-		MyCommonMethods::printDateTime(nextValid);
+		// 时间校正沿用现有规则，不逐条输出调试日志。
 
 		if (t3 < -72000000)
 		{
@@ -5949,6 +6236,7 @@ bool hnRoadDataProcess::GetGPSMileMapping(hnPro::hnProject* project, QString gps
 	QList<DataIdx> SynIdx;
 	for (i = 0; i < utc_dmi_len; ++i)
 	{
+		if (context && i % 32 == 0 && !context->report(45 + i * 40 / qMax(1, utc_dmi_len), QStringLiteral("匹配 GPS 时间、里程与桩号"))) return false;
 		isfind = false;
 		for (j = 1; j < gps_len; ++j)
 		{
@@ -5983,14 +6271,16 @@ bool hnRoadDataProcess::GetGPSMileMapping(hnPro::hnProject* project, QString gps
 
 	if (GPSMileStrList.size() == GPSMileList.size())
 	{
-		QFile gps2MileFile(QString("%1/GPS2Mile.txt").arg(project->get2DProPath()));
+		if (context && !context->report(88, QStringLiteral("保存 GPS 桩号匹配结果"))) return false;
+		QSaveFile gps2MileFile(QString("%1/GPS2Mile.txt").arg(project->get2DProPath()));
 		if (!gps2MileFile.open(QIODevice::WriteOnly | QIODevice::Text)) return false;
 		QTextStream gps2MileOut(&gps2MileFile);
 		for (const QString& line : GPSMileStrList)
 		{
 			gps2MileOut << line << "\n";
 		}
-		gps2MileFile.close();
+		gps2MileOut.flush();
+		if (gps2MileOut.status() != QTextStream::Ok || !gps2MileFile.commit()) return false;
 	}
 	else {
 
@@ -6450,6 +6740,39 @@ if (allPorject.size() > 0)
 // 影像生成
 #endif
 
+void hnRoadDataProcess::slot_stitchImages()
+{
+	// 预处理窗口可在未导入工程时使用；加载中的工程交给宿主保护检查。
+	hnImageStitchingDialog dialog(this);
+	connect(&dialog, &hnImageStitchingDialog::closeLoadedProjectsRequested, this, [this, &dialog]() {
+		slot_clearProjectSlot();
+		dialog.setLoadedProjectDirectories(QStringList());
+	});
+	QStringList loadedDirectories;
+	hnPro::hnProjectManager* manager = m_projects->getProjectManager();
+	if (manager)
+	{
+		const std::vector<hnPro::hnProject*> projects = manager->getAllBaseProject();
+		for (size_t i = 0; i < projects.size(); i++)
+		{
+			if (projects[i] && !projects[i]->get2DProPath().isEmpty())
+			{
+				loadedDirectories.append(projects[i]->get2DProPath());
+			}
+		}
+	}
+	dialog.setLoadedProjectDirectories(loadedDirectories);
+	if (m_projects->getCurrentProject() && m_projects->getCurrentProject()->get2DProject())
+	{
+		dialog.setInputDirectory(m_projects->getCurrentProject()->get2DProPath());
+	}
+	else
+	{
+		dialog.setInputDirectory(m_xrSetting->DefaultPath);
+	}
+	dialog.exec();
+}
+
 void hnRoadDataProcess::createImageSlot()
 {
 	auto project = hnDataManager::getDataManager()->getCurrentProject();
@@ -6722,6 +7045,45 @@ void hnRoadDataProcess::slot_outputExcel()
 	{
 		QMessageBox::warning(this, QStringLiteral("无法进行多工程出表"), compatibilityError,
 			QStringLiteral("确定"));
+		return;
+	}
+	const int drawType = allPorject.front()->getCurProSetInfo().nDrawType;
+	const QString configName = drawType == 2 ? QStringLiteral("OutDataDesignSetting.json")
+		: (drawType == 1 ? QStringLiteral("OutDataSmallSetting.json") : QStringLiteral("OutDataSetting.json"));
+	const QString configPath = QCoreApplication::applicationDirPath() + QStringLiteral("/config/") + configName;
+	QFile configFile(configPath);
+	if (!configFile.open(QIODevice::ReadOnly))
+	{
+		QMessageBox::warning(this, QStringLiteral("无法打开出表设置"),
+			QStringLiteral("无法读取报表配置文件：\n%1").arg(configPath));
+		return;
+	}
+	QJsonParseError parseError;
+	const QJsonDocument configDocument = QJsonDocument::fromJson(configFile.readAll(), &parseError);
+	if (parseError.error != QJsonParseError::NoError || !configDocument.isObject())
+	{
+		QMessageBox::warning(this, QStringLiteral("无法打开出表设置"),
+			QStringLiteral("报表配置文件格式错误：\n%1\n%2（字节位置 %3）")
+			.arg(configPath).arg(parseError.errorString()).arg(parseError.offset));
+		return;
+	}
+	const AppConfig reportConfig = AppConfig::loadFromFile(configPath, static_cast<hnCommon::ROAD_WORK_TYPE>(drawType));
+	const HnProjectEnums::StandardParmTypeEnum standard = HnProjectEnums::roadTypeQStringToEnum(
+		allPorject.front()->getCurProSetInfo().strRoadStandard);
+	const auto category = reportConfig.categories.constFind(standard);
+	bool hasReports = false;
+	if (category != reportConfig.categories.constEnd())
+	{
+		for (auto group = category.value().reportGroups.constBegin(); group != category.value().reportGroups.constEnd(); ++group)
+		{
+			if (!group.value().isEmpty()) { hasReports = true; break; }
+		}
+	}
+	if (!hasReports)
+	{
+		QMessageBox::warning(this, QStringLiteral("无法打开出表设置"),
+			QStringLiteral("报表配置中没有当前工程标准可用的报表：\n%1\n%2")
+			.arg(allPorject.front()->getCurProSetInfo().strRoadStandard).arg(configPath));
 		return;
 	}
 	m_xrSetting->outExcel = false;
@@ -7445,7 +7807,23 @@ void hnRoadDataProcess::setupWorkspaceFeedback()
 	statusBar()->addPermanentWidget(m_openProjectHint);
 	connect(m_openProjectHint, &QPushButton::clicked, m_openProjectAct, &QAction::trigger);
 	m_road2dHint = new hnViewModeHint(m_2dPixScrollWidget);
-	m_road3dHint = new hnViewModeHint(m_3dPixScrollWidget);
+	QLabel* performanceStatus = new QLabel(this);
+	performanceStatus->setTextFormat(Qt::PlainText);
+	performanceStatus->setFixedWidth(430);
+	performanceStatus->setText(QStringLiteral("2D -- FPS | 3D -- FPS"));
+	statusBar()->addPermanentWidget(performanceStatus);
+	QTimer* performanceTimer = new QTimer(performanceStatus);
+	performanceTimer->setInterval(1000);
+	connect(performanceTimer, &QTimer::timeout, this, [this, performanceStatus]()
+	{
+		QString detail2d, detail3d;
+		const QString status2d = m_2dPixScrollWidget->getPixWidget()->takeSdkPerformanceStatus(&detail2d);
+		const QString status3d = m_3dPixScrollWidget->getPixWidget()->takeSdkPerformanceStatus(&detail3d);
+		const QString text = QStringLiteral("2D %1 | 3D %2").arg(status2d, status3d);
+		performanceStatus->setText(performanceStatus->fontMetrics().elidedText(text, Qt::ElideRight, 426));
+		performanceStatus->setToolTip(QStringLiteral("二维：%1\n三维：%2\nFPS 为最近采样区间的实际重绘次数，静止时为 0。高清耗时包含排队、读取、解码及回到界面线程，不等于显示器端到端延迟；缓存命中不更新最近高清耗时。").arg(detail2d, detail3d));
+	});
+	performanceTimer->start();
 	QTimer* timer = new QTimer(this);
 	timer->setInterval(500);
 	connect(timer, &QTimer::timeout, this, &hnRoadDataProcess::refreshWorkspaceFeedback);
@@ -7463,7 +7841,6 @@ void hnRoadDataProcess::refreshWorkspaceFeedback()
 	if (project && !project->get2DProject()) imageHint = QStringLiteral("当前工程不含二维影像。");
 	else if (project && project->getCurrentMileVector().isEmpty()) imageHint = QStringLiteral("暂无二维影像里程记录，请使用“检查数据”核查采集文件与映射。");
 	m_road2dHint->updateMode(project != nullptr, m_2dPixScrollWidget->getPixWidget()->getMode(), imageHint);
-	m_road3dHint->updateMode(project != nullptr, m_3dPixScrollWidget->getPixWidget()->getMode());
 	QString text = QStringLiteral("未打开工程 · 请先打开工程");
 	if (project)
 	{

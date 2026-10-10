@@ -12,6 +12,7 @@
 #include <QXmlStreamReader>
 #include "..\hnQtCommon\BaseException.h"
 #include "hnLineCameraValidAreaDialog.h"
+#include "hnOpenProjectSettingsService.h"
 
 namespace
 {
@@ -25,6 +26,8 @@ namespace
 
 hnOpenProjectDlg::hnOpenProjectDlg(const hnCommon::PROJECT_TYPE type, const QStringList &roadTypeNames, std::vector<hnCommon::hnProjectDataInfo> projectSettingInfos, QWidget *parent)
 	: QDialog(parent)
+	, m_databaseSnapshots()
+	, m_databaseErrors()
 {
 #if 1
 	//安装事件过滤
@@ -44,7 +47,7 @@ hnOpenProjectDlg::hnOpenProjectDlg(const hnCommon::PROJECT_TYPE type, const QStr
 	this->m_projectNameLabel = new QLabel(QString::fromLocal8Bit("工程名称"), this);
 	this->m_scrollAreaGridLayout->addWidget(m_projectNameLabel, 0, 0);
 
-	this->m_roadTypeLabel = new QLabel(QString::fromLocal8Bit("初始道路等级"), this);
+	this->m_roadTypeLabel = new QLabel(QStringLiteral("初始道路标准"), this);
 	this->m_scrollAreaGridLayout->addWidget(m_roadTypeLabel, 0, 1);
 
 	this->m_drawDiseaseModelLabel = new QLabel(QString::fromLocal8Bit("病害模式"), this);
@@ -171,28 +174,6 @@ bool hnOpenProjectDlg::validateSelectedLineCameraAreas(QString& errorMessage) co
 	return true;
 }
 
-bool hnOpenProjectDlg::savePendingLineCameraAreas(QString& errorMessage)
-{
-	errorMessage.clear();
-	for (int row : qAsConst(m_pendingLineCameraRows))
-	{
-		QLayoutItem* item = m_scrollAreaGridLayout->itemAtPosition(row, 0);
-		QCheckBox* checkBox = item ? qobject_cast<QCheckBox*>(item->widget()) : nullptr;
-		if (!checkBox || !checkBox->isChecked())
-		{
-			continue;
-		}
-		QString saveError;
-		if (!hnPro::hnLineCameraConfig::saveValidArea(m_lineCameraInfos.value(row), &saveError))
-		{
-			errorMessage = QStringLiteral("工程【%1】：%2").arg(checkBox->text(), saveError);
-			return false;
-		}
-	}
-	m_pendingLineCameraRows.clear();
-	return true;
-}
-
 void hnOpenProjectDlg::slot_onNextMissingLineAreaClicked()
 {
 	for (int row = 1; row <= static_cast<int>(m_projectDataInfos.size()); ++row)
@@ -226,6 +207,9 @@ void hnOpenProjectDlg::slot_onOkPushButtonClicked(bool isClicked)
 	int rowCount = 1;
 
 	std::vector<hnCommon::hnProjectDataInfo> dataInfos;
+	std::vector<hnCommon::hnProjectDataInfo> newDataInfos;
+	QVector<hnOpenProjectSettingsChange> changes;
+	QVector<hnPro::hnLineCameraInfo> lineAreas;
 	for each (auto projectDataInfo in m_projectDataInfos)
 	{
 		 
@@ -243,6 +227,13 @@ void hnOpenProjectDlg::slot_onOkPushButtonClicked(bool isClicked)
 		{
 			rowCount++;
 			continue;
+		}
+
+		// 已有成果库读取失败时禁止按文本值保存。
+		if (m_databaseErrors.contains(rowCount))
+		{
+			QMessageBox::critical(this, QStringLiteral("读取工程设置失败"), m_databaseErrors.value(rowCount));
+			return;
 		}
 
 		//等级标准类型
@@ -299,17 +290,46 @@ void hnOpenProjectDlg::slot_onOkPushButtonClicked(bool isClicked)
 
 		}
 
+		if (!qIsFinite(projectDataInfo.proSetInfo.dRoadWidth) || projectDataInfo.proSetInfo.dRoadWidth <= 0.0)
+		{
+			QMessageBox::warning(this, QStringLiteral("工程设置无效"), QStringLiteral("道路宽度必须是大于零的有效数值。"));
+			return;
+		}
+		// 库中已有工程只写库，首次打开的工程继续保存原有配置文件。
+		if (!m_databaseSnapshots.value(rowCount).qstrDbPath.isEmpty())
+		{
+			hnOpenProjectSettingsChange change;
+			change.original = m_databaseSnapshots.value(rowCount);
+			change.settings = projectDataInfo.proSetInfo;
+			changes.append(change);
+		}
+		else
+		{
+			newDataInfos.push_back(projectDataInfo);
+		}
+		if (m_pendingLineCameraRows.contains(rowCount))
+		{
+			lineAreas.append(m_lineCameraInfos.value(rowCount));
+		}
 		rowCount++;
 		dataInfos.push_back(projectDataInfo);
 	
 	}
-	if (!savePendingLineCameraAreas(lineCameraError))
+	// 事务成功后才接受窗口；加载阶段会重新读取已提交的成果设置。
+	if (dataInfos.empty())
 	{
-		QMessageBox::critical(this, QStringLiteral("保存线阵有效区域失败"), lineCameraError);
+		QMessageBox::information(this, QStringLiteral("\u63d0\u793a"), QStringLiteral("\u8bf7\u81f3\u5c11\u52fe\u9009\u4e00\u4e2a\u5de5\u7a0b\u3002"));
+		return;
+	}
+	hnOpenProjectSettingsService settingsService;
+	if (!settingsService.save(changes, lineAreas, lineCameraError))
+	{
+		QMessageBox::critical(this, QStringLiteral("保存工程设置失败"), lineCameraError);
 		return;
 	}
 	//写入xml配置文件
-	this->writeProjectInfoToFile1(dataInfos);
+	this->writeProjectInfoToFile1(newDataInfos);
+	m_pendingLineCameraRows.clear();
 
 	m_projectDataInfos = dataInfos;
 	
@@ -536,6 +556,24 @@ void hnOpenProjectDlg::addProjectInfoToWidget()
 
 	for each (auto projectDataInfo in this->m_projectDataInfos)
 	{
+		// 先读取所选成果库的五项设置，保留原始桩号和编号用于定位成果目录。
+		hnOpenProjectSettingsService settingsService;
+		hnOpenProjectSettingsSnapshot snapshot;
+		QString error;
+		if (!settingsService.load(projectDataInfo, snapshot, error))
+		{
+			m_databaseErrors.insert(rowCount, error);
+		}
+		else if (!snapshot.qstrDbPath.isEmpty())
+		{
+			strcpy(projectDataInfo.proSetInfo.strRoadStandard, snapshot.settings.strRoadStandard);
+			strcpy(projectDataInfo.proSetInfo.strRoadLevel, snapshot.settings.strRoadLevel);
+			projectDataInfo.proSetInfo.nDrawType = snapshot.settings.nDrawType;
+			projectDataInfo.proSetInfo.nRSurfaceType = snapshot.settings.nRSurfaceType;
+			projectDataInfo.proSetInfo.dRoadWidth = snapshot.settings.dRoadWidth;
+			m_projectDataInfos[rowCount - 1] = projectDataInfo;
+		}
+		m_databaseSnapshots.insert(rowCount, snapshot);
 		QString roadStandard = QString::fromLocal8Bit(projectDataInfo.proSetInfo.strRoadStandard);
 		bool isNew2dProject = false;
 		if (roadStandard.isNull())
@@ -561,6 +599,11 @@ void hnOpenProjectDlg::addProjectInfoToWidget()
 		}
 	
 		checkBox->setCheckState(Qt::Checked);
+		if (m_databaseErrors.contains(rowCount))
+		{
+			checkBox->setToolTip(m_databaseErrors.value(rowCount));
+			checkBox->setStyleSheet(QStringLiteral("color: #B00020;"));
+		}
 		this->m_scrollAreaGridLayout->addWidget(checkBox, rowCount, 0);
 
 		//道路类型comboBoxprojectSettingInfo.strRoadType
@@ -604,7 +647,7 @@ void hnOpenProjectDlg::addProjectInfoToWidget()
 		}
 		else
 		{
-			lineEdit->setText(QString::number(projectDataInfo.proSetInfo.dRoadWidth));
+			lineEdit->setText(QString::number(projectDataInfo.proSetInfo.dRoadWidth, 'g', 17));
 		}
 		this->m_scrollAreaGridLayout->addWidget(lineEdit, rowCount, 3);
 		//路面材质，沥青、水泥等。
@@ -655,13 +698,13 @@ void hnOpenProjectDlg::addProjectInfoToWidget()
 		QLineEdit *lineSmileEdit = new QLineEdit(this);
 		lineSmileEdit->setMaximumWidth(50);
 		lineSmileEdit->setReadOnly(true);
-		lineSmileEdit->setText(QString::number(projectDataInfo.proSetInfo.dBegMile,'f',0));
+		lineSmileEdit->setText(QString::number(snapshot.settings.dBegMile,'f',0));
 		this->m_scrollAreaGridLayout->addWidget(lineSmileEdit, rowCount, 6);
 
 		QLineEdit *lineEmileEdit = new QLineEdit(this);
 		lineEmileEdit->setReadOnly(true);
 		lineEmileEdit->setMaximumWidth(50);
-		lineEmileEdit->setText(QString::number(projectDataInfo.proSetInfo.dEndMile,'f',0));
+		lineEmileEdit->setText(QString::number(snapshot.settings.dEndMile,'f',0));
 		this->m_scrollAreaGridLayout->addWidget(lineEmileEdit, rowCount, 7);
 
 		if (lineCameraInfo.isLineCamera)

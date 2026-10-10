@@ -10,4 +10,6 @@ private slots:
 	void readsConfigAndCalculatesWidths();
 	void rejectsInvalidScaleAndKeepsCamera1AsInterface();
 	void calculatesCenteredBoundsFromRoadWidth();
+	void preservesSpecifiedWidthAndCoordinates();
+	void dialogPreservesSpecifiedWidth();
 };

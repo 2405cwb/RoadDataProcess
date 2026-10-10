@@ -318,7 +318,7 @@ hnLineCameraValidAreaDialog::hnLineCameraValidAreaDialog(const hnPro::hnLineCame
 	m_leftPixelEdit->setValidator(new QIntValidator(0, preview.width(), m_leftPixelEdit));
 	m_rightPixelEdit->setValidator(new QIntValidator(0, preview.width(), m_rightPixelEdit));
 	QDoubleValidator* widthValidator = new QDoubleValidator(0.0,
-		preview.width() * info.meterPerPixelWidth(), 6, m_roadWidthEdit);
+		preview.width() * info.mmPerPixelWidth / 1000.0, 6, m_roadWidthEdit);
 	widthValidator->setNotation(QDoubleValidator::StandardNotation);
 	m_roadWidthEdit->setValidator(widthValidator);
 	m_leftPixelEdit->setMaximumWidth(110);
@@ -352,7 +352,11 @@ hnLineCameraValidAreaDialog::hnLineCameraValidAreaDialog(const hnPro::hnLineCame
 	QLabel* helpLabel = new QLabel(QStringLiteral("拖动青色左边界和黄色右边界；中键拖动平移，滚轮缩放；方向键微调 1px，Shift+方向键微调 10px。"), this);
 	helpLabel->setStyleSheet(QStringLiteral("color:#536273;"));
 	QPushButton* resetButton = new QPushButton(QStringLiteral("恢复整图"), this);
-	connect(resetButton, &QPushButton::clicked, this, [this]() { m_previewView->resetToFullImage(); });
+	connect(resetButton, &QPushButton::clicked, this, [this]() {
+		m_previewView->setWidthLocked(false);
+		m_previewView->resetToFullImage();
+		m_previewView->setWidthLocked(m_roadWidthLocked);
+	});
 	QPushButton* fitButton = new QPushButton(QStringLiteral("适应窗口"), this);
 	connect(fitButton, &QPushButton::clicked, this, [this]() { m_previewView->fitImage(); });
 	QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
@@ -403,7 +407,9 @@ bool hnLineCameraValidAreaDialog::applyPixelInputs()
 			.arg(m_info.imageWidth));
 		return false;
 	}
+	m_previewView->setWidthLocked(false);
 	m_previewView->setBounds(left, right);
+	m_previewView->setWidthLocked(m_roadWidthLocked);
 	m_pendingInputMode = 0;
 	updateSummary();
 	return true;
@@ -414,7 +420,7 @@ bool hnLineCameraValidAreaDialog::applyRoadWidthInput()
 	bool widthOk = false;
 	const double requestedWidth = m_roadWidthEdit
 		? m_roadWidthEdit->text().trimmed().toDouble(&widthOk) : 0.0;
-	const double metersPerPixel = m_info.meterPerPixelWidth();
+	const double metersPerPixel = m_info.mmPerPixelWidth / 1000.0;
 	const double fullImageWidth = m_info.imageWidth * metersPerPixel;
 	if (!widthOk || requestedWidth <= 0.0 || metersPerPixel <= 0.0 || requestedWidth > fullImageWidth + 1e-9)
 	{
@@ -431,7 +437,11 @@ bool hnLineCameraValidAreaDialog::applyRoadWidthInput()
 			QStringLiteral("\u8be5\u5bbd\u5ea6\u65e0\u6cd5\u6362\u7b97\u4e3a\u5408\u6cd5\u7684\u5c45\u4e2d\u50cf\u7d20\u8fb9\u754c\u3002"));
 		return false;
 	}
+	// 像素边界可近似，实际宽度始终保留用户输入。
+	m_info.specifiedRoadWidthMeters = requestedWidth;
+	m_previewView->setWidthLocked(false);
 	m_previewView->setBounds(left, right);
+	m_previewView->setWidthLocked(m_roadWidthLocked);
 	m_pendingInputMode = 0;
 	updateSummary();
 	return true;
@@ -458,10 +468,10 @@ void hnLineCameraValidAreaDialog::updateSummary()
 	}
 	const int left = m_previewView->leftPixel();
 	const int right = m_previewView->rightPixel();
-	const double width = (right - left) * m_info.meterPerPixelWidth();
+	const double width = selectedInfo().roadWidthMeters();
 	if (m_leftPixelEdit && !m_leftPixelEdit->hasFocus()) m_leftPixelEdit->setText(QString::number(left));
 	if (m_rightPixelEdit && !m_rightPixelEdit->hasFocus()) m_rightPixelEdit->setText(QString::number(right));
-	if (m_roadWidthEdit && !m_roadWidthEdit->hasFocus()) m_roadWidthEdit->setText(QString::number(width, 'f', 5));
+	if (m_roadWidthEdit && !m_roadWidthEdit->hasFocus()) m_roadWidthEdit->setText(QString::number(width, 'g', 12));
 	m_summaryLabel->setText(QStringLiteral("左边界：%1 px    右边界：%2 px    有效像素：%3 px    道路宽度：%4 m")
-		.arg(left).arg(right).arg(right - left).arg(width, 0, 'f', 5));
+		.arg(left).arg(right).arg(right - left).arg(width, 0, 'g', 12));
 }

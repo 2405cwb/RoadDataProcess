@@ -16,6 +16,7 @@
 #include "applyAllDialog.h"
 #include "../hnProject/hnLineCameraConfig.h"
 #include <QSet>
+#include "hnOpenProjectSettingsService.h"
 class hnOpenProjectDlg : public QDialog
 {
     Q_OBJECT
@@ -51,7 +52,6 @@ private:
 	void editLineCameraArea(int row);
 	void updateLineCameraRow(int row);
 	bool validateSelectedLineCameraAreas(QString& errorMessage) const;
-	bool savePendingLineCameraAreas(QString& errorMessage);
 
 	//将配置信息写入文件中   selectProjects使用户选中了的 并且 相关信息通过界面设置后 已经赋值完成的 工程信息 请保证我想要写入xml或者txt的信息是已赋值的
 	void writeProjectInfoToFile1(const std::vector<hnCommon::hnProjectDataInfo> selectProjects);
@@ -100,6 +100,8 @@ private:
 	QStringList m_roadTypeNames;
 	//工程信息
 	std::vector<hnCommon::hnProjectDataInfo> m_projectDataInfos;
+	QMap<int, hnOpenProjectSettingsSnapshot> m_databaseSnapshots;
+	QMap<int, QString> m_databaseErrors;
 	QMap<int, hnPro::hnLineCameraInfo> m_lineCameraInfos;
 	QMap<int, QLabel*> m_lineCameraStatusLabels;
 	QMap<int, QLineEdit*> m_lineCameraWidthEdits;

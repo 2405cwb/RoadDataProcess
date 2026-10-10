@@ -1,6 +1,7 @@
 #include "../hnApplication/hnDiseaseService.h"
 #include "hnDiseaseListWidget.h"
 #include <QGridLayout>
+#include <QElapsedTimer>
 #include <QHeaderView>
 #include "../hnQtCommon/hnMile.h"
 #include <QVector>
@@ -39,6 +40,12 @@ hnDiseaseListWidget::hnDiseaseListWidget(QWidget *parent)
     sortDiseaseTypeModel->setFilterKeyColumn(m_diseaseTypeColumn);
 
     m_view->setModel(sortDiseaseTypeModel);
+    connect(sortDiseaseTypeModel, &QAbstractItemModel::layoutChanged,
+        this, &hnDiseaseListWidget::publishPrefetchTargets);
+    connect(sortDiseaseTypeModel, &QAbstractItemModel::modelReset,
+        this, &hnDiseaseListWidget::publishPrefetchTargets);
+    connect(sortDiseaseTypeModel, &QAbstractItemModel::rowsRemoved,
+        this, &hnDiseaseListWidget::publishPrefetchTargets);
     m_view->setSelectionBehavior(QAbstractItemView::SelectRows);
     // Allow Ctrl/Shift multi-row selection; deleteDiseases de-duplicates proxy rows.
     m_view->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -51,6 +58,13 @@ hnDiseaseListWidget::hnDiseaseListWidget(QWidget *parent)
 
     connect(m_view, &QTableView::doubleClicked,
             this, &hnDiseaseListWidget::slot_itemDoubleClicked);
+    m_listNavigationTimer = new QTimer(this);
+    m_listNavigationTimer->setSingleShot(true);
+    connect(m_listNavigationTimer, &QTimer::timeout, this, [this]()
+    {
+        const QModelIndex index = m_pendingNavigationIndex;
+        if (index.isValid()) slot_itemDoubleClicked(index);
+    });
 
     QHeaderView* header = m_view->horizontalHeader();
 	
@@ -179,6 +193,7 @@ void hnDiseaseListWidget::editDisease(const hnRoadDiseaseInfo & disease)
 
 void hnDiseaseListWidget::seclectLastRowDisease()
 {
+    m_prefetchDirection = -1;
 	QModelIndex currentIdx = m_view->currentIndex();
 	int currentRow = currentIdx.row();
 	if (currentRow < 0)
@@ -187,16 +202,17 @@ void hnDiseaseListWidget::seclectLastRowDisease()
 	}
 	m_view->selectRow(currentRow - 1);
 	currentIdx = m_view->currentIndex();
-	slot_itemDoubleClicked(currentIdx);
+	scheduleListNavigation(currentIdx);
 }
 
 void hnDiseaseListWidget::seclectNextRowDisease()
 {
+    m_prefetchDirection = 1;
 	QModelIndex currentIdx = m_view->currentIndex();
 	int currentRow = currentIdx.row();
 	m_view->selectRow(currentRow + 1);
 	currentIdx = m_view->currentIndex();
-	slot_itemDoubleClicked(currentIdx);
+	scheduleListNavigation(currentIdx);
 }
 
 
@@ -318,6 +334,9 @@ bool hnDiseaseListWidget::selectDiseaseByKey(const DiseaseSelectionKey&key)
 
 void hnDiseaseListWidget::slot_itemDoubleClicked(const QModelIndex & index)
 {
+    if (m_listNavigationTimer) m_listNavigationTimer->stop();
+    m_pendingNavigationIndex = QPersistentModelIndex();
+    m_listNavigationClock.start();
 	if (!index.isValid() || !sortDiseaseTypeModel)
 	{
 		return;
@@ -353,6 +372,43 @@ void hnDiseaseListWidget::slot_itemDoubleClicked(const QModelIndex & index)
 	{
 		road3dDiseaseJump(region, disease);
 	}
+    publishPrefetchTargets();
+}
+
+void hnDiseaseListWidget::scheduleListNavigation(const QModelIndex& index)
+{
+    if (!index.isValid()) return;
+    if (!m_listNavigationClock.isValid() || m_listNavigationClock.elapsed() >= 150)
+    {
+        slot_itemDoubleClicked(index);
+        return;
+    }
+    // 连续按键只保留最新行，不让过期跳转占住界面线程。
+    m_pendingNavigationIndex = index;
+    if (!m_listNavigationTimer->isActive()) m_listNavigationTimer->start(60);
+}
+
+void hnDiseaseListWidget::publishPrefetchTargets()
+{
+    auto project = hnApp::hnDataManager::getDataManager()->getCurrentProject();
+    if (!project || !m_view || !sortDiseaseTypeModel) return;
+    const bool source2d = project->getProjectType() == PROJECT_23D_TYPE
+        || project->getProjectType() == PROJECT_2D_TYPE;
+    QVector<double> miles;
+    const int row = m_view->currentIndex().row();
+    // 使用代理模型的顺序，确保筛选、排序和上下键浏览的目标完全一致。
+    const int offsets[] = { 1, 2, 3, -1 };
+    for (int offset : offsets)
+    {
+        const int targetRow = row + offset * m_prefetchDirection;
+        if (row < 0 || targetRow < 0 || targetRow >= sortDiseaseTypeModel->rowCount()) continue;
+        const QModelIndex id = sortDiseaseTypeModel->index(targetRow, m_idColumn);
+        const QVariant data = id.data(Qt::UserRole);
+        if (!data.canConvert<hnRoadDiseaseInfo>()) continue;
+        const double mile = sortDiseaseTypeModel->index(targetRow, m_centerMileColumn).data().toDouble();
+        miles.append(source2d ? diseaseJumpEncoderMile(mile, data.value<hnRoadDiseaseInfo>()) : mile);
+    }
+    emit signal_prefetchDiseaseMiles(miles, source2d);
 }
 void hnDiseaseListWidget::on_section_clicked(int logicalIndex)
 {
@@ -578,6 +634,8 @@ void hnDiseaseListWidget::slot_selectDisease(const hnRoadDiseaseInfo& disease)
 
 void hnDiseaseListWidget::keyPressEvent(QKeyEvent * event)
 {
+    QElapsedTimer navigationTimer;
+    navigationTimer.start();
 	if (event->key() == Qt::Key_Up)
 	{
 		this->seclectLastRowDisease();
@@ -598,13 +656,15 @@ void hnDiseaseListWidget::keyPressEvent(QKeyEvent * event)
 
 	qDebug() << "hnDiseaseListWidget::keyPressEvent";
 	QWidget::keyPressEvent(event);
+    if (event->key() == Qt::Key_Up || event->key() == Qt::Key_Down)
+        emit signal_navigationPerformance(navigationTimer.nsecsElapsed() / 1000000.0);
 }
 
-void hnDiseaseListWidget::road2dDiseaseJump(const double encoderMile, const hnRoadDiseaseInfo& disease)
+double hnDiseaseListWidget::diseaseJumpEncoderMile(double encoderMile, const hnRoadDiseaseInfo& disease) const
 {
 	if (!hnApp::hnDataManager::getDataManager()->isOpenProject())
 	{
-		return;
+		return encoderMile;
 	}
 
 	double jumpEncoderMile = encoderMile;
@@ -647,7 +707,13 @@ void hnDiseaseListWidget::road2dDiseaseJump(const double encoderMile, const hnRo
 		}
 	}
 
-	emit this->signal_road2dFrameIdxChanged(jumpEncoderMile);
+    return jumpEncoderMile;
+}
+
+void hnDiseaseListWidget::road2dDiseaseJump(const double encoderMile, const hnRoadDiseaseInfo& disease)
+{
+    if (!hnApp::hnDataManager::getDataManager()->isOpenProject()) return;
+	emit this->signal_road2dFrameIdxChanged(diseaseJumpEncoderMile(encoderMile, disease));
 	emit this->signal_setDiseaseIsChecked(disease);
 }
 

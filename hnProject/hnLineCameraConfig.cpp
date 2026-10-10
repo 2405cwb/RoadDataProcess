@@ -182,13 +182,17 @@ namespace hnPro
 		const int left = areaSettings.value(QStringLiteral("LeftPixel")).toInt(&leftOk);
 		const int right = areaSettings.value(QStringLiteral("RightPixel")).toInt(&rightOk);
 		const int configuredImageWidth = areaSettings.value(QStringLiteral("ImageWidth")).toInt(&imageWidthOk);
+		bool roadWidthOk = false;
+		const double specifiedRoadWidth = areaSettings.value(QStringLiteral("RoadWidthMeters"), 0.0).toDouble(&roadWidthOk);
 		areaSettings.endGroup();
-		if (version == 1 && leftOk && rightOk && imageWidthOk && configuredImageWidth == info.imageWidth &&
+		if ((version == 1 || version == 2) && leftOk && rightOk && imageWidthOk && configuredImageWidth == info.imageWidth &&
 			left >= 0 && left < right && right <= info.imageWidth)
 		{
 			info.leftPixel = left;
 			info.rightPixel = right;
 			info.validAreaConfigured = true;
+			if (version == 2 && roadWidthOk && qIsFinite(specifiedRoadWidth) && specifiedRoadWidth > 0.0)
+				info.specifiedRoadWidthMeters = specifiedRoadWidth;
 		}
 		return info;
 	}
@@ -196,7 +200,8 @@ namespace hnPro
 	bool hnLineCameraConfig::saveValidArea(const hnLineCameraInfo& info, QString* errorMessage)
 	{
 		if (!info.isLineCamera || !info.cameraConfigValid || info.imageWidth <= 0 ||
-			info.leftPixel < 0 || info.leftPixel >= info.rightPixel || info.rightPixel > info.imageWidth)
+			info.leftPixel < 0 || info.leftPixel >= info.rightPixel || info.rightPixel > info.imageWidth ||
+			!qIsFinite(info.specifiedRoadWidthMeters) || info.specifiedRoadWidthMeters < 0.0)
 		{
 			if (errorMessage)
 			{
@@ -216,11 +221,13 @@ namespace hnPro
 		}
 		QTextStream stream(&output);
 		stream.setCodec("UTF-8");
+		stream.setRealNumberPrecision(17);
 		stream << QStringLiteral("[ValidArea]\n");
-		stream << QStringLiteral("Version=1\n");
+		stream << QStringLiteral("Version=2\n");
 		stream << QStringLiteral("LeftPixel=") << info.leftPixel << QLatin1Char('\n');
 		stream << QStringLiteral("RightPixel=") << info.rightPixel << QLatin1Char('\n');
 		stream << QStringLiteral("ImageWidth=") << info.imageWidth << QLatin1Char('\n');
+		stream << QStringLiteral("RoadWidthMeters=") << info.specifiedRoadWidthMeters << QLatin1Char('\n');
 		stream.flush();
 		if (!output.commit())
 		{

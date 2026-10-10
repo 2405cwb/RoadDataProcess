@@ -1,6 +1,7 @@
 #ifndef _HN_ROAD_DISEASE_TABLE_H_
 #define _HN_ROAD_DISEASE_TABLE_H_
 #include "hnDBTable.h"
+#include <QPair>
 #include "..\hnCommon\hnRoadStruct.h"
 #include "hndatatable_global.h"
 #include "hnMile.h"
@@ -36,6 +37,7 @@ public:
 
 	// 获得路面病害   miels::桩号表  vecData 返回病害表 line 上下行  roadYDistance：纵向距离  注意获得的病害面积并没有乘以权重
 	bool readRoadDiseaseData_Service(const hnProjectSetInfo& setInfo, const QVector<hnMile>& miles, QVector<hnRoadDiseaseInfo>&vecData, const QVector<hnMarkInfo>& markinfo, double roadYDistance);
+	bool readRoadDiseaseData_Service(const hnProjectSetInfo& setInfo, const QVector<hnMile>& miles, QVector<hnRoadDiseaseInfo>&vecData, const QVector<hnMarkInfo>& markinfo, double roadYDistance, bool filterProjectSurface);
 	bool readRoadDiseaseData_Service(const hnProjectSetInfo& setInfo, double dmiStart, double dmiEnd, QVector<hnRoadDiseaseInfo>&vecData, const QVector<hnMarkInfo>& markinfo, double roadYDistance);
 
 	//获得区间内景观病害
@@ -66,6 +68,12 @@ public:
 
 	//更新病害
 	bool updaetSingleDataInfo_Service(hnRoadDiseaseInfo& inData);
+	bool saveMissing3dGeometry(const hnRoadDiseaseInfo& source, const hnRoadDiseaseInfo& mapped);
+	vector<string> geometryTableNames() const { return m_vecDiseaseTableName; }
+	static QVector<int> saveMissing3dGeometryBatch(const QString& path,
+		const vector<string>& tables, const QVector<QPair<hnRoadDiseaseInfo, hnRoadDiseaseInfo>>& batch);
+	static bool saveMissing3dGeometryOnConnection(sqlite3* db, const vector<string>& tables,
+		const hnRoadDiseaseInfo& source, const hnRoadDiseaseInfo& mapped);
 
 	//合并病害   将新病害添加到旧病害库，过滤掉相同病害
 	bool mergeDatas_Service(const hnProjectSetInfo& projectConfig, QVector<hnRoadDiseaseInfo>& newDiseases, QVector<hnRoadDiseaseInfo>& oldDiseases);

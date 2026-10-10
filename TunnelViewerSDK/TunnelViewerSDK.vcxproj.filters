@@ -113,6 +113,9 @@
     <ClInclude Include="include\VirtualImageSequence.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="include\ViewPerformanceRecorder.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="include\AbstractSourceFactory.h">
       <Filter>Header Files</Filter>
     </ClInclude>

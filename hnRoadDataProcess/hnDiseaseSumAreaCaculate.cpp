@@ -12,12 +12,12 @@ hnDiseaseSumAreaCaculate::~hnDiseaseSumAreaCaculate()
 }
 
 QVector<double> hnDiseaseSumAreaCaculate::caculateSumArea(const QVector<hnCommon::hnRoadDiseaseInfo> & diseases,bool mutWeight,
-	const HnProjectEnums::StandardParmTypeEnum standard, int roadSurfaceType, hnPro::hnProject* project)
+	const HnProjectEnums::StandardParmTypeEnum standard, int roadSurfaceType, hnPro::hnProject* project, bool ledgerGravel)
 {
 	QVector<double> result;
 
 	//异常处理，如果路面材质不符合标准，就返回
-	if (roadSurfaceType < 0 || roadSurfaceType >= 2)
+	if (roadSurfaceType < 0 || roadSurfaceType >= (ledgerGravel && standard == HnProjectEnums::RuralRoadlowLevel ? 3 : 2))
 	{
 		return result;
 	}

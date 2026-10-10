@@ -1,0 +1,343 @@
+﻿#include "hnGpsMatchingDialog.h"
+#include "../hnProject/hnProject.h"
+#include <QApplication>
+#include <QClipboard>
+#include <QCloseEvent>
+#include <QComboBox>
+#include <QDateTime>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QHeaderView>
+#include <QLabel>
+#include <QPlainTextEdit>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QSplitter>
+#include <QTableWidget>
+#include <QTextStream>
+#include <QUuid>
+#include <QUrl>
+#include <QVBoxLayout>
+#include <QtMath>
+#include <exception>
+
+bool hnGpsMatchContext::report(int value, const QString& message)
+{
+    if (progress) progress(value, message);
+    return !cancelled || !cancelled();
+}
+
+QString hnGpsMatchResult::summary() const
+{
+    QStringList lines;
+    lines << (success ? QStringLiteral("匹配完成") : cancelled ? QStringLiteral("已取消") : QStringLiteral("匹配失败"));
+    if (!triggerPath.isEmpty()) lines << QStringLiteral("同步来源：%1\ntrigger：%2").arg(triggerModule, triggerPath);
+    if (!gpsPath.isEmpty()) lines << QStringLiteral("定位来源：%1\nGPS：%2").arg(gpsModule, gpsPath);
+    if (success) lines << QStringLiteral("有效 GPS：%1 条\n匹配结果：%2 条\n桩号范围：%3 → %4 米")
+        .arg(validGpsRows).arg(matchedRows).arg(firstPile, 0, 'f', 3).arg(lastPile, 0, 'f', 3);
+    if (!outputs.isEmpty()) lines << QStringLiteral("生成文件：\n%1").arg(outputs.join(QStringLiteral("\n")));
+    if (!warnings.isEmpty()) lines << QStringLiteral("数据提示：\n%1").arg(warnings.join(QStringLiteral("\n")));
+    if (!error.isEmpty()) lines << QStringLiteral("原因：%1").arg(error);
+    if (!backupPath.isEmpty()) lines << QStringLiteral("原结果备份：%1").arg(backupPath);
+    if (!details.isEmpty()) lines << QStringLiteral("处理记录：\n%1").arg(details.join(QStringLiteral("\n")));
+    return lines.join(QStringLiteral("\n\n"));
+}
+
+bool hnGpsMatchResult::inspectOutputs(const QString& root)
+{
+    matchedRows = 0;
+    validGpsRows = 0;
+    outputs.clear();
+    QFile result(QDir(root).filePath(QStringLiteral("GPS2Mile.txt")));
+    if (!result.open(QIODevice::ReadOnly | QIODevice::Text)) return false;
+    QTextStream rows(&result);
+    while (!rows.atEnd())
+    {
+        const QStringList fields = rows.readLine().trimmed().split(QRegularExpression(QStringLiteral("\\s+")), QString::SkipEmptyParts);
+        if (fields.size() < 6) return false;
+        bool ok = false;
+        const double pile = fields.at(5).toDouble(&ok);
+        if (!ok || !qIsFinite(pile)) return false;
+        if (matchedRows == 0) firstPile = pile;
+        lastPile = pile;
+        ++matchedRows;
+    }
+    if (matchedRows == 0) return false;
+    QFile gps(QDir(root).filePath(QStringLiteral("GPSInfo.txt")));
+    if (!gps.open(QIODevice::ReadOnly | QIODevice::Text)) return false;
+    QTextStream source(&gps);
+    int previous = -1, offset = 0;
+    while (!source.atEnd())
+    {
+        const QString timeText = source.readLine().trimmed().section(QRegularExpression(QStringLiteral("\\s+")), 0, 0);
+        const QTime time = QTime::fromString(timeText, QStringLiteral("HHmmsszzz"));
+        if (!time.isValid()) continue;
+        int now = time.msecsSinceStartOfDay() + offset;
+        if (previous >= 0 && now < previous - 43200000) { offset += 86400000; now += 86400000; }
+        if (previous >= 0 && now - previous > 5000)
+            warnings << QStringLiteral("GPS 缺测 %1 秒（%2～%3），地图在该区间断开显示。")
+                .arg((now - previous) / 1000.0, 0, 'f', 1)
+                .arg(QTime::fromMSecsSinceStartOfDay(previous % 86400000).toString(QStringLiteral("HH:mm:ss")), time.toString(QStringLiteral("HH:mm:ss")));
+        previous = now;
+        ++validGpsRows;
+    }
+    outputs << QDir(root).filePath(QStringLiteral("GPSTime2Dmi.txt"))
+        << QDir(root).filePath(QStringLiteral("GPSInfo.txt")) << result.fileName();
+    return true;
+}
+
+bool hnGpsMatchBackup::prepare(const QString& root, QString& error)
+{
+    m_root = root;
+    const QStringList names = QStringList() << QStringLiteral("GPSTime2Dmi.txt") << QStringLiteral("GPSInfo.txt")
+        << QStringLiteral("GPS2Mile.txt") << QStringLiteral("HighGps2Mile.txt");
+    for (const QString& name : names) m_existed.insert(name, QFile::exists(QDir(root).filePath(name)));
+    if (!m_existed.values().contains(true)) return true;
+    m_backupPath = QDir(root).filePath(QStringLiteral("GPS匹配备份/%1_%2")
+        .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss_zzz")), QUuid::createUuid().toString().mid(1, 8)));
+    if (!QDir().mkpath(m_backupPath)) { error = QStringLiteral("无法创建原结果备份目录：%1").arg(m_backupPath); return false; }
+    for (auto it = m_existed.constBegin(); it != m_existed.constEnd(); ++it)
+    {
+        if (it.value() && !QFile::copy(QDir(root).filePath(it.key()), QDir(m_backupPath).filePath(it.key())))
+        { error = QStringLiteral("无法备份 %1，本工程未开始匹配。").arg(it.key()); return false; }
+    }
+    return true;
+}
+
+bool hnGpsMatchBackup::restore(QString& error)
+{
+    QStringList failed;
+    for (auto it = m_existed.constBegin(); it != m_existed.constEnd(); ++it)
+    {
+        const QString destination = QDir(m_root).filePath(it.key());
+        if (!it.value())
+        {
+            if (QFile::exists(destination) && !QFile::remove(destination)) failed << destination;
+            continue;
+        }
+        QFile original(QDir(m_backupPath).filePath(it.key()));
+        QSaveFile output(destination);
+        if (!original.open(QIODevice::ReadOnly) || !output.open(QIODevice::WriteOnly)) { failed << destination; continue; }
+        bool copied = true;
+        while (!original.atEnd())
+        {
+            const QByteArray block = original.read(1024 * 1024);
+            if (block.isEmpty() || output.write(block) != block.size()) { copied = false; break; }
+        }
+        if (!copied || !output.commit()) failed << destination;
+    }
+    if (!failed.isEmpty()) { error = QStringLiteral("原结果恢复失败，请从备份目录恢复：\n%1").arg(failed.join(QStringLiteral("\n"))); return false; }
+    return true;
+}
+
+hnGpsMatchingDialog::hnGpsMatchingDialog(const QVector<hnPro::hnProject*>& projects, int equipment,
+    const Runner& runner, QWidget* parent)
+    : QDialog(parent), m_projects(projects), m_results(projects.size()), m_runner(runner),
+      m_equipment(new QComboBox(this)), m_table(new QTableWidget(projects.size(), 6, this)),
+      m_details(new QPlainTextEdit(this)), m_status(new QLabel(this)), m_progress(new QProgressBar(this)),
+      m_start(new QPushButton(QStringLiteral("开始匹配"), this)), m_close(new QPushButton(QStringLiteral("关闭"), this))
+{
+    setWindowTitle(QStringLiteral("GPS 桩号匹配"));
+    setFont(QFont(QStringLiteral("Microsoft YaHei"), 10));
+    setMinimumSize(860, 620);
+    resize(1120, 780);
+    setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);
+    setStyleSheet(QStringLiteral("QDialog{background:#f5f7fa;} QTableWidget,QPlainTextEdit{background:white;border:1px solid #dce2ea;} QPushButton{padding:7px 18px;} QProgressBar{border:1px solid #dce2ea;border-radius:4px;background:white;text-align:center;min-height:22px;} QProgressBar::chunk{background:#2878c8;}"));
+    QVBoxLayout* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(20, 18, 20, 18);
+    QLabel* title = new QLabel(QStringLiteral("GPS 桩号匹配"), this);
+    title->setStyleSheet(QStringLiteral("font-size:20px;font-weight:600;color:#203955;"));
+    layout->addWidget(title);
+    QLabel* description = new QLabel(QStringLiteral("选择工程后匹配定位与桩号。窗口记录实际采用的文件、生成结果及数据问题；已有结果自动备份。"), this);
+    description->setWordWrap(true);
+    layout->addWidget(description);
+    QHBoxLayout* options = new QHBoxLayout;
+    options->addWidget(new QLabel(QStringLiteral("采集设备"), this));
+    m_equipment->addItem(QStringLiteral("二三维一体化设备"), 1);
+    m_equipment->addItem(QStringLiteral("模块化设备"), 0);
+    m_equipment->setCurrentIndex(equipment == 1 ? 0 : 1);
+    m_equipment->setMinimumWidth(240);
+    options->addWidget(m_equipment);
+    options->addStretch();
+    options->addWidget(new QLabel(QStringLiteral("共 %1 个可匹配工程").arg(projects.size()), this));
+    layout->addLayout(options);
+    m_table->setHorizontalHeaderLabels(QStringList() << QStringLiteral("工程（勾选匹配）") << QStringLiteral("状态")
+        << QStringLiteral("trigger 来源") << QStringLiteral("GPS 来源") << QStringLiteral("结果条数") << QStringLiteral("桩号范围（米）"));
+    m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_table->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_table->setAlternatingRowColors(true);
+    m_table->verticalHeader()->hide();
+    m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    m_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_table->horizontalHeader()->setStretchLastSection(false);
+    for (int i = 0; i < projects.size(); ++i)
+    {
+        for (int column = 0; column < 6; ++column) m_table->setItem(i, column, new QTableWidgetItem);
+        m_table->item(i, 0)->setText(projects[i]->get2DProName());
+        m_table->item(i, 0)->setToolTip(projects[i]->get2DProPath());
+        m_table->item(i, 0)->setCheckState(Qt::Checked);
+        m_table->item(i, 1)->setText(QStringLiteral("待匹配"));
+    }
+    m_details->setReadOnly(true);
+    m_details->setPlaceholderText(QStringLiteral("选中工程查看输入文件、生成结果和处理记录。"));
+    QSplitter* splitter = new QSplitter(Qt::Vertical, this);
+    splitter->addWidget(m_table);
+    splitter->addWidget(m_details);
+    splitter->setStretchFactor(0, 1);
+    splitter->setStretchFactor(1, 2);
+    layout->addWidget(splitter, 1);
+    m_status->setWordWrap(true);
+    m_status->setText(QStringLiteral("准备就绪。勾选需要匹配的工程，点击“开始匹配”。"));
+    layout->addWidget(m_status);
+    m_progress->setRange(0, 100);
+    m_progress->setValue(0);
+    layout->addWidget(m_progress);
+    QPushButton* open = new QPushButton(QStringLiteral("打开工程目录"), this);
+    QPushButton* copy = new QPushButton(QStringLiteral("复制结果"), this);
+    QHBoxLayout* buttons = new QHBoxLayout;
+    buttons->addWidget(open); buttons->addWidget(copy); buttons->addStretch();
+    buttons->addWidget(m_start); buttons->addWidget(m_close);
+    m_start->setStyleSheet(QStringLiteral("background:#2878c8;color:white;border:0;border-radius:4px;"));
+    layout->addLayout(buttons);
+    connect(m_start, &QPushButton::clicked, this, &hnGpsMatchingDialog::startMatching);
+    connect(m_close, &QPushButton::clicked, this, &hnGpsMatchingDialog::closeOrCancel);
+    connect(open, &QPushButton::clicked, this, &hnGpsMatchingDialog::openProjectDirectory);
+    connect(copy, &QPushButton::clicked, this, &hnGpsMatchingDialog::copyResults);
+    connect(m_table, &QTableWidget::itemSelectionChanged, this, &hnGpsMatchingDialog::showDetails);
+    if (!projects.isEmpty()) m_table->selectRow(0);
+    ensurePolished();
+}
+
+void hnGpsMatchingDialog::showDetails()
+{
+    const int row = m_table->currentRow();
+    if (row < 0 || row >= m_projects.size()) return;
+    if (m_results[row].success || m_results[row].cancelled || !m_results[row].error.isEmpty())
+        m_details->setPlainText(m_results[row].summary());
+    else
+    {
+        const QString root = m_projects[row]->get2DProPath();
+        QStringList files;
+        const QStringList candidates = QStringList() << QStringLiteral("RoadImg/SYN/trigger.txt") << QStringLiteral("StreetImg/SYN/trigger.txt")
+            << QStringLiteral("GPSModel/gps.txt") << QStringLiteral("gps.dat") << QStringLiteral("RoadImg/SYN/gps.txt")
+            << QStringLiteral("StreetImg/SYN/gps.txt") << QStringLiteral("IRIMTD/SYN0/gps.txt") << QStringLiteral("IRIMTD/SYN1/gps.txt")
+            << QStringLiteral("camera0/gps.txt") << QStringLiteral("camera1/gps.txt");
+        for (const QString& relative : candidates)
+        {
+            const QString path = QDir(root).filePath(relative);
+            files << QStringLiteral("%1  %2").arg(QFile::exists(path) ? QStringLiteral("存在") : QStringLiteral("缺失"), path);
+        }
+        m_details->setPlainText(QStringLiteral("工程：%1\n目录：%2\n\n输入文件检查（实际采用来源以匹配结果为准）：\n%3")
+            .arg(m_projects[row]->get2DProName(), root, files.join(QStringLiteral("\n"))));
+    }
+}
+
+void hnGpsMatchingDialog::startMatching()
+{
+    if (m_busy) return;
+    QVector<int> selected;
+    for (int i = 0; i < m_projects.size(); ++i)
+        if (m_table->item(i, 0)->checkState() == Qt::Checked) selected.append(i);
+    if (selected.isEmpty()) { m_status->setText(QStringLiteral("请至少勾选一个工程。")); return; }
+    m_busy = true; m_cancelled = false; m_completed = 0; m_total = selected.size();
+    m_equipment->setEnabled(false); m_start->setEnabled(false); m_table->setEnabled(false);
+    m_close->setText(QStringLiteral("取消匹配"));
+    const int equipment = m_equipment->currentData().toInt();
+    int succeeded = 0, failed = 0;
+    for (int row : selected)
+    {
+        m_results[row] = hnGpsMatchResult();
+        m_table->item(row, 1)->setText(QStringLiteral("排队中"));
+        m_table->item(row, 1)->setForeground(QColor(80, 90, 105));
+        for (int column = 2; column < 6; ++column) m_table->item(row, column)->setText(QString());
+    }
+    for (int row : selected)
+    {
+        if (m_cancelled) break;
+        m_results[row] = hnGpsMatchResult();
+        m_table->selectRow(row);
+        m_table->item(row, 1)->setText(QStringLiteral("匹配中"));
+        m_details->clear();
+        m_lastStage.clear();
+        hnGpsMatchContext context;
+        context.progress = [this](int value, const QString& message) { updateProgress(value, message); };
+        context.cancelled = [this]() { return m_cancelled; };
+        try
+        {
+            m_results[row] = m_runner(m_projects[row], equipment, &context);
+        }
+        catch (const std::exception& exception)
+        {
+            m_results[row].error = QStringLiteral("匹配任务异常：%1").arg(QString::fromLocal8Bit(exception.what()));
+        }
+        catch (...)
+        {
+            m_results[row].error = QStringLiteral("匹配任务发生未知异常。");
+        }
+        const hnGpsMatchResult& result = m_results[row];
+        m_table->item(row, 1)->setText(result.success ? (result.warnings.isEmpty() ? QStringLiteral("完成") : QStringLiteral("完成 / 提示"))
+            : result.cancelled ? QStringLiteral("已取消") : QStringLiteral("失败"));
+        m_table->item(row, 1)->setForeground(result.success ? QColor(31, 121, 75) : QColor(180, 65, 50));
+        m_table->item(row, 2)->setText(result.triggerModule); m_table->item(row, 2)->setToolTip(result.triggerPath);
+        m_table->item(row, 3)->setText(result.gpsModule); m_table->item(row, 3)->setToolTip(result.gpsPath);
+        m_table->item(row, 4)->setText(result.success ? QString::number(result.matchedRows) : QStringLiteral("—"));
+        m_table->item(row, 5)->setText(result.success ? QStringLiteral("%1 → %2").arg(result.firstPile, 0, 'f', 1).arg(result.lastPile, 0, 'f', 1) : QStringLiteral("—"));
+        showDetails();
+        if (result.success) ++succeeded; else if (!result.cancelled) ++failed;
+        ++m_completed;
+    }
+    for (int i = m_completed; i < selected.size(); ++i)
+    {
+        const int row = selected.at(i);
+        m_table->item(row, 1)->setText(QStringLiteral("未执行"));
+        m_results[row].cancelled = true;
+        m_results[row].error = QStringLiteral("批量任务已取消，本工程未执行，原结果未修改。");
+    }
+    m_busy = false;
+    m_equipment->setEnabled(true); m_start->setEnabled(true); m_table->setEnabled(true);
+    m_close->setText(QStringLiteral("关闭"));
+    m_status->setText(QStringLiteral("%1：成功 %2，失败 %3，取消 / 未执行 %4。选中工程可查看详细结果。")
+        .arg(m_cancelled ? QStringLiteral("任务已取消") : QStringLiteral("匹配结束")).arg(succeeded).arg(failed).arg(m_total - succeeded - failed));
+    m_progress->setValue(m_cancelled ? m_completed * 100 / m_total : 100);
+}
+
+void hnGpsMatchingDialog::updateProgress(int value, const QString& message)
+{
+    m_progress->setValue((m_completed * 100 + qBound(0, value, 100)) / qMax(1, m_total));
+    m_status->setText(QStringLiteral("工程 %1 / %2：%3").arg(m_completed + 1).arg(m_total).arg(message));
+    if (message != m_lastStage)
+    {
+        m_details->appendPlainText(message);
+        m_lastStage = message;
+    }
+    QApplication::processEvents();
+}
+
+void hnGpsMatchingDialog::closeOrCancel()
+{
+    if (m_busy) { m_cancelled = true; m_status->setText(QStringLiteral("正在取消并恢复本工程原有结果，请稍候……")); }
+    else accept();
+}
+void hnGpsMatchingDialog::reject() { if (m_busy) closeOrCancel(); else QDialog::reject(); }
+void hnGpsMatchingDialog::closeEvent(QCloseEvent* event)
+{
+    if (m_busy) { closeOrCancel(); event->ignore(); } else QDialog::closeEvent(event);
+}
+void hnGpsMatchingDialog::openProjectDirectory()
+{
+    const int row = m_table->currentRow();
+    if (row >= 0) QDesktopServices::openUrl(QUrl::fromLocalFile(m_projects[row]->get2DProPath()));
+}
+void hnGpsMatchingDialog::copyResults()
+{
+    QStringList results;
+    for (int i = 0; i < m_results.size(); ++i)
+        if (m_results[i].success || m_results[i].cancelled || !m_results[i].error.isEmpty())
+            results << QStringLiteral("工程：%1\n%2").arg(m_projects[i]->get2DProName(), m_results[i].summary());
+    QApplication::clipboard()->setText(results.isEmpty() ? m_details->toPlainText() : results.join(QStringLiteral("\n\n--------------------------------\n\n")));
+}

@@ -19,6 +19,7 @@
 #include <QHostInfo>
 #include "../hnQtCommon/BaseException.h"
 #include <QMessageBox>
+#include <QFileInfo>
 #include <QInputDialog>
 #include <QElapsedTimer>
 #include <QDateTime>
@@ -900,7 +901,20 @@ namespace hnPro
 					QString oldDbPath;
 					if (!getResultDB(oldDirPath, oldResultPath, true))
 					{
-						return false;
+						// \u65e7\u76ee\u5f55\u53ef\u80fd\u53ea\u6709\u5907\u4efd\u6587\u4ef6\uff1b\u4fdd\u7559\u5df2\u6709\u7684\u6210\u679c\u5e93\u3002
+						const QString currentDbPath = dbDirPath + QStringLiteral("/\u6210\u679c.db");
+						if (!QFileInfo::exists(currentDbPath))
+						{
+							qWarning().noquote() << "[HN_PROJECT][ResultDbMissing]"
+								<< "legacyDir=" << oldDirPath << "currentDb=" << currentDbPath;
+							QMessageBox::critical(QApplication::activeWindow(),
+								QStringLiteral("\u5bfc\u5165\u5de5\u7a0b\u5931\u8d25"),
+								QStringLiteral("\u627e\u4e0d\u5230\u53ef\u7528\u7684\u6210\u679c\u5e93\u3002\n\n\u65e7\u6210\u679c\u76ee\u5f55\u5b58\u5728\uff0c\u4f46\u6ca1\u6709\u53ef\u8fc1\u79fb\u7684\u65e7\u5e93\uff1a\n%1\n\n\u5f53\u524d\u6210\u679c\u5e93\u4e5f\u4e0d\u5b58\u5728\uff1a\n%2\n\n\u8bf7\u68c0\u67e5\u5de5\u7a0b\u5907\u4efd\uff0c\u4e0d\u8981\u5220\u9664\u65e7\u76ee\u5f55\u3002")
+									.arg(oldDirPath, currentDbPath), QMessageBox::Ok);
+							return false;
+						}
+						qInfo().noquote() << "[HN_PROJECT][UseExistingResultDb]"
+							<< "legacyDir=" << oldDirPath << "currentDb=" << currentDbPath;
 					}
 					else
 					{

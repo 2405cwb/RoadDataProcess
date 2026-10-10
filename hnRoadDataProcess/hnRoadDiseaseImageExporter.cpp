@@ -2,142 +2,377 @@
 #include "../hnProject/hnProject.h"
 #include "../hnProject/hn2DProject.h"
 #include "../hnApplication/hnDataManager.h"
-#include "../hnApplication/hnDiseaseService.h"
 #include "xlsxdocument.h"
 #include "xlsxformat.h"
 #include <QDir>
 #include <QFileInfo>
+#include <QFontMetrics>
 #include <QImage>
 #include <QPainter>
-#include <QRegularExpression>
 #include <QPen>
-#include <QTextStream>
+#include <QPolygon>
+#include <QRegularExpression>
+#include <QtMath>
 #include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace
+{
+struct RoadImageFrame
+{
+    double dmi = 0.0;
+    QString source;
+    QImage image;
+    int offsetY = 0;
+};
+
+QString formatStake(double trueMile)
+{
+    const qint64 rounded = qRound64(trueMile);
+    const qint64 absolute = qAbs(rounded);
+    return QStringLiteral("%1K%2+%3")
+        .arg(rounded < 0 ? QStringLiteral("-") : QString())
+        .arg(absolute / 1000).arg(absolute % 1000, 3, 10, QChar('0'));
+}
+
+int nearestFrame(const QVector<RoadImageFrame>& frames, double dmi)
+{
+    int selected = 0;
+    double distance = qAbs(frames.first().dmi - dmi);
+    for (int i = 1; i < frames.size(); ++i)
+    {
+        const double nextDistance = qAbs(frames.at(i).dmi - dmi);
+        if (nextDistance < distance)
+        {
+            selected = i;
+            distance = nextDistance;
+        }
+    }
+    return selected;
+}
+
+QString diseaseDetail(const hnCommon::hnRoadDiseaseInfo& disease, const QString& stake)
+{
+    const double length = disease.dRealLen > 0.0 ? disease.dRealLen : disease.dLength;
+    const double width = disease.dReaWidth > 0.0 ? disease.dReaWidth : disease.dWidth;
+    return QStringLiteral("%1_%2\n桩号：%3\n计算长度：%4 m\n计算宽度：%5 m\n面积：%6 ㎡")
+        .arg(QString::fromLocal8Bit(disease.strDisName)).arg(disease.nID).arg(stake)
+        .arg(length, 0, 'f', 2).arg(width, 0, 'f', 2).arg(disease.dArea, 0, 'f', 2);
+}
+
+void drawDetail(QPainter& painter, const QSize& size, const QRect& diseaseBounds, const QString& detail)
+{
+    QFont font(QStringLiteral("SimHei"));
+    font.setBold(true);
+    int fontPixels = qBound(28, size.width() / 65, 72);
+    QStringList lines = detail.split(QChar('\n'));
+    int textWidth = 0;
+    int lineHeight = 0;
+    while (fontPixels >= 16)
+    {
+        font.setPixelSize(fontPixels);
+        const QFontMetrics metrics(font);
+        textWidth = 0;
+        for (const QString& line : lines) textWidth = qMax(textWidth, metrics.width(line));
+        lineHeight = metrics.height() + 4;
+        if (textWidth + 24 <= size.width() || fontPixels == 16) break;
+        fontPixels -= 2;
+    }
+    painter.setFont(font);
+    const int labelWidth = qMin(size.width(), textWidth + 24);
+    const int labelHeight = qMin(size.height(), lineHeight * lines.size() + 16);
+    const int rightX = diseaseBounds.right() + 16;
+    const int leftX = diseaseBounds.left() - labelWidth - 16;
+    const int preferredX = rightX + labelWidth <= size.width() ? rightX : leftX;
+    const int x = qBound(0, preferredX, qMax(0, size.width() - labelWidth));
+    const int y = qBound(0, diseaseBounds.top(), qMax(0, size.height() - labelHeight));
+    painter.fillRect(QRect(x, y, labelWidth, labelHeight), QColor(30, 30, 30, 210));
+    painter.setPen(Qt::white);
+    const QFontMetrics metrics(font);
+    for (int i = 0; i < lines.size(); ++i)
+    {
+        const int baseline = y + 8 + metrics.ascent() + i * lineHeight;
+        if (baseline <= y + labelHeight) painter.drawText(x + 12, baseline, lines.at(i));
+    }
+}
+}
 
 QString hnRoadDiseaseImageExporter::safeName(const QString& value) const
 {
     QString result = value.trimmed();
-    result.replace(QRegularExpression(QStringLiteral("[\\/:*?\"<>|]")), QStringLiteral("_"));
+    result.replace(QChar('\\'), QChar('_'));
+    result.replace(QRegularExpression(QStringLiteral("[/:*?\"<>|]")), QStringLiteral("_"));
+    result.replace(QRegularExpression(QStringLiteral("[. ]+$")), QString());
     return result.isEmpty() ? QStringLiteral("未命名病害") : result;
 }
 
-QString hnRoadDiseaseImageExporter::imagePath(hnPro::hnProject* project, double dmi) const
-{
-    const QVector<hnMile>& miles = project->getCurrentMileVector();
-    if (miles.isEmpty()) return QString();
-    const hnMile* selected = &miles.first();
-    int selectedIndex = 0;
-    double distance = qAbs(selected->dEnclMile - dmi);
-    for (int i = 0; i < miles.size(); i++)
-    {
-        const hnMile& mile = miles.at(i);
-        double distanceToImage = qAbs(mile.dEnclMile - dmi);
-        if (distanceToImage < distance) { selected = &mile; selectedIndex = i; distance = distanceToImage; }
-    }
-    QString path = selected->picturePath;
-    if (path.isEmpty()) return QString();
-    if (QFileInfo(path).isAbsolute()) return path;
-    return QDir(project->get2DProPath()).filePath(QStringLiteral("RoadImg/Camera0/Image_%1/%2")
-        .arg(selectedIndex / 1000, 4, 10, QChar('0')).arg(path));
-}
-
 bool hnRoadDiseaseImageExporter::exportProject(hnPro::hnProject* project, const QString& root, int& exported,
-    int& skipped, QString& error, const std::function<bool(int, int, const QString&)>& progress,
+    int& skipped, QStringList& details, QString& error,
+    const std::function<bool(int, int, const QString&)>& progress,
     int& progressIndex, int total) const
 {
-    if (!project || !project->get2DProject()) return true;
+    if (!project || !project->get2DProject() || !project->getDB()) return true;
     const QString projectFolder = QDir(root).filePath(safeName(project->get2DProName()));
-    if (!QDir().mkpath(projectFolder)) { error = QStringLiteral("无法创建工程图像目录：%1").arg(projectFolder); return false; }
+    if (!QDir().mkpath(projectFolder))
+    {
+        error = QStringLiteral("无法创建病害图像目录：%1").arg(projectFolder);
+        return false;
+    }
     QVector<hnRoadDiseaseInfo> diseases;
-    if (!project->getDB()->getDiseaseTable()->readAllDiseases_Service(project->getCurProSetInfo(), diseases, project->getCurrentMarkVector()))
+    if (!project->getDB()->getDiseaseTable()->readAllDiseases_Service(
+        project->getCurProSetInfo(), diseases, project->getCurrentMarkVector()))
     {
         error = QStringLiteral("无法读取工程“%1”的路面病害数据。").arg(project->getProjectName());
         return false;
     }
+
+    // 病害坐标保存的是各原图的像素和采集里程，先保留原图的顺序映射，再按里程拼接。
+    QVector<RoadImageFrame> frames;
+    const QVector<hnMile> miles = project->getCurrentMileVector();
+    for (int i = 0; i < miles.size(); ++i)
+    {
+        RoadImageFrame frame;
+        frame.dmi = miles.at(i).dEnclMile;
+        frame.source = miles.at(i).picturePath;
+        if (!frame.source.isEmpty() && !QFileInfo(frame.source).isAbsolute())
+            frame.source = QDir(project->get2DProPath()).filePath(
+                QStringLiteral("RoadImg/Camera0/Image_%1/%2")
+                    .arg(i / 1000, 4, 10, QChar('0')).arg(frame.source));
+        frames.append(frame);
+    }
+    std::sort(frames.begin(), frames.end(), [](const RoadImageFrame& left, const RoadImageFrame& right) {
+        return left.dmi < right.dmi;
+    });
+    const double scaleY = project->getCurProSetInfo().dRadioY;
+    if (frames.isEmpty() || !std::isfinite(scaleY) || scaleY <= 0.0)
+    {
+        error = QStringLiteral("工程“%1”缺少有效的路面影像桩号或纵向比例，无法导出病害图像。")
+            .arg(project->getProjectName());
+        return false;
+    }
+
     QXlsx::Document workbook;
     const QStringList headers = QStringList() << QStringLiteral("工程名称") << QStringLiteral("图片文件") << QStringLiteral("病害ID")
         << QStringLiteral("桩号(DMI)") << QStringLiteral("真实桩号") << QStringLiteral("病害名称") << QStringLiteral("病害表")
         << QStringLiteral("长度") << QStringLiteral("宽度") << QStringLiteral("面积") << QStringLiteral("深度")
-        << QStringLiteral("病害GPS时间") << QStringLiteral("GPS UTC时间") << QStringLiteral("经度")
+        << QStringLiteral("设备GPS时间") << QStringLiteral("GPS UTC时间") << QStringLiteral("经度")
         << QStringLiteral("纬度") << QStringLiteral("高程") << QStringLiteral("备注");
     QXlsx::Format header;
     header.setFontBold(true);
     header.setPatternBackgroundColor(QColor(QStringLiteral("#dceef7")));
-    for (int col = 0; col < headers.size(); col++) workbook.write(1, col + 1, headers.at(col), header);
+    for (int col = 0; col < headers.size(); ++col) workbook.write(1, col + 1, headers.at(col), header);
     int row = 2;
     for (const hnRoadDiseaseInfo& disease : diseases)
     {
         if (disease.ndiseaseType != 0) continue;
-        if (progress && !progress(progressIndex, total, project->getProjectName())) { error = QStringLiteral("用户取消导出。"); return false; }
-        progressIndex++;
-        const QString source = imagePath(project, disease.dDmi);
-        QImage image(source);
-        if (image.isNull() || disease.vec2dRect.empty()) { skipped++; continue; }
-        QImage canvas = image.convertToFormat(QImage::Format_RGB32);
+        if (progress && !progress(progressIndex, total, project->getProjectName()))
+        {
+            error = QStringLiteral("用户取消导出。");
+            return false;
+        }
+        ++progressIndex;
+        if (disease.vec2dRect.empty())
+        {
+            ++skipped;
+            details.append(QStringLiteral("%1：病害 %2 缺少二维坐标。")
+                .arg(project->getProjectName()).arg(disease.nID));
+            continue;
+        }
+
+        int first = frames.size() - 1;
+        int last = 0;
+        for (const hn2dRectI& rect : disease.vec2dRect)
+        {
+            const hn2dPointWithMileI* corners[] = { &rect.p0, &rect.p2 };
+            const int cornerCount = disease.nDrawType == 3 ? 1 : 2;
+            for (int i = 0; i < cornerCount; ++i)
+            {
+                const double pointDmi = corners[i]->m_dmi;
+                const int frameIndex = nearestFrame(frames,
+                    std::isfinite(pointDmi) ? pointDmi : disease.dDmi);
+                first = qMin(first, frameIndex);
+                last = qMax(last, frameIndex);
+            }
+        }
+        const hnProjectSetInfo setting = project->getCurProSetInfo();
+        const qint64 estimatedPixels = qint64(last - first + 1) * setting.picPixelX * setting.picPixelY;
+        if (estimatedPixels > 300000000)
+        {
+            ++skipped;
+            details.append(QStringLiteral("%1：病害 %2 跨图范围过大，拼接图像超过内存限制。")
+                .arg(project->getProjectName()).arg(disease.nID));
+            continue;
+        }
+        QVector<RoadImageFrame> selected;
+        bool missingImage = false;
+        QString missingPath;
+        double maximumTopDmi = -std::numeric_limits<double>::infinity();
+        for (int i = first; i <= last; ++i)
+        {
+            RoadImageFrame frame = frames.at(i);
+            frame.image = QImage(frame.source);
+            if (frame.image.isNull()) { missingImage = true; missingPath = frame.source; break; }
+            maximumTopDmi = qMax(maximumTopDmi, frame.dmi + frame.image.height() * scaleY);
+            selected.append(frame);
+        }
+        if (missingImage || selected.isEmpty())
+        {
+            ++skipped;
+            details.append(QStringLiteral("%1：病害 %2 缺少原图或图片无法读取：%3")
+                .arg(project->getProjectName()).arg(disease.nID).arg(missingPath));
+            continue;
+        }
+
+        int canvasWidth = 0;
+        int canvasHeight = 0;
+        for (RoadImageFrame& frame : selected)
+        {
+            frame.offsetY = qRound((maximumTopDmi - frame.dmi - frame.image.height() * scaleY) / scaleY);
+            canvasWidth = qMax(canvasWidth, frame.image.width());
+            canvasHeight = qMax(canvasHeight, frame.offsetY + frame.image.height());
+        }
+        if (canvasWidth <= 0 || canvasHeight <= 0 ||
+            qint64(canvasWidth) * canvasHeight > 300000000)
+        {
+            ++skipped;
+            details.append(QStringLiteral("%1：病害 %2 的拼接图像尺寸无效或超过内存限制。")
+                .arg(project->getProjectName()).arg(disease.nID));
+            continue;
+        }
+        QImage canvas(canvasWidth, canvasHeight, QImage::Format_RGB32);
+        if (canvas.isNull())
+        {
+            ++skipped;
+            details.append(QStringLiteral("%1：病害 %2 无法分配拼接图像内存。")
+                .arg(project->getProjectName()).arg(disease.nID));
+            continue;
+        }
+        canvas.fill(Qt::black);
         QPainter painter(&canvas);
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(QPen(QColor(220, 30, 30), qMax(2, canvas.width() / 300)));
-        QRect bounds;
+        painter.setRenderHint(QPainter::TextAntialiasing);
+        for (const RoadImageFrame& frame : selected)
+            painter.drawImage(QPoint(0, frame.offsetY), frame.image);
+
+        const auto mosaicPoint = [&selected](const hn2dPointWithMileI& point)->QPoint {
+            int closest = 0;
+            double distance = qAbs(selected.first().dmi - point.m_dmi);
+            for (int i = 1; i < selected.size(); ++i)
+            {
+                const double candidate = qAbs(selected.at(i).dmi - point.m_dmi);
+                if (candidate < distance) { closest = i; distance = candidate; }
+            }
+            return QPoint(point.x, selected.at(closest).offsetY + point.y);
+        };
+        painter.setPen(QPen(QColor(240, 35, 35), qMax(4, canvasWidth / 350)));
+        QRect diseaseBounds;
+        QPolygon line;
         for (const hn2dRectI& rect : disease.vec2dRect)
-            bounds = bounds.isNull() ? QRect(rect.p0.x, rect.p0.y, rect.p2.x - rect.p0.x, rect.p2.y - rect.p0.y) : bounds.united(QRect(rect.p0.x, rect.p0.y, rect.p2.x - rect.p0.x, rect.p2.y - rect.p0.y));
-        bounds = bounds.normalized().intersected(canvas.rect());
-        painter.drawRect(bounds);
-        painter.setPen(Qt::white);
-        painter.setBrush(QColor(140, 0, 0, 190));
-        QRect label(bounds.left(), qMax(0, bounds.top() - 34), qMin(canvas.width() - bounds.left(), 900), 34);
-        painter.drawRect(label);
-        painter.setPen(Qt::white);
-        painter.drawText(label.adjusted(8, 0, -8, 0), Qt::AlignVCenter | Qt::TextSingleLine,
-            QString::fromLocal8Bit(disease.strDisName));
+        {
+            if (disease.nDrawType == 3)
+            {
+                const QPoint point = mosaicPoint(rect.p0);
+                line << point;
+                diseaseBounds = diseaseBounds.isNull() ? QRect(point, QSize(1, 1))
+                    : diseaseBounds.united(QRect(point, QSize(1, 1)));
+                continue;
+            }
+            const QPoint topLeft = mosaicPoint(rect.p0);
+            const QPoint bottomRight = mosaicPoint(rect.p2);
+            QPolygon polygon;
+            polygon << topLeft << QPoint(bottomRight.x(), topLeft.y())
+                << bottomRight << QPoint(topLeft.x(), bottomRight.y());
+            painter.drawPolygon(polygon);
+            diseaseBounds = diseaseBounds.isNull() ? polygon.boundingRect()
+                : diseaseBounds.united(polygon.boundingRect());
+        }
+        if (!line.isEmpty()) painter.drawPolyline(line);
+        const double sourceDmi = std::isfinite(disease.dMileage) && disease.dMileage > 0.0
+            ? disease.dMileage : disease.dDmi;
+        const QString stake = formatStake(project->enclToTrueMile(sourceDmi));
+        drawDetail(painter, canvas.size(), diseaseBounds.intersected(canvas.rect()),
+            diseaseDetail(disease, stake));
         painter.end();
-        const QString fileName = QStringLiteral("%1_%2_%3.jpg").arg(QString::number(disease.dDmi, 'f', 3))
-            .arg(disease.nID).arg(safeName(QString::fromLocal8Bit(disease.strDisName)));
-        const QString output = QDir(projectFolder).filePath(fileName);
-        if (!canvas.save(output, "JPG", 95)) { skipped++; continue; }
+
+        const QString fileName = QStringLiteral("%1_%2_%3.jpg")
+            .arg(safeName(stake)).arg(disease.nID)
+            .arg(safeName(QString::fromLocal8Bit(disease.strDisName)));
+        const QString destination = QDir(projectFolder).filePath(fileName);
+        if (QFileInfo::exists(destination))
+        {
+            error = QStringLiteral("目标文件已存在，导出已停止以避免覆盖：%1").arg(destination);
+            return false;
+        }
+        if (!canvas.save(destination, "JPG", 95))
+        {
+            ++skipped;
+            details.append(QStringLiteral("%1：病害 %2 图像保存失败：%3")
+                .arg(project->getProjectName()).arg(disease.nID).arg(destination));
+            continue;
+        }
         workbook.write(row, 1, project->getProjectName()); workbook.write(row, 2, fileName); workbook.write(row, 3, disease.nID);
-        workbook.write(row, 4, disease.dDmi); workbook.write(row, 5, disease.dMileage); workbook.write(row, 6, QString::fromLocal8Bit(disease.strDisName));
+        workbook.write(row, 4, disease.dDmi); workbook.write(row, 5, project->enclToTrueMile(sourceDmi));
+        workbook.write(row, 6, QString::fromLocal8Bit(disease.strDisName));
         workbook.write(row, 7, QString::fromLocal8Bit(disease.strDiseaseTableName)); workbook.write(row, 8, disease.dLength);
         workbook.write(row, 9, disease.dWidth); workbook.write(row, 10, disease.dArea); workbook.write(row, 11, disease.dDepth);
         QStringList gps; for (double value : disease.vecGpsTimer) gps << QString::number(value, 'f', 3);
-        QPoint center = bounds.center();
+        const hn2dRectI& firstRect = disease.vec2dRect.front();
+        const QPoint center((firstRect.p0.x + firstRect.p2.x) / 2, (firstRect.p0.y + firstRect.p2.y) / 2);
         const _EXCELGPS_ gpsInfo = project->get2DProject()->findCloseGpsInfoFromDmi(disease.dDmi, center.x(), center.y());
-        workbook.write(row, 12, gps.join(QStringLiteral(",")));
-        workbook.write(row, 13, gpsInfo._utctime);
-        workbook.write(row, 14, gpsInfo._longitude);
-        workbook.write(row, 15, gpsInfo._latitude);
-        workbook.write(row, 16, gpsInfo._elevation);
-        workbook.write(row, 17, QString::fromLocal8Bit(disease.strRemark)); row++; exported++;
+        workbook.write(row, 12, gps.join(QStringLiteral(","))); workbook.write(row, 13, gpsInfo._utctime);
+        workbook.write(row, 14, gpsInfo._longitude); workbook.write(row, 15, gpsInfo._latitude);
+        workbook.write(row, 16, gpsInfo._elevation); workbook.write(row, 17, QString::fromLocal8Bit(disease.strRemark));
+        ++row;
+        ++exported;
     }
     const QString report = QDir(projectFolder).filePath(QStringLiteral("路面病害图像信息.xlsx"));
-    if (!workbook.saveAs(report)) { error = QStringLiteral("无法保存病害图像信息表：%1").arg(report); return false; }
+    if (!workbook.saveAs(report))
+    {
+        error = QStringLiteral("无法保存病害图像信息表：%1").arg(report);
+        return false;
+    }
     return true;
 }
 
-hnRoadDiseaseImageExporter::Result hnRoadDiseaseImageExporter::exportProjects(const std::vector<hnPro::hnProject*>& projects,
-    const QString& outputRoot,
+hnRoadDiseaseImageExporter::Result hnRoadDiseaseImageExporter::exportProjects(
+    const std::vector<hnPro::hnProject*>& projects, const QString& outputRoot,
     const std::function<bool(int, int, const QString&)>& progress) const
 {
     Result result;
-    const QString root = outputRoot.isEmpty() ? QDir::currentPath() : outputRoot;
+    if (outputRoot.isEmpty())
+    {
+        result.error = QStringLiteral("未选择输出目录。");
+        return result;
+    }
     int total = 0;
     for (hnPro::hnProject* project : projects)
     {
         if (!project || !project->get2DProject() || !project->getDB()) continue;
         QVector<hnRoadDiseaseInfo> diseases;
-        if (project->getDB()->getDiseaseTable()->readAllDiseases_Service(project->getCurProSetInfo(), diseases, project->getCurrentMarkVector()))
-            total += diseases.size();
+        if (project->getDB()->getDiseaseTable()->readAllDiseases_Service(
+            project->getCurProSetInfo(), diseases, project->getCurrentMarkVector()))
+            for (const hnRoadDiseaseInfo& disease : diseases)
+                if (disease.ndiseaseType == 0) ++total;
     }
-    const QString output = QDir(root).filePath(QStringLiteral("路面病害图像"));
-    if (!QDir().mkpath(output)) { result.error = QStringLiteral("无法创建输出目录：%1").arg(output); return result; }
+    const QString output = QDir(outputRoot).filePath(QStringLiteral("路面病害图像"));
+    if (!QDir().mkpath(output))
+    {
+        result.error = QStringLiteral("无法创建输出目录：%1").arg(output);
+        return result;
+    }
     int progressIndex = 0;
     for (hnPro::hnProject* project : projects)
     {
-        if (!exportProject(project, output, result.exported, result.skipped, result.error, progress, progressIndex, total)) return result;
+        if (!exportProject(project, output, result.exported, result.skipped, result.details, result.error,
+            progress, progressIndex, total)) return result;
     }
     if (progress && !progress(progressIndex, qMax(1, total), QStringLiteral("全部工程")))
     {
         result.error = QStringLiteral("用户取消导出。");
         return result;
     }
-    result.success = true; result.outputPath = output; return result;
+    result.success = true;
+    result.outputPath = output;
+    return result;
 }

@@ -16,6 +16,8 @@ public:
 	enum AutoPlayInterval { MinAutoPlayIntervalMs = 200, MaxAutoPlayIntervalMs = 3000, DefaultAutoPlayIntervalMs = 1000 };
 	int autoPlayIntervalMs() const;
 	bool saveAutoPlayIntervalMs(int intervalMs);
+	bool useThumbnailPreview() const { return m_useThumbnailPreview; }
+	bool saveUseThumbnailPreview(bool enabled);
 	bool saveCityReportSettings(int partType, int length, bool crossingEntrances);
 private:
 	QString m_iniFilePath;
@@ -170,6 +172,7 @@ public:
 
 private:
 	   int m_autoPlayIntervalMs;
+	   bool m_useThumbnailPreview = false;
 public:
 
 	   //是否根据打标分段

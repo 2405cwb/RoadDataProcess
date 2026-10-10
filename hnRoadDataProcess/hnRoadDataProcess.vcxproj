@@ -86,7 +86,7 @@
       <QtUicDir>..\bin\$(Configuration)-x64\uic\</QtUicDir>
     </QtUic>
     <PostBuildEvent>
-      <Command>copy /Y "$(ProjectDir)..\3rd\opencv3.2.0\bin\opencv_world320.dll" "$(OutDir)opencv_world480.dll"&#xD;&#xA;if not exist "$(OutDir)config\GjExportModeConfig.json" xcopy /Y /I "$(ProjectDir)config\GjExportModeConfig.json" "$(OutDir)config\"</Command>
+      <Command>copy /Y "$(ProjectDir)..\3rd\opencv3.2.0\bin\opencv_world320.dll" "$(OutDir)opencv_world480.dll"&#xD;&#xA;if not exist "$(OutDir)config\GjExportModeConfig.json" xcopy /Y /I "$(ProjectDir)config\GjExportModeConfig.json" "$(OutDir)config\"&#xD;&#xA;if not exist "$(OutDir)config\OutDataDesignSetting.json" xcopy /Y /I "$(ProjectDir)config\OutDataDesignSetting.json" "$(OutDir)config\"</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
@@ -111,7 +111,7 @@
       <QtUicDir>..\bin\$(Configuration)-x64\uic\</QtUicDir>
     </QtUic>
     <PostBuildEvent>
-      <Command>copy /Y "$(ProjectDir)..\3rd\opencv3.2.0\bin\opencv_world320d.dll" "$(OutDir)opencv_world480d.dll"&#xD;&#xA;if not exist "$(OutDir)config\GjExportModeConfig.json" xcopy /Y /I "$(ProjectDir)config\GjExportModeConfig.json" "$(OutDir)config\"</Command>
+      <Command>copy /Y "$(ProjectDir)..\3rd\opencv3.2.0\bin\opencv_world320d.dll" "$(OutDir)opencv_world480d.dll"&#xD;&#xA;if not exist "$(OutDir)config\GjExportModeConfig.json" xcopy /Y /I "$(ProjectDir)config\GjExportModeConfig.json" "$(OutDir)config\"&#xD;&#xA;if not exist "$(OutDir)config\OutDataDesignSetting.json" xcopy /Y /I "$(ProjectDir)config\OutDataDesignSetting.json" "$(OutDir)config\"</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x64'" Label="Configuration">
@@ -164,6 +164,9 @@
     <ClCompile Include="hnMergeLittleFrameThresholdDlg.cpp" />
     <ClCompile Include="hnMileAdjustDlg.cpp" />
     <ClCompile Include="hnOriginalScalePixShowWidget.cpp" />
+    <ClCompile Include="hnLedgerSamples.cpp" />
+    <ClCompile Include="hnLedgerTable.cpp" />
+    <ClCompile Include="hnLedgerReportPlan.cpp" />
     <ClCompile Include="hnOutExcelManage.cpp" />
     <ClCompile Include="hnOutExcelMile.cpp" />
     <ClCompile Include="hnOutExcelMileManage.cpp" />
@@ -202,6 +205,7 @@
     <ClCompile Include="CalculationThread.cpp" />
     <ClCompile Include="hnDiseaseListWidget.cpp" />
     <ClCompile Include="hnMarkInfoDlg.cpp" />
+    <ClCompile Include="hnOpenProjectSettingsService.cpp" />
     <ClCompile Include="hnOpenProjectDlg.cpp" />
     <ClCompile Include="hnLineCameraValidAreaDialog.cpp" />
     <ClCompile Include="hnRoadDataProcess.cpp" />
@@ -218,6 +222,7 @@
     <QtMoc Include="hnwidget3dview.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="hnOpenProjectSettingsService.h" />
     <QtMoc Include="hnOpenProjectDlg.h" />
     <ClInclude Include="hnMarkPileEditDialog.h" />
     <ClInclude Include="hnLineCameraValidAreaDialog.h" />
@@ -258,6 +263,9 @@
     <ClInclude Include="hnGjConvertSourceService.h" />
     <ClInclude Include="hnGjExportModeDialog.h" />
     <ClInclude Include="hn2dDiseaseExchangeService.h" />
+    <ClInclude Include="hnLedgerSamples.h" />
+    <ClInclude Include="hnLedgerTable.h" />
+    <ClInclude Include="hnLedgerReportPlan.h" />
     <ClInclude Include="hnOutExcelManage.h" />
     <ClInclude Include="MileAndDmi.h" />
     <ClInclude Include="ReportConfig.h" />
@@ -299,9 +307,12 @@
   <ItemGroup>
     <None Include="..\QHotkey\QHotkey" />
     <None Include="config\GjExportModeConfig.json" />
+    <None Include="config\OutDataDesignSetting.json" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="hnRoutePhotoExportService.cpp" />
+    <ClCompile Include="hnGpsMatchingDialog.cpp" />
+    <ClInclude Include="hnGpsMatchingDialog.h" />
     <ClCompile Include="hnRoutePhotoExportDialog.cpp" />
     <ClInclude Include="hnRoutePhotoExportService.h" />
     <QtMoc Include="hnRoutePhotoExportDialog.h" />
@@ -314,7 +325,8 @@
     <ClCompile Include="hnReportMergeDlg.cpp" />
     <ClInclude Include="hnReportMergeDlg.h" />
   </ItemGroup>
-  <ItemGroup><ClCompile Include="hnRoadDiseaseImageExporter.cpp" /><ClInclude Include="hnRoadDiseaseImageExporter.h" /></ItemGroup>  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ItemGroup><ClCompile Include="hnRoadDiseaseImageExporter.cpp" /><ClInclude Include="hnRoadDiseaseImageExporter.h" /><ClCompile Include="hnStreetDiseaseImageExporter.cpp" /><ClInclude Include="hnStreetDiseaseImageExporter.h" /></ItemGroup>  <Import Project="..\hnImageStitcher\hnImageStitcher.props" />
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Condition="Exists('$(QtMsBuild)\qt.targets')">
     <Import Project="$(QtMsBuild)\qt.targets" />
   </ImportGroup>

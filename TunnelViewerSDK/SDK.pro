@@ -45,6 +45,7 @@ HEADERS += \
     include/WholeImageTileSource.h \
     include/WholeImageSourceFactory.h \
 	include/VirtualImageSequence.h \
+	include/ViewPerformanceRecorder.h \
     include/tools/AbstractTool.h \
     include/tools/GridSelectionTool.h \
     src/TiledGraphicsView.h \

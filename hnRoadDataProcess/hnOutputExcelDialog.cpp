@@ -35,6 +35,10 @@
 #include <QTableWidget>
 #include <QtGlobal>
 #include "hnReportProjectInfo.h"
+#include <QPlainTextEdit>
+#include <QDialogButtonBox>
+#include <QClipboard>
+#include <stdexcept>
 
 namespace
 {
@@ -161,7 +165,7 @@ bool hnOutputExcelDialog::validateProjectCompatibility(const std::vector<hnPro::
 
 
 hnOutputExcelDialog::hnOutputExcelDialog(QWidget *parent)
-	: QDialog(parent), m_dEMile(0), m_dSMile(0), isSingleProject(false), p_modelGroup(nullptr), p_excelLayout(nullptr)
+	: QDialog(parent), m_ledgerPlan(), m_ledgerMode(nullptr), m_ledgerPath(nullptr), m_ledgerStatus(nullptr), m_ledgerControls(nullptr), m_ledgerValid(false), m_dEMile(0), m_dSMile(0), isSingleProject(false), p_modelGroup(nullptr), p_excelLayout(nullptr)
 	, m_nowDrawType( ROAD_WORK_TYPE::ROAD_WORK_LARGE_RECT)
 	, m_nowStandard(HnProjectEnums::StandardParmTypeEnum::DegreeRoad2018),
 	m_progressDialog(nullptr)
@@ -488,6 +492,7 @@ void hnOutputExcelDialog::setModelChooseForm()
 		{
 			for (auto iit = innerMap.reportGroups.begin(); iit != innerMap.reportGroups.end(); ++iit)
 			{
+				if (iit.value().isEmpty()) continue;
 				QString modelKey = iit.key();
 				addRadioButtonToModelGroup(radioIndex, modelKey, widget, p_modelGroup, layout);
 				for (ReportItem excelName : iit.value())
@@ -497,9 +502,17 @@ void hnOutputExcelDialog::setModelChooseForm()
 			}
 		}
 	} 
-	QRadioButton* btn1 = qobject_cast<QRadioButton*>(p_modelGroup->buttons().at(0));
-	btn1->setChecked(true);
-	onModelClicked(btn1);
+	if (!p_modelGroup->buttons().isEmpty())
+	{
+		QRadioButton* btn1 = qobject_cast<QRadioButton*>(p_modelGroup->buttons().first());
+		btn1->setChecked(true);
+		onModelClicked(btn1);
+	}
+	else
+	{
+		// 配置缺失时保留窗口，但禁止空报表列表继续导出。
+		ui.okButton->setEnabled(false);
+	}
 	const bool cpmsStreetAvailable = m_nowStandard == HnProjectEnums::DegreeRoad2018
 		|| m_nowStandard == HnProjectEnums::RuralRoadlowLevel;
 	ui.checkBox_4->setEnabled(cpmsStreetAvailable);
@@ -570,14 +583,13 @@ void hnOutputExcelDialog::onTableChange(int index)
 
 void hnOutputExcelDialog::onModelClicked(QAbstractButton * radBtn)
 {
-	
+	if (!radBtn) return;
 	m_ItemWidgetMap.clear();
 	QRadioButton* btn = qobject_cast<QRadioButton*> (radBtn);
+	if (!btn) return;
 	QString text = btn->text();
 	QList<ReportItem>& items = m_ExcelSelectConfig.categories[m_nowStandard].reportGroups[text];
-	ReportItem * data = &m_ExcelSelectConfig.categories.first().reportGroups.first().first();
-	ReportItem* test = &items.first();
-//	m_ItemWidgetMap;
+	m_ItemWidgetMap.clear();
 	
 	QWidget* widget = new QWidget(this);
 	ui.scrollArea_2->setWidget(widget);
@@ -614,6 +626,7 @@ void hnOutputExcelDialog::onModelClicked(QAbstractButton * radBtn)
 	ui.scrollArea_2->setWidgetResizable(true);
 	ui.scrollArea_2->setWidget(widget);
 	refreshCityReportOptions();
+	refreshLedgerOptions();
 
 }
 
@@ -681,6 +694,13 @@ void hnOutputExcelDialog::saveCityReportOptions()
 
 void hnOutputExcelDialog::onOkButton()
 {
+    // 先完成台账、工程匹配及所选报表预检，再进入原有保存和导出流程。
+    if (m_ledgerMode && m_ledgerMode->isChecked()) setSetting();
+    if (m_ledgerMode && m_ledgerMode->isChecked() && !validateLedger(true))
+    {
+        showLedgerPreview();
+        return;
+    }
 	m_xrSetting->ExcelErrorMessageList.clear();
 	setSetting();
 	hnReportProjectInfo::Data commonReportProjectInfo;
@@ -848,6 +868,8 @@ void hnOutputExcelDialog::onOkButton()
 			}
 		}
 		QString saveExcelDir;
+		if (m_ledgerMode && m_ledgerMode->isChecked())
+			m_ledgerPlan.directedBounds(m_currentPorject, m_startMile, m_endMile);
 		if (saveExcelDir.isEmpty())
 		{
 			if (m_nowProjectType == PROJECT_TYPE::PROJECT_23D_TYPE || m_nowProjectType == PROJECT_TYPE::PROJECT_2D_TYPE)
@@ -867,14 +889,23 @@ void hnOutputExcelDialog::onOkButton()
 		}
 #pragma endregion 
 
-		startOutExcelManager(saveExcelDir, selectModelTxt, m_currentPorject	 ,m_progressValue, m_progressDialog);
+        try
+        {
+            startOutExcelManager(saveExcelDir, selectModelTxt, m_currentPorject, m_progressValue, m_progressDialog);
+        }
+        catch (const std::exception& error)
+        {
+            m_progressDialog->hide();
+            QMessageBox::critical(this, QStringLiteral("报表导出失败"), QString::fromLocal8Bit(error.what()));
+            return;
+        }
 
 		startOutExcelManager_Street(saveExcelDir,selectModelTxt, allProject, StreetSelectMsg,	m_progressValue, m_progressDialog);
 
 
 
 
-		if (m_xrSetting->outMarkInfoFile)
+		if (!m_ledgerMode->isChecked() && m_xrSetting->outMarkInfoFile)
 		{
 		  auto marks = 	m_currentPorject->getCurrentMarkVector();
 			QString markFilePath = m_currentPorject->get2DProject()->getFullRoadTypeMarkFilePath();
@@ -949,12 +980,13 @@ void hnOutputExcelDialog::saveConfig()
 		{ 
 		
 			QStringList splits = item->segments.at(item->selectSegmentIndex).split(','); 
-			m_UserSelectCount += (m_nowStandard == HnProjectEnums::CityRoad && m_xrSetting->PartType == 1) ? 1 : splits.size();
+			m_UserSelectCount += (m_ledgerMode->isChecked() || (m_nowStandard == HnProjectEnums::CityRoad && m_xrSetting->PartType == 1)) ? 1 : splits.size();
 		}
 	}
 	QMap<int, QVector<double>>StreetSelectMsg;
 	getUserSelectExcelName(ui.street_gridLayout, StreetSelectMsg);
  
+	if (m_ledgerMode->isChecked()) StreetSelectMsg.clear();
 	for (auto item : StreetSelectMsg)
 	{
 		m_UserSelectCount += item.size();
@@ -1432,7 +1464,8 @@ void hnOutputExcelDialog::readExcelConfigData()
 		m_configPath = QCoreApplication::applicationDirPath() + "\\config\\OutDataDesignSetting.json";
 	}
 	m_ExcelSelectConfig = AppConfig::loadFromFile(m_configPath,m_nowDrawType);
-	if (m_nowDrawType == hnCommon::ROAD_WORK_LARGE_RECT
+	if ((m_nowDrawType == hnCommon::ROAD_WORK_LARGE_RECT
+		|| m_nowDrawType == hnCommon::ROAD_WORK_SMALL_RECT)
 		&& m_ExcelSelectConfig.categories.contains(HnProjectEnums::RuralRoadlowLevel))
 	{
 		QList<ReportItem>& items = m_ExcelSelectConfig.categories[HnProjectEnums::RuralRoadlowLevel]
@@ -1445,6 +1478,8 @@ void hnOutputExcelDialog::readExcelConfigData()
 			<< QStringLiteral("（5211）技术状况评定明细表");
 		for (const QString& name : names)
 		{
+			if (m_nowDrawType == hnCommon::ROAD_WORK_SMALL_RECT
+				&& name != QStringLiteral("（5211）路面病害面积统计表")) continue;
 			bool exists = false;
 			for (const ReportItem& current : items)
 				if (current.displayName == name) exists = true;
@@ -1489,13 +1524,13 @@ void hnOutputExcelDialog::startOutExcelManager(const QString& excelDir, const QS
 	int & progressValue,
 	QProgressDialog* process)
 {
-	    
+    hnOutExcelManage exportManager(m_ledgerMode->isChecked() ? &m_ledgerPlan : nullptr);
 		QMap<ReportItem*, QPair<QCheckBox*, QComboBox*>>::iterator it;
 		for (it = m_ItemWidgetMap.begin(); it != m_ItemWidgetMap.end(); ++it)
 		{
 			ReportItem* reportItem = it.key();  
 		 
-			hnOutExcelManage::OutExcelManager
+			exportManager.OutExcelManager
 			(
 				excelDir,
 				selectModelTxt,
@@ -1517,11 +1552,13 @@ void hnOutputExcelDialog::startOutExcelManager_Street(const QString& excelDir,
 	QProgressDialog* process)
 {
 	//景观出表
+    if (m_ledgerMode->isChecked()) return;
+    hnOutExcelManage exportManager;
 	for (auto it = streetSelect.begin(); it != streetSelect.end(); ++it)
 	{
 		int key = it.key();
 		QVector<double> value = it.value();
-		hnOutExcelManage::OutExcelManager_Street(
+		exportManager.OutExcelManager_Street(
 			excelDir,key,
 			value,
 			m_nowStandard,
@@ -1593,6 +1630,7 @@ void hnOutputExcelDialog::setupExportWorkflow()
 	QWidget* footer = new QWidget(this);
 	QVBoxLayout* layout = new QVBoxLayout(footer);
 	layout->setContentsMargins(0, 8, 0, 8);
+	setupLedgerControls(layout);
 	m_exportSummary = new QLabel(footer);
 	m_exportSummary->setWordWrap(true);
 	m_exportSummary->setTextFormat(Qt::PlainText);
@@ -1627,6 +1665,7 @@ void hnOutputExcelDialog::chooseOutputDirectory()
 void hnOutputExcelDialog::updateExportSummary()
 {
 	if (!m_exportSummary) return;
+	refreshLedgerOptions();
 	int selected = 0;
 	for (auto it = m_ItemWidgetMap.constBegin(); it != m_ItemWidgetMap.constEnd(); ++it)
 	{
@@ -1641,4 +1680,192 @@ void hnOutputExcelDialog::updateExportSummary()
 	ui.okButton->setEnabled(selected > 0 && projects > 0);
 	m_exportSummary->setText(QStringLiteral("导出范围：%1 个工程  |  已选报表：%2 类  |  %3")
 		.arg(projects).arg(selected).arg(windowTitle()));
+}
+
+
+void hnOutputExcelDialog::setupLedgerControls(QVBoxLayout* layout)
+{
+    // 主窗口仅保留入口和摘要，详细台账及问题在预览窗口展示。
+    m_ledgerMode = new QCheckBox(QStringLiteral("按台账分段（每行一个统计段）"), this);
+    layout->addWidget(m_ledgerMode);
+    m_ledgerControls = new QWidget(this);
+    QVBoxLayout* ledgerLayout = new QVBoxLayout(m_ledgerControls);
+    ledgerLayout->setContentsMargins(0, 0, 0, 0);
+    QHBoxLayout* fileLayout = new QHBoxLayout;
+    m_ledgerPath = new QLineEdit(m_ledgerControls);
+    m_ledgerPath->setReadOnly(true);
+    m_ledgerPath->setPlaceholderText(QStringLiteral("选择标准 .xlsx 台账，软件直接读取，无需转换数据库"));
+    fileLayout->addWidget(m_ledgerPath, 1);
+    QPushButton* choose = new QPushButton(QStringLiteral("选择台账"), m_ledgerControls);
+    QPushButton* reload = new QPushButton(QStringLiteral("重新读取"), m_ledgerControls);
+    QPushButton* sample = new QPushButton(QStringLiteral("下载模板"), m_ledgerControls);
+    fileLayout->addWidget(choose);
+    fileLayout->addWidget(reload);
+    fileLayout->addWidget(sample);
+    ledgerLayout->addLayout(fileLayout);
+    QHBoxLayout* statusLayout = new QHBoxLayout;
+    m_ledgerStatus = new QLabel(QStringLiteral("请先选择台账文件。"), m_ledgerControls);
+    m_ledgerStatus->setTextFormat(Qt::PlainText);
+    m_ledgerStatus->setWordWrap(true);
+    statusLayout->addWidget(m_ledgerStatus, 1);
+    QPushButton* preview = new QPushButton(QStringLiteral("查看分段及问题"), m_ledgerControls);
+    statusLayout->addWidget(preview);
+    ledgerLayout->addLayout(statusLayout);
+    layout->addWidget(m_ledgerControls);
+    connect(m_ledgerMode, &QCheckBox::toggled, this, &hnOutputExcelDialog::changeLedgerMode);
+    connect(choose, &QPushButton::clicked, this, &hnOutputExcelDialog::chooseLedger);
+    connect(reload, &QPushButton::clicked, this, &hnOutputExcelDialog::reloadLedger);
+    connect(sample, &QPushButton::clicked, this, &hnOutputExcelDialog::saveLedgerTemplate);
+    connect(preview, &QPushButton::clicked, this, &hnOutputExcelDialog::showLedgerPreview);
+    changeLedgerMode();
+}
+
+void hnOutputExcelDialog::changeLedgerMode()
+{
+    m_ledgerControls->setVisible(m_ledgerMode->isChecked());
+    refreshCityReportOptions();
+    refreshLedgerOptions();
+}
+
+void hnOutputExcelDialog::refreshLedgerOptions()
+{
+    if (!m_ledgerMode) return;
+    bool ledger = m_ledgerMode->isChecked();
+    hnOutExcelManage capability;
+    QString group;
+    if (p_modelGroup && p_modelGroup->checkedButton()) group = p_modelGroup->checkedButton()->text();
+    for (auto item = m_ItemWidgetMap.begin(); item != m_ItemWidgetMap.end(); item++)
+    {
+		const bool projectTypeSupported = capability.supportsProjectType(
+			*item.key(), m_nowStandard, group, m_nowProjectType);
+		bool supported = (!ledger && !(m_nowDrawType == hnCommon::ROAD_WORK_SMALL_RECT
+			&& item.key()->displayName.startsWith(QStringLiteral("（5211）"))))
+			|| (ledger && capability.supportsLedger(*item.key(), m_nowStandard, group));
+		supported = supported && projectTypeSupported;
+        item.value().first->setEnabled(item.key()->isShow && supported);
+        item.value().first->setToolTip(!projectTypeSupported
+			? QStringLiteral("路面几何状况检测数据统计表仅允许二三维工程导出。")
+			: supported ? QString() : capability.ledgerUnsupportedReason());
+        if (!supported) item.value().first->setChecked(false);
+        bool cityDistance = m_nowStandard == HnProjectEnums::CityRoad && m_xrSetting->PartType == 1;
+        item.value().second->setEnabled(projectTypeSupported && !ledger && !cityDistance);
+        item.value().second->setToolTip(ledger ? QStringLiteral("分段由台账起终点决定，固定间距不生效。") : QString());
+    }
+    // 台账模式不混用原景观、CPMS 专用出口及用户截取范围。
+    for (int i = 0; i < ui.street_gridLayout->count(); i++)
+    {
+        QWidget* widget = ui.street_gridLayout->itemAt(i)->widget();
+        if (widget) widget->setEnabled(!ledger);
+    }
+    ui.cityReportGroup->setEnabled(!ledger);
+    ui.tab_2->setEnabled(!ledger);
+    ui.okButton->setEnabled(!ledger || m_ledgerValid);
+}
+
+void hnOutputExcelDialog::chooseLedger()
+{
+    QString path = QFileDialog::getOpenFileName(this, QStringLiteral("选择报表分段台账"), m_ledgerPath->text(), QStringLiteral("Excel 台账 (*.xlsx)"));
+    if (path.isEmpty()) return;
+    m_ledgerPath->setText(QDir::toNativeSeparators(path));
+    reloadLedger();
+}
+
+void hnOutputExcelDialog::reloadLedger()
+{
+    if (m_ledgerPath->text().isEmpty()) return;
+    m_ledgerPlan.read(m_ledgerPath->text());
+    validateLedger(false);
+    showLedgerPreview();
+}
+
+bool hnOutputExcelDialog::validateLedger(bool preflight)
+{
+    std::vector<hnPro::hnProject*> projects = hnApp::hnDataManager::getDataManager()->getProjectManager()->getAllBaseProject();
+    m_ledgerValid = m_ledgerPlan.validate(projects);
+    if (m_ledgerValid && preflight)
+    {
+        // 所选报表先运行计算及填表检查，saveExcel 的预检模式不会写文件。
+        QString group;
+        if (p_modelGroup->checkedButton()) group = p_modelGroup->checkedButton()->text();
+        hnOutExcelManage preflightManager(&m_ledgerPlan, true);
+        m_xrSetting->ExcelErrorMessageList.clear();
+        try
+        {
+            for (hnPro::hnProject* project : projects)
+            {
+                for (auto item = m_ItemWidgetMap.begin(); item != m_ItemWidgetMap.end(); item++)
+                {
+                    if (!item.value().first->isChecked() || !item.value().first->isEnabled()) continue;
+                    ReportItem report = *item.key();
+                    report.isChecked = true;
+                    preflightManager.OutExcelManager(QString(), group, m_nowStandard, m_nowDrawType, &report, project);
+                }
+            }
+        }
+        catch (const std::exception& error)
+        {
+            m_ledgerValid = false;
+            m_ledgerStatus->setText(QStringLiteral("所选报表预检失败：%1").arg(QString::fromLocal8Bit(error.what())));
+            // 数据修复或改选报表后，允许重新点击导出触发预检。
+            ui.okButton->setEnabled(true);
+            QMessageBox::warning(this, QStringLiteral("台账报表预检未通过"), m_ledgerStatus->text());
+            m_ledgerValid = true;
+            return false;
+        }
+    }
+    if (m_ledgerValid)
+        m_ledgerStatus->setText(QStringLiteral("检查通过：%1 个工程、%2 个台账段。宽度仅展示；最终导出前检查所选指标数据。").arg(projects.size()).arg(m_ledgerPlan.rows().size()));
+    else
+        m_ledgerStatus->setText(QStringLiteral("检查未通过：%1 项问题，禁止导出。%2").arg(m_ledgerPlan.errors().size()).arg(m_ledgerPlan.errors().value(0)));
+    refreshLedgerOptions();
+    return m_ledgerValid;
+}
+
+void hnOutputExcelDialog::saveLedgerTemplate()
+{
+    QString path = QFileDialog::getSaveFileName(this, QStringLiteral("保存台账模板"), QStringLiteral("报表分段台账.xlsx"), QStringLiteral("Excel 文件 (*.xlsx)"));
+    if (path.isEmpty()) return;
+    if (!path.endsWith(QStringLiteral(".xlsx"), Qt::CaseInsensitive)) path += QStringLiteral(".xlsx");
+    if (!hnLedgerTable().writeTemplate(path)) QMessageBox::warning(this, QStringLiteral("保存失败"), QStringLiteral("无法保存模板，请检查文件是否被占用及目录是否可写。"));
+}
+
+void hnOutputExcelDialog::showLedgerPreview()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("台账分段预览与问题"));
+    dialog.resize(1150, 650);
+    QVBoxLayout* layout = new QVBoxLayout(&dialog);
+    QLabel* summary = new QLabel(m_ledgerStatus->text(), &dialog);
+    summary->setTextFormat(Qt::PlainText);
+    summary->setWordWrap(true);
+    layout->addWidget(summary);
+    QTableWidget* table = new QTableWidget(m_ledgerPlan.rows().size(), 10, &dialog);
+    table->setHorizontalHeaderLabels(QStringList() << QStringLiteral("Excel 行") << QStringLiteral("道路编号")
+        << QStringLiteral("上下行") << QStringLiteral("起点（米）") << QStringLiteral("终点（米）")
+        << QStringLiteral("材质") << QStringLiteral("等级") << QStringLiteral("展示宽度") << QStringLiteral("单元/备注") << QStringLiteral("检查结果"));
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    QStringList surfaces = QStringList() << QStringLiteral("沥青") << QStringLiteral("水泥") << QStringLiteral("砂石");
+    for (int i = 0; i < m_ledgerPlan.rows().size(); i++)
+    {
+        const hnLedgerRow& row = m_ledgerPlan.rows()[i];
+        QStringList values = QStringList() << QString::number(row.sourceRow) << row.roadCode
+            << (row.direction == 1 ? QStringLiteral("上行") : QStringLiteral("下行"))
+            << QString::number(row.start, 'g', 12) << QString::number(row.end, 'g', 12) << surfaces[row.surface]
+            << row.grade << row.displayWidth << row.unit + QStringLiteral(" ") + row.remark << m_ledgerPlan.statusFor(row.sourceRow);
+        for (int col = 0; col < values.size(); col++) table->setItem(i, col, new QTableWidgetItem(values[col]));
+    }
+    table->resizeColumnsToContents();
+    table->horizontalHeader()->setStretchLastSection(true);
+    layout->addWidget(table, 1);
+    QPlainTextEdit* problems = new QPlainTextEdit(&dialog);
+    problems->setReadOnly(true);
+    problems->setPlainText(m_ledgerPlan.errors().join(QStringLiteral("\n")));
+    problems->setVisible(!m_ledgerPlan.errors().isEmpty());
+    problems->setMaximumHeight(160);
+    layout->addWidget(problems);
+    QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    dialog.exec();
 }

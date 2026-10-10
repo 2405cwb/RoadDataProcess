@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <QtModules>$(QtModules);concurrent</QtModules>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <PreprocessorDefinitions>IMAGEASSEMBLER_STATIC;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>..\hnImageStitcher\assembler;..\hnImageStitcher\ui;$(QTDIR)\include\QtConcurrent;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <AdditionalDependencies Condition="'$(Configuration)'=='Release'">Qt5Concurrent.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies Condition="'$(Configuration)'=='Debug'">Qt5Concurrentd.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="..\hnImageStitcher\ui\hnAssemblyBrightnessWidget.cpp" />
+    <QtMoc Include="..\hnImageStitcher\ui\hnAssemblyBrightnessWidget.h" />
+    <ClCompile Include="..\hnImageStitcher\assembler\hnAssemblyBrightness.cpp" />
+    <ClInclude Include="..\hnImageStitcher\assembler\hnAssemblyBrightness.h" />
+    <ClCompile Include="..\hnImageStitcher\assembler\hnImageAssembler.cpp" />
+    <ClCompile Include="..\hnImageStitcher\assembler\hnAssemblyIO.cpp" />
+    <ClCompile Include="..\hnImageStitcher\assembler\hnAssemblyReplaceService.cpp" />
+    <ClCompile Include="..\hnImageStitcher\assembler\hnAssemblyPerformance.cpp" />
+    <ClCompile Include="..\hnImageStitcher\ui\hnAssemblyThread.cpp" />
+    <ClCompile Include="..\hnImageStitcher\ui\hnAssemblyReport.cpp" />
+    <ClCompile Include="..\hnImageStitcher\ui\hnImageStitchingDialog.cpp" />
+    <ClCompile Include="..\hnImageStitcher\ui\hnAssemblyHostGuard.cpp" />
+    <QtMoc Include="..\hnImageStitcher\assembler\hnImageAssembler.h" />
+    <QtMoc Include="..\hnImageStitcher\ui\hnAssemblyThread.h" />
+    <QtMoc Include="..\hnImageStitcher\ui\hnImageStitchingDialog.h" />
+    <ClInclude Include="..\hnImageStitcher\assembler\hnAssemblyIO.h" />
+    <ClInclude Include="..\hnImageStitcher\assembler\hnAssemblyReplaceService.h" />
+    <ClInclude Include="..\hnImageStitcher\assembler\hnAssemblyTiming.h" />
+    <ClInclude Include="..\hnImageStitcher\ui\hnAssemblyReport.h" />
+    <ClInclude Include="..\hnImageStitcher\ui\hnAssemblyHostGuard.h" />
+  </ItemGroup>
+  <Target Name="DeployImageStitcherRuntime" AfterTargets="Build">
+    <Copy Condition="'$(Configuration)'=='Release'" SourceFiles="$(QTDIR)\bin\Qt5Concurrent.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    <Copy Condition="'$(Configuration)'=='Debug'" SourceFiles="$(QTDIR)\bin\Qt5Concurrentd.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

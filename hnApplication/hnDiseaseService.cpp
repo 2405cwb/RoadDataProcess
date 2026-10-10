@@ -5,21 +5,37 @@
 
 #include <QDebug>
 #include <QElapsedTimer>
+#include <QTimer>
+#include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 #include <limits>
 
 hnDiseaseService::hnDiseaseService(QObject* parent)
-	: QObject(parent)
+	: QObject(parent), m_geometryRefreshPending(false)
 {
 	m_project = 0;
 	m_allDiseaseCacheValid = false;
 	m_diseaseRangeIndexValid = false;
+	m_geometryWriteTimer = new QTimer(this);
+	m_geometryWriteTimer->setSingleShot(true);
+	connect(m_geometryWriteTimer, &QTimer::timeout, this, &hnDiseaseService::startGeometryWrites);
+	connect(&m_geometryWriteWatcher, &QFutureWatcher<QVector<int>>::finished, this, [this]()
+	{
+		finishGeometryWrites();
+		if (!m_geometryDraining) startGeometryWrites();
+	});
+}
+
+hnDiseaseService::~hnDiseaseService()
+{
+	drainGeometryWrites();
 }
 
 void hnDiseaseService::setProject(hnPro::hnProject* project)
 {
 	if (m_project != project)
 	{
+		drainGeometryWrites();
 		m_project = project;
 		invalidateCache();
 		qDebug() << "[DiseaseService] SetProject:"
@@ -29,6 +45,93 @@ void hnDiseaseService::setProject(hnPro::hnProject* project)
 			<< "db open"
 			<< (m_project&&m_project->getDB() ? m_project->getDB()->isOpen() : false);
 	}
+}
+
+bool hnDiseaseService::saveMissing3dGeometry(const hnCommon::hnRoadDiseaseInfo& source,
+	const hnCommon::hnRoadDiseaseInfo& mapped)
+{
+	if (!m_project || !m_project->getDB() || !m_project->get3DProject()) return false;
+	if (m_geometryDraining || !source.vec3dRect.empty() || source.vec2dRect.empty()
+		|| source.vec2dRect.size() != mapped.vec3dRect.size()) return false;
+	const QString key = QString::fromLocal8Bit(source.strDiseaseTableName) + QLatin1Char('|') + QString::number(source.nID);
+	if (m_geometryWriteKeys.contains(key)) return true;
+	m_geometryWritePath = m_project->getDbResultFilePath();
+	m_geometryWriteTables = m_project->getDB()->getDiseaseTable()->geometryTableNames();
+	m_geometryWriteKeys.insert(key);
+	m_pendingGeometryWrites.append(qMakePair(source, mapped));
+	if (!m_geometryWriteBusy && !m_geometryWriteTimer->isActive()) m_geometryWriteTimer->start(150);
+	return true;
+}
+
+void hnDiseaseService::startGeometryWrites()
+{
+	if (m_geometryWriteBusy || m_pendingGeometryWrites.isEmpty()) return;
+	m_geometryWriteTimer->stop();
+	m_geometryWriteBatch = m_pendingGeometryWrites.mid(0, 64);
+	m_pendingGeometryWrites.remove(0, m_geometryWriteBatch.size());
+	const QString path = m_geometryWritePath;
+	const auto tables = m_geometryWriteTables;
+	const auto batch = m_geometryWriteBatch;
+	m_geometryWriteBusy = true;
+	m_geometryWriteWatcher.setFuture(QtConcurrent::run([path, tables, batch]()
+	{
+		return hnRoadDiseaseTable::saveMissing3dGeometryBatch(path, tables, batch);
+	}));
+}
+
+void hnDiseaseService::finishGeometryWrites()
+{
+	if (!m_geometryWriteBusy || !m_geometryWriteWatcher.isFinished()) return;
+	const QVector<int> saved = m_geometryWriteWatcher.result();
+	for (int i = 0; i < m_geometryWriteBatch.size(); ++i)
+	{
+		const GeometryWrite& write = m_geometryWriteBatch.at(i);
+		const auto& source = write.first;
+		m_geometryWriteKeys.remove(QString::fromLocal8Bit(source.strDiseaseTableName) + QLatin1Char('|') + QString::number(source.nID));
+		if (!saved.contains(i))
+		{
+			qWarning() << "[HN_3D_GEOMETRY_SAVE_SKIPPED_OR_FAILED]" << source.strDiseaseTableName << source.nID;
+			continue;
+		}
+		if (!m_allDiseaseCacheValid) continue;
+		const int index = findDiseaseIndexInCache(source);
+		if (index < 0) continue;
+		auto& current = m_allDiseaseCache[index];
+		bool matches = current.vec3dRect.empty() && current.vec2dRect.size() == source.vec2dRect.size();
+		for (size_t r = 0; matches && r < source.vec2dRect.size(); ++r)
+		{
+			const hnCommon::hn2dPointWithMileI* a[] = { &current.vec2dRect[r].p0, &current.vec2dRect[r].p1, &current.vec2dRect[r].p2, &current.vec2dRect[r].p3 };
+			const hnCommon::hn2dPointWithMileI* b[] = { &source.vec2dRect[r].p0, &source.vec2dRect[r].p1, &source.vec2dRect[r].p2, &source.vec2dRect[r].p3 };
+			for (int p = 0; p < 4; ++p) matches = matches && a[p]->x == b[p]->x && a[p]->y == b[p]->y && a[p]->m_dmi == b[p]->m_dmi;
+		}
+		if (matches) current.vec3dRect = write.second.vec3dRect;
+	}
+	m_geometryWriteBatch.clear();
+	m_geometryWriteBusy = false;
+	// 延后并合并刷新，避免绘制过程中同步信号重入。
+	if (!saved.isEmpty() && !m_geometryDraining && !m_geometryRefreshPending)
+	{
+		m_geometryRefreshPending = true;
+		QTimer::singleShot(0, this, [this]()
+		{
+			m_geometryRefreshPending = false;
+			emit diseaseChanged();
+		});
+	}
+}
+
+void hnDiseaseService::drainGeometryWrites()
+{
+	m_geometryDraining = true;
+	m_geometryWriteTimer->stop();
+	while (m_geometryWriteBusy || !m_pendingGeometryWrites.isEmpty())
+	{
+		if (!m_geometryWriteBusy) startGeometryWrites();
+		if (!m_geometryWriteBusy) break;
+		m_geometryWriteWatcher.waitForFinished();
+		finishGeometryWrites();
+	}
+	m_geometryDraining = false;
 }
 
 void hnDiseaseService::invalidateCache()
@@ -153,7 +256,9 @@ void hnDiseaseService::getDiseasesInRange(double beginMile, double endMile, doub
 			continue;
 		}
 		const hnCommon::hnRoadDiseaseInfo& disease = m_allDiseaseCache.at(entry.cacheIndex);
-		if (diseaseTypeFilter == 1 && disease.ndiseaseType == 0)
+		// 路面只取类型 0；景观保留路基、沿线设施及自定义病害等非零类型。
+		if ((diseaseTypeFilter == 0 && disease.ndiseaseType != 0)
+			|| (diseaseTypeFilter == 1 && disease.ndiseaseType == 0))
 		{
 			continue;
 		}
@@ -188,9 +293,8 @@ void hnDiseaseService::getRoadDiseasesInRange(
 	double endMile,
 	QVector<hnCommon::hnRoadDiseaseInfo>& result)
 {
-	// Preserve the historical road-view behavior (all disease types are
-	// returned here); the caller applies its existing render filter.
-	getDiseasesInRange(beginMile, endMile, 10.0, -1, result);
+	// 二维、三维路面视图共用此入口，不能把景观坐标当作路面坐标返回。
+	getDiseasesInRange(beginMile, endMile, 10.0, 0, result);
 }
 void hnDiseaseService::getStreetDiseaseInRange(double beginMile, double endMile, QVector<hnCommon::hnRoadDiseaseInfo>& result)
 {
@@ -356,6 +460,7 @@ QVector<hnCommon::hnRoadDiseaseInfo> hnDiseaseService::getAllDisease()
 bool hnDiseaseService::addDisease(
 	hnCommon::hnRoadDiseaseInfo& disease)
 {
+	drainGeometryWrites();
 	if (m_project == 0)
 	{
 		return false;
@@ -422,6 +527,7 @@ bool hnDiseaseService::addDisease(
 }
 bool hnDiseaseService::addDataAffairs(QString tableName, bool write, QVector<hnCommon::hnRoadDiseaseInfo>& diseases)
 {
+	drainGeometryWrites();
 	if (m_project == 0)
 	{
 		return false;
@@ -444,6 +550,7 @@ bool hnDiseaseService::addDataAffairs(QString tableName, bool write, QVector<hnC
 
 bool hnDiseaseService::deleteOneDisease(hnCommon::hnRoadDiseaseInfo& disease)
 {
+	drainGeometryWrites();
 	if (m_project == 0)
 	{
 		return false;
@@ -475,6 +582,7 @@ bool hnDiseaseService::deleteOneDisease(hnCommon::hnRoadDiseaseInfo& disease)
 
 bool hnDiseaseService::deleteAllTargetTypeDisease(QString stand, int drawType)
 {
+	drainGeometryWrites();
 	if (m_project == 0)
 	{
 		return false;
@@ -497,6 +605,7 @@ bool hnDiseaseService::deleteAllTargetTypeDisease(QString stand, int drawType)
 
 bool hnDiseaseService::deleteAllDiseases()
 {
+	drainGeometryWrites();
 	if (m_project == 0)
 	{
 		return false;
@@ -521,6 +630,7 @@ bool hnDiseaseService::updateDisease(
 	 
 	hnCommon::hnRoadDiseaseInfo& disease)
 {
+	drainGeometryWrites();
 	if (m_project == 0)
 	{
 		return false;

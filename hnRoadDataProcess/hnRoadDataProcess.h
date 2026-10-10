@@ -28,6 +28,7 @@
 #include "projectView.h"
 #include "IrmActualTimeShow.h"
 #include "CustomBaiduMapView.h"
+#include "hnGpsMatchingDialog.h"
 using namespace hnApp;
 
 // 前置声明
@@ -187,6 +188,8 @@ private slots:
 	void checkProSlot();
 	 
 	// 影像生成
+	// 影像拼接
+	void slot_stitchImages();
 	void createImageSlot();
 
 	// 里程校准
@@ -284,6 +287,7 @@ private slots:
 	void slot_exportManualRoadDiseases();
 	void slot_exportRoadNegativeSamples();
 	void slot_exportRoadDiseaseImages();
+	void slot_exportStreetDiseaseImages();
 	void exportRoadDiseaseSamples(bool deleted);
 
 	//导出为二维软件病害
@@ -400,11 +404,11 @@ private:
 	// 处理冲突
 	bool handleConflict(QString standard, int drawType);
 
-	void MappingGPS2Mile(hnPro::hnProject* project, QString baseProjectPath);
+	hnGpsMatchResult MappingGPS2Mile(hnPro::hnProject* project, QString baseProjectPath, hnGpsMatchContext* context);
 	
-	bool GetRoadGPSTime2Dmi(hnPro::hnProject* project, QString type);
+	bool GetRoadGPSTime2Dmi(hnPro::hnProject* project, QString type, hnGpsMatchContext* context = nullptr);
 
-	bool GetGPSMileMapping(hnPro::hnProject* project, QString gpsFilePath);
+	bool GetGPSMileMapping(hnPro::hnProject* project, QString gpsFilePath, hnGpsMatchContext* context = nullptr);
 
 
 	void writeStreetDiseaseMsgToExcel(int disType, hnPro::hnProject* project, Document& xlsx);
@@ -439,6 +443,8 @@ private:
 	QAction* m_adjustLineCameraAreaAct;
 
 	// 影像生成
+	// 影像拼接
+	QAction* m_stitchImageAct;
 	QAction* m_createImageAct;
 
 	//裁切图片
@@ -664,6 +670,7 @@ private:
 
 	// 程序主动同步视图时置 true，避免 2D/3D 的联动信号互相打回去。
 	bool m_isProgrammaticViewSync = false;
+    int m_diseaseNavigationTicket = 0;
 	// Guards programmatic disease selection propagation between 2D, 3D and the list.
 	bool m_isDiseaseSelectionSync = false;
 

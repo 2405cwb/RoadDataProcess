@@ -36,6 +36,12 @@ void hnProjectConfig::on_cancelButton_clicked()
 
 void hnProjectConfig::on_okButton_clicked()
 {
+	if (!m_xrSetting->saveUseThumbnailPreview(ui.useThumbnailPreviewCheckBox->isChecked()))
+	{
+		QMessageBox::warning(this, QStringLiteral("保存失败"), QStringLiteral("缩略图设置未保存，请检查用户配置目录的写入权限和磁盘空间。"));
+		return;
+	}
+	emit signal_useThumbnailPreviewChanged(m_xrSetting->useThumbnailPreview());
 	if (!m_xrSetting->saveAutoPlayIntervalMs(ui.autoPlayIntervalSpinBox->value()))
 	{
 		QMessageBox::warning(this, QStringLiteral("保存失败"),
@@ -58,6 +64,7 @@ void hnProjectConfig::on_okButton_clicked()
 
 void hnProjectConfig::initWidgetSetting()
 {
+	ui.useThumbnailPreviewCheckBox->setChecked(m_xrSetting->useThumbnailPreview());
 	ui.autoPlayIntervalSpinBox->setValue(m_xrSetting->autoPlayIntervalMs());
 	ui.autoPlaySpeedSlider->setValue(m_xrSetting->autoPlayIntervalMs());
 	ui.wheelScrollOneImageCheckBox->setChecked(m_xrSetting->wheelScrollOneImage);

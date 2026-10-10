@@ -11,6 +11,7 @@
 #include <QKeyEvent>
 #include "addDiseaseDialog.h"
 #include "hnSdkDiseaseGraphicsLayer.h"
+#include "hnNavigationRefreshGate.h"
 #include "../hnProject/hn3DProject.h"
 #include <QMetaObject>
 #include <QList>
@@ -22,6 +23,7 @@
 using namespace hnApp;
 
 class TiledGraphicsView;
+class ViewPerformanceRecorder;
 struct TiledViewAnchor;
 struct ImageDisplayAdjustments;
 class TunnelViewerController;
@@ -46,6 +48,16 @@ public:
 	~hn2d3dPixBaseWidget();
 	void setSingleFrameNavigationEnabled(bool enabled);
 	bool stepSingleFrame(int visualDelta);
+    // 预取列表相邻病害对应的高清图，不改变当前浏览位置。
+    void prefetchEncoderMiles(const QVector<double>& miles);
+    bool isSdkScrollbarDragging() const;
+    bool isSdkNavigationPreviewActive() const;
+    QString takeSdkPerformanceStatus(QString* detail = nullptr);
+    ViewPerformanceRecorder* sdkPerformanceRecorder() const;
+    void setSdkLinkedNavigationPreview(bool active);
+    void setSdkThumbnailPreviewEnabled(bool enabled);
+    void setSdkBrowseActive(bool active);
+    bool isSdkBrowseActive() const { return m_sdkBrowseActive; }
 	bool isLittleFrameMode() const { return m_frameMode == FrameMode::LITTLE_FRAME; }
 
 protected:
@@ -362,10 +374,10 @@ protected:
 
 	// Coalesce scroll-driven refreshes; explicit editing and jumps still call refresh directly.
 	void scheduleSdkDiseaseRefresh();
-	QByteArray sdkDiseaseRenderFingerprint(const hnRoadDiseaseInfo& disease);
+	QByteArray sdkDiseaseRenderFingerprint(const hnRoadDiseaseInfo& disease, const QPainterPath& path);
 
 	// 向 SDK 正式病害图层添加单个病害 item。
-	void addSdkDiseaseItem(const hnRoadDiseaseInfo& disease);
+	void addSdkDiseaseItem(const hnRoadDiseaseInfo& disease, const QPainterPath* preparedPath = nullptr);
 
 	// 确保指定病害在 SDK 图层存在并触发 scene/viewport 刷新。
 	void ensureSdkDiseaseItemVisible(const hnRoadDiseaseInfo& disease);
@@ -643,6 +655,8 @@ protected:
 	QVector<LittleFrameSingleRectSelection> m_committedLittleFrameDiseaseRects;
 	QVector<LittleFrameSingleRectSelection> m_currentLittleFrameSingleSelections;
 	mutable QHash<QString, SdkLittleFrameRenderCacheEntry> m_sdkLittleFrameRenderCache;
+	mutable QHash<QString, int> m_sdkResolvedImageIndices;
+    bool m_sdkBrowseActive = true;
 	mutable QStringList m_sdkLittleFrameRenderCacheOrder;
 	QString m_currentSdkLittleFrameHoverKey;
 	int m_currentSdkLittleFrameHoverIndex = -1;
@@ -710,6 +724,7 @@ protected:
 	QWidget* m_sdkDiseaseOverlay = nullptr;
 	hnSdkDiseaseGraphicsLayer m_sdkDiseaseGraphicsLayer;
 	QTimer* m_sdkDiseaseRefreshTimer = nullptr;
+    hnNavigationRefreshGate m_sdkDiseaseRefreshGate;
 	QTimer* m_sdkInspectionRefreshTimer = nullptr;
 	QPoint m_pendingSdkInspectionPoint = QPoint(-1, -1);
 	QHash<QString, QByteArray> m_sdkDiseaseRenderFingerprints;

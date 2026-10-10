@@ -52,7 +52,16 @@ int main(int argc, char** argv)
     hnPro::hnProject* project = data->getProjectManager()->getAllBaseProject().front();
     if (!project || !data->setCurrentProject(project->get2DProName())) return 6;
     hn2dDiseaseExchangeService service(project);
-    const auto result = service.replaceDiseases();
+    bool sawWrite = false;
+    bool sawCommit = false;
+    bool invalidProgress = false;
+    const auto result = service.replaceDiseases(std::function<bool()>(),
+        [&sawWrite, &sawCommit, &invalidProgress](int value, int total, const QString& stage) {
+            if (value < 0 || total < 0 || (total > 0 && value > total)) invalidProgress = true;
+            if (stage.startsWith(QStringLiteral("正在写入病害"))) sawWrite = true;
+            if (stage.startsWith(QStringLiteral("正在提交成果库"))) sawCommit = true;
+        });
+    if (result.success && (!sawWrite || !sawCommit || invalidProgress)) return 39;
     out << "IMPORT " << result.success << " " << result.roadCount << " " << result.streetCount << " " << result.error << "\n";
     if (!result.success) return 7;
     const auto info = project->getCurProSetInfo();
@@ -100,8 +109,12 @@ int main(int argc, char** argv)
     QFile snapshot(dbPath);
     if (!snapshot.open(QIODevice::ReadOnly)) return 13;
     const QByteArray beforeCancel = snapshot.readAll(); snapshot.close();
-    int checks = 0;
-    const auto stopped = service.replaceDiseases([&checks]() { return ++checks > 40; });
+    // 在提交前请求停止，验证进度回调不会绕过事务回滚。
+    bool cancelAtCommit = false;
+    const auto stopped = service.replaceDiseases([&cancelAtCommit]() { return cancelAtCommit; },
+        [&cancelAtCommit](int, int, const QString& stage) {
+            if (stage.startsWith(QStringLiteral("正在提交成果库"))) cancelAtCommit = true;
+        });
     out << "CANCEL " << stopped.stopped << " " << stopped.error << "\n";
     if (!snapshot.open(QIODevice::ReadOnly)) return 14;
     const QByteArray afterCancel = snapshot.readAll(); snapshot.close();
@@ -149,7 +162,8 @@ int main(int argc, char** argv)
     const auto invalid = secondService.replaceDiseases();
     secondDb.open(QIODevice::ReadOnly); const QByteArray secondAfter = secondDb.readAll(); secondDb.close();
     bad.open(QIODevice::WriteOnly | QIODevice::Truncate); bad.write(source); bad.close();
-    if (!invalid.success || !invalid.error.isEmpty() || invalid.roadCount != 31) return 27;
+    if (!invalid.success || !invalid.error.isEmpty() || invalid.roadCount != 31 ||
+        invalid.skippedCount < 2 || invalid.warnings.isEmpty()) return 27;
     out << "PASS mixed standards and malformed road lines are silently skipped\n";
     if (!bad.open(QIODevice::WriteOnly | QIODevice::Append)) return 28;
     bad.write("\ninvalid disease\n");

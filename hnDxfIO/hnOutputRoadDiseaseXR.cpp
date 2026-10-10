@@ -314,6 +314,10 @@ int hnOutputRoadDiseaseXR::getDiseaseIndex(string strDiseaseName,int disType,int
 			{
 				return hnLiqingDiseaseInfo::LF_HX_YZ_DISEASE_TYPE;
 			}
+			else
+			{
+				return hnLiqingDiseaseInfo::LF_HX_YZ_DISEASE_TYPE;
+			}
 		}
 		if(strDiseaseName == "×ÝÏòÁÑ·ì") 
 		{
@@ -323,6 +327,9 @@ int hnOutputRoadDiseaseXR::getDiseaseIndex(string strDiseaseName,int disType,int
 			}
 			else if(degree == 1)
 			{
+				return hnLiqingDiseaseInfo::LF_ZX_YZ_DISEASE_TYPE;
+			}
+			else {
 				return hnLiqingDiseaseInfo::LF_ZX_YZ_DISEASE_TYPE;
 			}
 		}
@@ -374,6 +381,11 @@ int hnOutputRoadDiseaseXR::getDiseaseIndex(string strDiseaseName,int disType,int
 			{
 				return hnShuiNiDiseaseInfo::LF_HX_YZ_DISEASE_TYPE;
 			}
+			else
+			{
+				return hnShuiNiDiseaseInfo::LF_HX_YZ_DISEASE_TYPE;
+
+			}
 		}
 
 		if(strDiseaseName == "×ÝÏòÁÑ·ì") 
@@ -386,14 +398,15 @@ int hnOutputRoadDiseaseXR::getDiseaseIndex(string strDiseaseName,int disType,int
 			{
 				return hnShuiNiDiseaseInfo::LF_ZX_YZ_DISEASE_TYPE;
 			}
+			else
+			{
+				return hnShuiNiDiseaseInfo::LF_ZX_YZ_DISEASE_TYPE;
+
+			}
 		}
 		if (strDiseaseName == "ÁÑ·ì")
 		{
-			if (degree == -1)
-			{
-				//Ð¡¿ò
-				return hnShuiNiDiseaseInfo::LF_SN_YZ_DISEASE_TYPE;
-			}
+			 
 			if (degree == 0)
 			{
 				return hnShuiNiDiseaseInfo::LF_SN_DISEASE_TYPE;
@@ -401,6 +414,11 @@ int hnOutputRoadDiseaseXR::getDiseaseIndex(string strDiseaseName,int disType,int
 			else if (degree == 1)
 			{
 				return hnShuiNiDiseaseInfo::LF_SN_YZ_DISEASE_TYPE;
+			}
+			else
+			{
+				return hnShuiNiDiseaseInfo::LF_SN_YZ_DISEASE_TYPE;
+
 			}
 			
 		}

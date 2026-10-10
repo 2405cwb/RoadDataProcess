@@ -69,6 +69,22 @@ private:
 	void refreshCityReportOptions();
 private:
 	void setupExportWorkflow();
+    void setupLedgerControls(QVBoxLayout* layout);
+    bool validateLedger(bool preflight);
+    void refreshLedgerOptions();
+    hnLedgerReportPlan m_ledgerPlan;
+    QCheckBox* m_ledgerMode;
+    QLineEdit* m_ledgerPath;
+    QLabel* m_ledgerStatus;
+    QWidget* m_ledgerControls;
+    bool m_ledgerValid;
+private slots:
+    void chooseLedger();
+    void reloadLedger();
+    void changeLedgerMode();
+    void saveLedgerTemplate();
+    void showLedgerPreview();
+private:
 	QLineEdit* m_outputDirectory = nullptr;
 	QLabel* m_exportSummary = nullptr;
 private slots:

@@ -62,6 +62,15 @@
           <string>操作设置</string>
          </property>
          <layout class="QGridLayout" name="gridLayout_13">
+          <item row="4" column="0" colspan="2">
+           <widget class="QCheckBox" name="useThumbnailPreviewCheckBox">
+            <property name="text"><string>快速浏览时使用缩略图预览</string></property>
+            <property name="checked"><bool>false</bool></property>
+            <property name="toolTip"><string>默认关闭：二维、三维浏览只请求和显示高清图像，未缓存的图像需要等待高清加载完成。
+开启后：连续快速浏览或拖动进度条时使用缩略图预览，停止后加载高清；绘制、编辑病害时仍优先高清（拖动进度条除外）。
+点击“保存设置”后生效，并在下次启动时自动读取。</string></property>
+           </widget>
+          </item>
           <item row="0" column="0">
            <widget class="QLabel" name="autoPlayIntervalLabel">
             <property name="sizePolicy">

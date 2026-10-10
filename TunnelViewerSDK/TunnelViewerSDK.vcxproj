@@ -200,6 +200,7 @@
     <ClInclude Include="include\WholeImageSourceFactory.h" />
     <ClInclude Include="include\WholeImageTileSource.h" />
     <ClInclude Include="include\VirtualImageSequence.h" />
+    <ClInclude Include="include\ViewPerformanceRecorder.h" />
     <QtMoc Include="include\items\DefectShapeItem.h" />
     <ClInclude Include="include\tools\AbstractTool.h" />
     <ClInclude Include="include\tools\DefectDrawTool.h" />

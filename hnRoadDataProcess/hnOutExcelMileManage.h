@@ -1,5 +1,6 @@
 #pragma once
 #include "HnProjectEnums.h"
+#include "hnLedgerReportPlan.h"
 #include <QVector>
 #include "..\hnCommon\hnRoadStruct.h"
 #include "..\hnProject\hnProject.h"
@@ -15,9 +16,10 @@ public:
 	//当前工程  起点桩号   终点桩号   分割区间
 	//道路标准 起点桩号 终点桩号  分割区间使用 传入的  其他的  如公路等级 采用 project获得
 	hnOutExcelMileManage(HnProjectEnums::StandardParmTypeEnum standard, hnPro::hnProject * project, 
-		double sMile, double eMile, double splitValue,const MyQtCommon::MyEquipment& equips, bool ignoreMarksForExport = false);
+		double sMile, double eMile, double splitValue,const MyQtCommon::MyEquipment& equips, bool ignoreMarksForExport = false, const hnLedgerReportPlan* ledger = nullptr);
 	~hnOutExcelMileManage();
 
+	double getCoveredLength() const;
 	double getStartMile() { return m_sMile; }
 	double getEndMile() { return m_eMile; }
 	//整数桩号转换成 字符形式  比如 599-> K0+599
@@ -40,6 +42,10 @@ public:
 
 	QVector<hnCommon::hnRoadDiseaseInfo> getRutDis() { return rutDiss; }
 private:
+    // 台账独立入口：最终行保持台账顺序，计算时使用递增的采集里程。
+    const hnLedgerReportPlan* m_ledger;
+    QVector<hnLedgerRow> m_ledgerRows;
+    bool initializeLedger();
 	//根据传入分段区间进行分段
 	QVector<hnOutExcelMile> m_roadSplietVec;
 

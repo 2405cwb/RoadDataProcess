@@ -10,6 +10,7 @@
 #include <QMessageBox>
 #include <QDockWidget>
 #include <QByteArray>
+#include <QRect>
 #include <QEvent>
 #include "hnapplication_global.h"
 #include "hnView.h"
@@ -91,6 +92,7 @@ namespace hnApp
 		QPoint fromScreen2User(const QPoint& pti);
 
 		void setCalculateRoadWidthMode(bool mode) { m_calculateRoadWidthMode = mode; }
+		void setBoxSelectionMode(bool enabled);
 
 		void setUnitScale(double unitPerPixel,const QString& unitName);
 	private:
@@ -159,6 +161,8 @@ namespace hnApp
 	private:
 		//添加病害
 		void addStreetDisease();
+		void addStreetDisease(const QRect& imageRect);
+		QRect widgetRectToRawImage(const QRect& widgetRect) const;
 
 		//删除病害
 		void deleteStreetDisease();
@@ -244,6 +248,13 @@ namespace hnApp
 
 		// 已校正方向但未调亮度的原图，只在换图时解码。
 		QImage m_originalStreetImage;
+		QSize m_rawImageSize;
+		bool m_boxSelectionMode = false;
+		bool m_boxDragging = false;
+		bool m_boxPending = false;
+		QPoint m_boxStart;
+		QPoint m_boxCurrent;
+		QString m_boxImagePath;
 
 		//图片是否需要旋转
 		bool  m_needRotate;

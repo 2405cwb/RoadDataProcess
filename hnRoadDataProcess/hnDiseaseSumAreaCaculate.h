@@ -52,7 +52,7 @@ public:
 	// 路面材质 0 - 沥青 1 - 水泥 2 - 砂石
 	//   mutWeight   传入病害面积  diseases 计算面积的时候是否乘以权重   如果是病害明细表用到 里面展示的应该是未乘以权重的病害面积
 	QVector<double> caculateSumArea(const QVector<hnCommon::hnRoadDiseaseInfo> & diseases,bool  mutWeight,
-		const HnProjectEnums::StandardParmTypeEnum standard, int roadSurfaceType , hnPro::hnProject* project);
+		const HnProjectEnums::StandardParmTypeEnum standard, int roadSurfaceType , hnPro::hnProject* project, bool ledgerGravel = false);
 
 	//判断一个数组中是不是都是0
 	bool isAllZero(const QVector<double> &vector);

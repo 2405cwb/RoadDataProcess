@@ -179,6 +179,43 @@ QVector<QRect> rectAlgorithm::caculateIntersectedRects(const QLineF & line, cons
 	return dstRects;
 }
 
+bool rectAlgorithm::mergedRectsConnectSources(const QVector<QRect>& mergedRects,
+	const QVector<QRect>& firstRects, const QVector<QRect>& secondRects) const
+{
+	if (mergedRects.isEmpty() || firstRects.isEmpty() || secondRects.isEmpty())
+	{
+		return false;
+	}
+
+	QVector<bool> visited(mergedRects.size(), false);
+	QVector<int> queue;
+	for (int index = 0; index < mergedRects.size(); ++index)
+	{
+		if (firstRects.contains(mergedRects.at(index)))
+		{
+			visited[index] = true;
+			queue.append(index);
+		}
+	}
+	for (int head = 0; head < queue.size(); ++head)
+	{
+		const QRect current = mergedRects.at(queue.at(head));
+		if (secondRects.contains(current))
+		{
+			return true;
+		}
+		for (int index = 0; index < mergedRects.size(); ++index)
+		{
+			if (!visited.at(index) && current.adjusted(-1, -1, 1, 1).intersects(mergedRects.at(index)))
+			{
+				visited[index] = true;
+				queue.append(index);
+			}
+		}
+	}
+	return false;
+}
+
 QVector<QRect> rectAlgorithm::littleRects(const QPoint & point, QVector<QRect> rects)
 {
 	//遍历大张图片上的所有自动化模式矩形，找到点所在的矩形

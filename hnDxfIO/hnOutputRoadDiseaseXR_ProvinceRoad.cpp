@@ -242,6 +242,11 @@ int hnOutputRoadDiseaseXRProvinceRoad::getDiseaseIndex(string strDiseaseName,int
 			{
 				return hnLiqingDiseaseInfo::LF_HX_YZ_DISEASE_TYPE;
 			}
+			else
+			{
+				return hnLiqingDiseaseInfo::LF_HX_YZ_DISEASE_TYPE;
+
+			}
 		}
 		if(strDiseaseName == "×ÝÏòÁÑ·ì") 
 		{
@@ -252,6 +257,11 @@ int hnOutputRoadDiseaseXRProvinceRoad::getDiseaseIndex(string strDiseaseName,int
 			else if(degree == 1)
 			{
 				return hnLiqingDiseaseInfo::LF_ZX_YZ_DISEASE_TYPE;
+			}
+			else
+			{
+				return hnLiqingDiseaseInfo::LF_ZX_YZ_DISEASE_TYPE;
+
 			}
 		}
 		if(strDiseaseName == "·ºÓÍ") return		hnLiqingDiseaseInfo::FY_DISEASE_TYPE;
@@ -266,6 +276,11 @@ int hnOutputRoadDiseaseXRProvinceRoad::getDiseaseIndex(string strDiseaseName,int
 			else if(degree == 1)
 			{
 				return		hnLiqingDiseaseInfo::KZXB_DISEASE_TYPE;
+			}
+			else
+			{
+				return		hnLiqingDiseaseInfo::KZXB_DISEASE_TYPE;
+
 			}
 		}
 		if (strDiseaseName == "Ìõ×´ÐÞ²¹")
@@ -301,6 +316,11 @@ int hnOutputRoadDiseaseXRProvinceRoad::getDiseaseIndex(string strDiseaseName,int
 			{
 				return hnShuiNiDiseaseInfo::LF_HX_YZ_DISEASE_TYPE;
 			}
+			else
+			{
+				return hnShuiNiDiseaseInfo::LF_HX_YZ_DISEASE_TYPE;
+
+			}
 		}
 		if(strDiseaseName == "×ÝÏòÁÑ·ì") 
 		{
@@ -311,6 +331,11 @@ int hnOutputRoadDiseaseXRProvinceRoad::getDiseaseIndex(string strDiseaseName,int
 			else if(degree == 1)
 			{
 				return hnShuiNiDiseaseInfo::LF_ZX_YZ_DISEASE_TYPE;
+			}
+			else
+			{
+				return hnShuiNiDiseaseInfo::LF_ZX_YZ_DISEASE_TYPE;
+
 			}
 		}
 		if (strDiseaseName == "ÁÑ·ì")
@@ -324,6 +349,11 @@ int hnOutputRoadDiseaseXRProvinceRoad::getDiseaseIndex(string strDiseaseName,int
 			{
 				return hnShuiNiDiseaseInfo::LF_SN_YZ_DISEASE_TYPE;
 			}
+			else
+			{
+				return hnShuiNiDiseaseInfo::LF_SN_YZ_DISEASE_TYPE;
+
+			}
 
 		}
 		if(strDiseaseName == "ÐÞ²¹")
@@ -335,6 +365,11 @@ int hnOutputRoadDiseaseXRProvinceRoad::getDiseaseIndex(string strDiseaseName,int
 			else if(degree == 1)
 			{
 				return		hnShuiNiDiseaseInfo::KZXB_SN_DISEASE_TYPE;
+			}
+			else
+			{
+				return		hnShuiNiDiseaseInfo::KZXB_SN_DISEASE_TYPE;
+
 			}
 		}
 		if (strDiseaseName == "Ìõ×´ÐÞ²¹")

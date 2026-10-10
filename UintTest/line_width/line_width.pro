@@ -1,0 +1,9 @@
+QT += core gui widgets testlib
+CONFIG += console release no_batch
+CONFIG -= app_bundle debug
+DEFINES += BUILD_STATIC
+TARGET = hnLineWidthTests
+SOURCES += main.cpp ../test_LineCameraConfig.cpp ../../hnProject/hnLineCameraConfig.cpp ../../hnRoadDataProcess/hnLineCameraValidAreaDialog.cpp
+HEADERS += ../test_LineCameraConfig.h
+INCLUDEPATH += ../../3rd/opencv3.2.0/include
+LIBS += -L$$PWD/../../3rd/opencv3.2.0/lib -lopencv_world320

@@ -17,6 +17,7 @@
 #include "hnCommandDef.h"
 #include "hnDataManager.h"
 #include "hnStreetCameraView.h"
+#include "hnStreetDiseaseOverlay.h"
 #include "hnImageBrightness.h"
 #include "hnImageDistanceNavigation.h"
 #include "..\hnProject\hn2DProject.h"
@@ -72,6 +73,7 @@ namespace hnApp
 		m_originalWidgetWidth = 320;
 		m_originalWidgetHeight = 240;
 		m_pictureInterval = 1.0;
+		m_needRotate = false;
 		connect(hnApp::hnDataManager::getDataManager()->getDiseaseService(),
 			SIGNAL(diseaseChanged()), this, SLOT(slotStreetDiseaseChanged()));
 	}
@@ -151,10 +153,11 @@ namespace hnApp
 		  
 		//储存当前视图的病害
 		// 自定义标注按原始相机侧显示，清空当前视图也只操作这一侧。
-		for (int i = diseases.size() - 1; i >= 0; i--)
+		for (int i = diseases.size() - 1; i >= 0; --i)
 		{
-			if (diseases.at(i).ndiseaseType == 3 &&
-				(diseases.at(i).nDrawType == 11) != (m_nViewType != STREET_LEFT_VIEW)) diseases.removeAt(i);
+			const int drawType = diseases.at(i).nDrawType;
+			const bool right = drawType == 1 || drawType == 11;
+			if (right != (m_nViewType != STREET_LEFT_VIEW)) diseases.removeAt(i);
 		}
 		this->m_currentWidgetDiseases = diseases;
 			// 每次从无标注图重绘，避免病害文字反复叠加。
@@ -173,8 +176,16 @@ namespace hnApp
 
 			//往图片上画病害
 			int diseaseY = fontSize;
-			for (auto disease : qAsConst(diseases))
+			for (const hnRoadDiseaseInfo& disease : qAsConst(diseases))
 			{
+				if (!disease.vec2dRect.empty())
+				{
+					const QRect raw = hnStreetDiseaseOverlay::rawBounds(disease);
+					const QRect oriented = hnStreetDiseaseOverlay::orientedBounds(raw, m_rawImageSize, m_needRotate);
+					hnStreetDiseaseOverlay::draw(diseasePainter, m_LoadPic->size(), oriented,
+						QString::fromLocal8Bit(disease.strDisName));
+					continue;
+				}
 				//文字 桩号+名字+扣分
 				double region = currentHnMile.dTrueMile;
 				double decimalPart = fmod(region, 1000);
@@ -215,6 +226,15 @@ namespace hnApp
 			//向窗口上绘制图片
 			diseasePainter.end();
 			drawImage(&painterTrans);
+			if (m_boxDragging || m_boxPending)
+			{
+				painterTrans.save();
+				painterTrans.setWorldTransform(QTransform());
+				painterTrans.setPen(QPen(QColor(255, 210, 0), 2, Qt::DashLine));
+				painterTrans.setBrush(Qt::NoBrush);
+				painterTrans.drawRect(QRect(m_boxStart, m_boxCurrent).normalized());
+				painterTrans.restore();
+			}
 
 			if (m_calculateRoadWidthMode)
 			{
@@ -395,6 +415,17 @@ namespace hnApp
 	#endif
 
 		//添加病害
+		if (m_boxSelectionMode && m_workMode == hnWorkMode::ADD_MODE &&
+			event->button() == Qt::LeftButton)
+		{
+			if (m_sourceImageWithoutDisease.isNull()) return;
+			m_boxDragging = true;
+			m_boxStart = event->pos();
+			m_boxCurrent = m_boxStart;
+			m_boxImagePath = m_curPicPath;
+			event->accept();
+			return;
+		}
 		if (this->m_workMode == hnWorkMode::ADD_MODE && event->button() == Qt::MouseButton::LeftButton)
 		{
 			this->addStreetDisease();
@@ -410,11 +441,33 @@ namespace hnApp
 	void hnStreetCameraView::mouseReleaseEvent(QMouseEvent *event)
 	{
 		m_bPushMiddleButton = false;
+		if (!m_boxDragging || event->button() != Qt::LeftButton) return;
+		m_boxCurrent = event->pos();
+		m_boxDragging = false;
+		update();
+		if (m_boxImagePath != m_curPicPath) return;
+		const QRect widgetRect = QRect(m_boxStart, m_boxCurrent).normalized();
+		if (widgetRect.width() < 3 || widgetRect.height() < 3) return;
+		const QRect imageRect = widgetRectToRawImage(widgetRect);
+		if (imageRect.width() < 2 || imageRect.height() < 2) return;
+		m_boxPending = true;
+		update();
+		addStreetDisease(imageRect);
+		m_boxPending = false;
+		update();
+		event->accept();
 	}
 
 	// 鼠标移动事件
 	void hnStreetCameraView::mouseMoveEvent(QMouseEvent *event)
 	{
+		if (m_boxDragging)
+		{
+			m_boxCurrent = event->pos();
+			update();
+			event->accept();
+			return;
+		}
 		if (m_calculateRoadWidthMode)
 		{
 			if (m_state == MeasureState::Measuring)
@@ -453,6 +506,13 @@ namespace hnApp
 	// 键盘按下事件 空格键 浏览模式 图片回到正常水平
 	void hnStreetCameraView::keyPressEvent(QKeyEvent *e)
 	{
+		if (e->key() == Qt::Key_Escape && m_boxDragging)
+		{
+			m_boxDragging = false;
+			update();
+			e->accept();
+			return;
+		}
 		switch (e->key())
 		{
 		case Qt::Key_Left:
@@ -586,9 +646,11 @@ namespace hnApp
 		if (m_originalStreetImage.isNull() || m_curPicPath != picPath || m_needRotate != needRotate)
 		{
 			QImage original(picPath);
+			const QSize rawSize = original.size();
 			if (original.isNull())
 			{
 				m_originalStreetImage = QImage();
+				m_rawImageSize = QSize();
 				m_sourceImageWithoutDisease = QImage();
 				if (m_LoadPic)
 				{
@@ -604,6 +666,7 @@ namespace hnApp
 				original = original.transformed(transform, Qt::SmoothTransformation);
 			}
 			m_originalStreetImage = original;
+			m_rawImageSize = rawSize;
 			m_needRotate = needRotate;
 			m_curPicPath = picPath;
 			refreshBrightness();
@@ -692,6 +755,9 @@ namespace hnApp
 		//清空图片
 		m_sourceImageWithoutDisease = QImage();
 		m_originalStreetImage = QImage();
+		m_rawImageSize = QSize();
+		m_boxDragging = false;
+		m_boxPending = false;
 		m_listImage.clear();
 		m_pixPathStreetMilesMap.clear();
 		m_streetMiles.clear();
@@ -844,7 +910,39 @@ namespace hnApp
 	}
 
 	//添加病害
+	void hnStreetCameraView::setBoxSelectionMode(bool enabled)
+	{
+		m_boxSelectionMode = enabled;
+		m_boxDragging = false;
+		m_boxPending = false;
+		update();
+	}
+
+	QRect hnStreetCameraView::widgetRectToRawImage(const QRect& widgetRect) const
+	{
+		if (width() <= 0 || height() <= 0 || m_rawImageSize.isEmpty() ||
+			m_sourceImageWithoutDisease.isNull()) return QRect();
+		const QSize display = m_sourceImageWithoutDisease.size();
+		const QRect clipped = widgetRect.intersected(rect());
+		if (!clipped.isValid()) return QRect();
+		const int left = qBound(0, int(double(clipped.left()) * display.width() / width()), display.width() - 1);
+		const int right = qBound(0, int(double(clipped.right()) * display.width() / width()), display.width() - 1);
+		const int top = qBound(0, int(double(clipped.top()) * display.height() / height()), display.height() - 1);
+		const int bottom = qBound(0, int(double(clipped.bottom()) * display.height() / height()), display.height() - 1);
+		if (m_needRotate)
+		{
+			return QRect(QPoint(top, m_rawImageSize.height() - 1 - right),
+				QPoint(bottom, m_rawImageSize.height() - 1 - left)).normalized();
+		}
+		return QRect(QPoint(left, top), QPoint(right, bottom)).normalized();
+	}
+
 	void hnStreetCameraView::addStreetDisease()
+	{
+		addStreetDisease(QRect());
+	}
+
+	void hnStreetCameraView::addStreetDisease(const QRect& imageRect)
 	{
 		if (m_calculateRoadWidthMode)
 		{
@@ -878,6 +976,7 @@ namespace hnApp
 		hnAddStreetDiseaseDialog dialog(ljInfo, yxInfo, this);
 		dialog.setCurrentHnMile(currentMile);
 		dialog.setImageSide(m_nViewType == STREET_LEFT_VIEW ? 0 : 1);
+		if (imageRect.isValid()) dialog.setBoxSelection(imageRect);
 		if (dialog.exec() == QDialog::Accepted)
 		{
 			update();

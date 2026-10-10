@@ -1,5 +1,6 @@
 ﻿#include "hnGjConvertSourceService.h"
 
+#include "hnGjNumberFormat.h"
 #include <algorithm>
 #include <cmath>
 #include <QDir>
@@ -68,6 +69,12 @@ namespace
 	QString compact(double value)
 	{
 		return QString::number(value, 'g', 15);
+	}
+
+	QString tenMetreMileText(const ExportContext& context, double kilometres, int previousDecimals = 3)
+	{
+		return context.exportStandard == hnGjExportStandard::Standard2025
+			? hnGjNumberFormat::tenMetreMileage(kilometres) : fixed(kilometres, previousDecimals);
 	}
 
 	QString startMileText(const ExportContext& context)
@@ -995,7 +1002,7 @@ namespace
 			{
 				hnOutExcelMile row = rows.at(rowIndex);
 				QStringList fields;
-				fields << fixed(row.getStartMile() * 0.001, 3)
+				fields << tenMetreMileText(context, row.getStartMile() * 0.001)
 					<< compact(row.getSurveyWidth()) << fixed(row.getDRScore(), 2);
 				const QVector<hnCommon::hnRoadDiseaseInfo> diseases = row.getRoadDisVec();
 				for (const QString& name : names)
@@ -1009,7 +1016,7 @@ namespace
 				}
 			}
 			QStringList terminalFields;
-			terminalFields << fixed(lastMile, 3) << compact(rows.at(end - 1).getSurveyWidth())
+			terminalFields << tenMetreMileText(context, lastMile) << compact(rows.at(end - 1).getSurveyWidth())
 				<< QStringLiteral("0.00");
 			for (int nameIndex = 0; nameIndex < names.size(); ++nameIndex)
 			{
@@ -1056,7 +1063,7 @@ namespace
 			const double speed = rightSpeeds.isEmpty() ? leftSpeed
 				: (leftSpeed + rightSpeeds.at(qMin(rowIndex, rightSpeeds.size() - 1))) / 2.0;
 			const QString line = QStringLiteral("%1,%2,%3,%4,%5")
-				.arg(fixed(row.getStartMile() * 0.001, mileDecimals), fixed(left, 2), context.project->get2DProject()->_IsDIRIMTD ? fixed(right, 2) : QString(),
+				.arg(tenMetreMileText(context, row.getStartMile() * 0.001, mileDecimals), fixed(left, 2), context.project->get2DProject()->_IsDIRIMTD ? fixed(right, 2) : QString(),
 					fixed(combined, 2), fixed(speed / 3.6, 2));
 			if (!writeUtf8Line(file, line, errorMessage)) return false;
 		}
@@ -1077,7 +1084,7 @@ namespace
 		{
 			const _EXCELGPS_ gps = row.getStartGpsStr();
 			const QString line = QStringLiteral("%1,%2,%3")
-				.arg(fixed(row.getStartMile() * 0.001, 3), fixed(gps._longitude, 6), fixed(gps._latitude, 6));
+				.arg(tenMetreMileText(context, row.getStartMile() * 0.001), fixed(gps._longitude, 6), fixed(gps._latitude, 6));
 			if (!writeUtf8Line(file, line, errorMessage)) return false;
 		}
 		if (!rows.isEmpty())
@@ -1085,7 +1092,7 @@ namespace
 			hnOutExcelMile lastRow = rows.last();
 			const _EXCELGPS_ gps = lastRow.getEndGpsStr();
 			const QString line = QStringLiteral("%1,%2,%3")
-				.arg(fixed(lastRow.getEndMile() * 0.001, 3), fixed(gps._longitude, 6), fixed(gps._latitude, 6));
+				.arg(tenMetreMileText(context, lastRow.getEndMile() * 0.001), fixed(gps._longitude, 6), fixed(gps._latitude, 6));
 			if (!writeUtf8Line(file, line, errorMessage)) return false;
 		}
 		return true;
@@ -1333,6 +1340,10 @@ namespace
 
 	QString lpHeightText(const ExportContext& context, double value)
 	{
+		if (context.exportStandard == hnGjExportStandard::Standard2025)
+		{
+			return fixed(value, 2);
+		}
 		if (context.standard == HnProjectEnums::RuralRoadlowLevel
 			&& context.drawType == hnCommon::ROAD_WORK_SMALL_RECT)
 		{
@@ -1828,7 +1839,7 @@ namespace
 		for (hnOutExcelMile row : rows)
 		{
 			const QString line = QStringLiteral("%1,%2,%3,%4")
-				.arg(fixed(row.getStartMile() * 0.001, 3), fixed(row.getLeftRutValue(), 1),
+				.arg(tenMetreMileText(context, row.getStartMile() * 0.001), fixed(row.getLeftRutValue(), 1),
 					fixed(row.getRightRutValue(), 1), fixed(row.getjudgeRutValue(), 1));
 			if (!writeUtf8Line(file, line, errorMessage)) return false;
 		}
@@ -1846,7 +1857,7 @@ namespace
 		for (hnOutExcelMile row : rows)
 		{
 			const QString line = QStringLiteral("%1,%2,%3,%4")
-				.arg(fixed(row.getStartMile() * 0.001, 3), fixed(row.getLeftMpdValue(), 2),
+				.arg(tenMetreMileText(context, row.getStartMile() * 0.001), fixed(row.getLeftMpdValue(), 2),
 					fixed(row.getCenterMpdValue(), 2), fixed(row.getRightMpdValue(), 2));
 			if (!writeUtf8Line(file, line, errorMessage)) return false;
 		}
@@ -1865,7 +1876,7 @@ namespace
 		{
 			// 复用软件的 SMTD 代表值和分段速度，速度由 km/h 换算为 m/s。
 			if (!writeUtf8Line(file, QStringLiteral("%1,%2,%3")
-				.arg(fixed(row.getStartMile() * 0.001, 3), fixed(row.getRepresentSMtdValue(), 2),
+				.arg(tenMetreMileText(context, row.getStartMile() * 0.001), fixed(row.getRepresentSMtdValue(), 2),
 					fixed(row.getSpeed() / 3.6, 2)), errorMessage)) return false;
 		}
 		return true;
@@ -2068,7 +2079,7 @@ namespace
 				previousCrossText = crossText;
 			}
 			const QString line = QStringLiteral("%1,%2,%3,%4")
-				.arg(fixed(row.getStartMile() * 0.001, 3), radiusText, longitudinalText, crossText);
+				.arg(tenMetreMileText(context, row.getStartMile() * 0.001), radiusText, longitudinalText, crossText);
 			if (!writeUtf8Line(file, line, errorMessage))
 			{
 				return false;
@@ -2090,7 +2101,7 @@ namespace
 			const double deltaH = context.project->get2DProject()->_IsDIRIMTD
 				? qMax(row.getLeftPbValue(10), row.getRightPbValue(10)) : row.getLeftPbValue(10);
 			const QString line = QStringLiteral("%1,%2,%3,%4,%5")
-				.arg(fixed(row.getStartMile() * 0.001, 3))
+				.arg(tenMetreMileText(context, row.getStartMile() * 0.001))
 				.arg(row.getPbiNumber(1)).arg(row.getPbiNumber(2)).arg(row.getPbiNumber(3))
 				.arg(fixed(deltaH, 2));
 			if (!writeUtf8Line(file, line, errorMessage)) return false;

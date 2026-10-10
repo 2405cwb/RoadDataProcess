@@ -15,6 +15,7 @@
 #include <algorithm>
 #include "hnCpmsReportWriter.h"
 #include "hnRural5211ReportWriter.h"
+#include <stdexcept>
 #include "hnReportDiseaseSeverity.h"
 
 namespace
@@ -279,9 +280,37 @@ namespace
 	}
 }
 
-hnOutExcelManage::hnOutExcelManage()
+hnOutExcelManage::hnOutExcelManage(const hnLedgerReportPlan* ledger, bool validateOnly)
+    : m_ledger(ledger), m_validateOnly(validateOnly), m_savedCount(0), m_outExcelMileManage(), m_xrSetting(HnXRSettings::getInstance())
 {
-	 
+}
+
+QString hnOutExcelManage::ledgerUnsupportedReason() const
+{
+    return QStringLiteral("该表包含固定评定、汇总或专用内部单元，尚未适配台账模式，请使用常规分段。");
+}
+
+bool hnOutExcelManage::supportsLedger(const ReportItem& item, HnProjectEnums::StandardParmTypeEnum standard, const QString& group) const
+{
+    // 按已核对的分派编号开放，不把“可选 100 米”等同于支持任意台账区间。
+    if (group != QStringLiteral("单项指标出表") || item.displayName.startsWith(QStringLiteral("CPMS"))) return false;
+    if (item.displayName.startsWith(QStringLiteral("（5211）")))
+        return standard == HnProjectEnums::RuralRoadlowLevel
+            && item.displayName == QStringLiteral("（5211）路面病害面积统计表");
+    if (standard == HnProjectEnums::RuralRoadlowLevel) return item.index == 0 || item.index == 1 || item.index == 2 || item.index == 4 || item.index == 5 || item.index == 6;
+    if (standard == HnProjectEnums::CityRoad) return (item.index >= 0 && item.index <= 6);
+    if (standard == HnProjectEnums::DegreeRoad2018) return (item.index >= 0 && item.index <= 4) || (item.index >= 9 && item.index <= 12);
+    return false;
+}
+
+bool hnOutExcelManage::supportsProjectType(const ReportItem& item,
+    HnProjectEnums::StandardParmTypeEnum standard, const QString& group, PROJECT_TYPE projectType) const
+{
+    // 等级公路单项表编号 11 使用二三维工程的路面几何数据。
+    if (standard == HnProjectEnums::DegreeRoad2018
+        && group == QStringLiteral("单项指标出表") && item.index == 11)
+        return projectType == PROJECT_TYPE::PROJECT_23D_TYPE;
+    return true;
 }
 
 void hnOutExcelManage::OutExcelManager(const QString& excelDir, 
@@ -305,6 +334,11 @@ void hnOutExcelManage::OutExcelManager(const QString& excelDir,
 		{
 			return;
 		}
+		if (!supportsProjectType(*reportItem, standard, selectModelTxt, curProject->getProjectType()))
+			throw std::runtime_error(QStringLiteral("路面几何状况检测数据统计表仅允许二三维工程导出。").toLocal8Bit().constData());
+        if (m_ledger && !supportsLedger(*reportItem, standard, selectModelTxt))
+            throw std::runtime_error(ledgerUnsupportedReason().toLocal8Bit().constData());
+        const int previousSavedCount = m_savedCount;
 		QString segment = reportItem->segments[reportItem->selectSegmentIndex];
 		QStringList segmentList = segment.split(',');
 		if (standard == HnProjectEnums::CityRoad && m_xrSetting->PartType == 1)
@@ -312,11 +346,12 @@ void hnOutExcelManage::OutExcelManager(const QString& excelDir,
 			segmentList = QStringList(QString::number(m_xrSetting->PartType_Dmi_Len > 0 ? m_xrSetting->PartType_Dmi_Len : 200));
 		}
 
+        if (m_ledger) segmentList = QStringList(QStringLiteral("100"));
 		for each (QString  splitValueStr in segmentList)
 		{
 			double splitValue = splitValueStr.toDouble();
-			const QString taskText = QStringLiteral("正在生成：%1（%2 米分段）")
-				.arg(reportItem->displayName, splitValueStr.trimmed());
+			const QString taskText = m_ledger ? QStringLiteral("正在生成：%1（按台账分段）").arg(reportItem->displayName)
+                : QStringLiteral("正在生成：%1（%2 米分段）").arg(reportItem->displayName, splitValueStr.trimmed());
 			updateExportProgress(process, progressValue, taskText);
 
             if (reportItem->displayName.startsWith(QStringLiteral("CPMS")))
@@ -335,7 +370,9 @@ void hnOutExcelManage::OutExcelManager(const QString& excelDir,
                 continue;
             }
             if (standard == HnProjectEnums::RuralRoadlowLevel
-                && DrawType == hnCommon::ROAD_WORK_LARGE_RECT
+                && (DrawType == hnCommon::ROAD_WORK_LARGE_RECT
+                    || (m_ledger && DrawType == hnCommon::ROAD_WORK_SMALL_RECT
+                        && reportItem->displayName == QStringLiteral("（5211）路面病害面积统计表")))
                 && reportItem->displayName.startsWith(QStringLiteral("（5211）")))
             {
                 const QString reportName = reportItem->displayName;
@@ -439,6 +476,11 @@ void hnOutExcelManage::OutExcelManager(const QString& excelDir,
 				updateExportProgress(process, progressValue, taskText);
 			}
 		} 
+    if (m_ledger && m_savedCount == previousSavedCount)
+    {
+        QString error = QStringLiteral("报表“%1”未能生成：请检查对应设备数据及报表模板是否存在。").arg(reportItem->displayName);
+        throw std::runtime_error(error.toLocal8Bit().constData());
+    }
 }
 
 	void hnOutExcelManage::OutExcelManager_Street(
@@ -508,10 +550,16 @@ bool hnOutExcelManage::initSegmentInterval(
 {
 	HnProjectEnums::StandardParmTypeEnum standard = project->getBaseStandard();
 	m_outExcelMileManage = QSharedPointer<hnOutExcelMileManage>
-		(new hnOutExcelMileManage(standard, project, sMile, eMile, lenth, equip));
+		(new hnOutExcelMileManage(standard, project, sMile, eMile, lenth, equip, false, m_ledger));
 	
 	if (!m_outExcelMileManage->getDataComplete())
 	{
+        if (m_ledger)
+        {
+            QString error = QStringLiteral("工程 %1 的台账分段计算未通过：\n%2")
+                .arg(project->getProjectName(), m_xrSetting->ExcelErrorMessageList.join(QStringLiteral("\n")));
+            throw std::runtime_error(error.toLocal8Bit().constData());
+        }
 		QApplication::restoreOverrideCursor();
 		return false;
 		//QMessageBox::about(, QStringLiteral("错误"), curProject->get2DProName() + QStringLiteral("_存在指标未进行计算，请根据提示进行IRM计算!"));
@@ -1931,7 +1979,7 @@ bool hnOutExcelManage::exportProjectInfoSheet(Document &xlsx, hnPro::hnProject*c
 	contextFormat = xlsx.cellAt("B8")->format();
 	xlsx.write(QString("B8"), direction, contextFormat);
 	// 公路等级：以成果库等级打标为准，无打标时使用工程默认等级。
-	QString roadLevel = roadLevelDescriptionInExportRange(
+	QString roadLevel = m_ledger ? m_ledger->attributeSummary(curProject, true) : roadLevelDescriptionInExportRange(
 		curProject,
 		m_outExcelMileManage->getStartMile(),
 		m_outExcelMileManage->getEndMile());
@@ -1959,7 +2007,7 @@ bool hnOutExcelManage::exportProjectInfoSheet(Document &xlsx, hnPro::hnProject*c
 	contextFormat = xlsx.cellAt("B14")->format();
 	xlsx.write(QString("B14"), wheather, contextFormat);
 	// 路面材质：以成果库材质打标为准，无打标时使用工程默认材质。
-	QString roadType = roadSurfaceDescriptionInExportRange(
+	QString roadType = m_ledger ? m_ledger->attributeSummary(curProject, false) : roadSurfaceDescriptionInExportRange(
 		curProject,
 		m_outExcelMileManage->getStartMile(),
 		m_outExcelMileManage->getEndMile());
@@ -1975,7 +2023,7 @@ bool hnOutExcelManage::exportProjectInfoSheet(Document &xlsx, hnPro::hnProject*c
 	//检测里程（km）
 
 	contextFormat = xlsx.cellAt("B17")->format();
-	xlsx.write(QString("B17"), qAbs(m_outExcelMileManage->getStartMile() - m_outExcelMileManage->getEndMile()) * 0.001, contextFormat);
+	xlsx.write(QString("B17"), m_outExcelMileManage->getCoveredLength() * 0.001, contextFormat);
 
 	xlsx.write(QString("A18"), QStringLiteral("路面宽度（m）"), contextFormat);
 	xlsx.write(QString("B18"), reportRoadWidth(curProject), contextFormat);
@@ -2048,10 +2096,10 @@ bool hnOutExcelManage::exportIRIexcel_GZQT(const QString& saveExcelDir, const QS
 		xlsx.writeAndFormat(rowIndex, colCount++, nowExcelMile.getIriExcelStr(), forMatRowIndex);
 		xlsx.writeAndFormat(rowIndex, colCount++, nowExcelMile.getIriEvaluateStr("H", rowIndex), forMatRowIndex);
 		xlsx.writeAndFormat(rowIndex, colCount++, roadType, forMatRowIndex);
-		if (m_xrSetting->outSpeedAndMarkExcel)
+		if (m_ledger || m_xrSetting->outSpeedAndMarkExcel)
 		{
 			//车速
-			xlsx.writeAndFormat(rowIndex, colCount++, nowExcelMile.getSpeed(), forMatRowIndex);
+			xlsx.writeAndFormat(rowIndex, colCount++, (m_ledger && !m_xrSetting->outSpeedAndMarkExcel ? QVariant() : QVariant(nowExcelMile.getSpeed())), forMatRowIndex);
 			//备注
 			auto markFormat = xlsx.cellAt("K4")->format();
 			markFormat.setTextWrap(true);
@@ -2060,7 +2108,7 @@ bool hnOutExcelManage::exportIRIexcel_GZQT(const QString& saveExcelDir, const QS
 		}
 	}
 
-	if (m_xrSetting->outExcelNeedSort)
+	if (!m_ledger && m_xrSetting->outExcelNeedSort)
 	{
 		if (projectInfo.nLineType == -1)
 		{
@@ -2069,7 +2117,7 @@ bool hnOutExcelManage::exportIRIexcel_GZQT(const QString& saveExcelDir, const QS
 		}
 	}
 
-	if (!m_xrSetting->outSpeedAndMarkExcel)
+	if (!m_ledger && !m_xrSetting->outSpeedAndMarkExcel)
 	{
 		xlsx.deleteLastColumn(11);
 		xlsx.deleteLastColumn(11);
@@ -2177,10 +2225,10 @@ bool hnOutExcelManage::exportLMZHexcel(const QString& saveExcelDir, const QStrin
 		//路面材质	
 		QString roadType = nowExcelMile.RoadSurfaceStr;
 		xlsx.write(QString("Q%1").arg(rowCount), roadType, contextFormat);
-		if (m_xrSetting->outSpeedAndMarkExcel)
+		if (m_ledger || m_xrSetting->outSpeedAndMarkExcel)
 		{
 			//车速 
-			xlsx.write(QString("R%1").arg(rowCount), nowExcelMile.getSpeed(), xlsx.cellAt("R3")->format());
+			xlsx.write(QString("R%1").arg(rowCount), (m_ledger && !m_xrSetting->outSpeedAndMarkExcel ? QVariant() : QVariant(nowExcelMile.getSpeed())), xlsx.cellAt("R3")->format());
 			//备注
 			auto markFormat = xlsx.cellAt("S3")->format();
 			markFormat.setTextWrap(true);
@@ -2189,7 +2237,7 @@ bool hnOutExcelManage::exportLMZHexcel(const QString& saveExcelDir, const QStrin
 		}
 	}
 
-	if (m_xrSetting->outExcelNeedSort)
+	if (!m_ledger && m_xrSetting->outExcelNeedSort)
 	{
 		if (projectInfo.nLineType == -1)
 		{
@@ -2198,7 +2246,7 @@ bool hnOutExcelManage::exportLMZHexcel(const QString& saveExcelDir, const QStrin
 		}
 	}
 
-	if (!m_xrSetting->outSpeedAndMarkExcel)
+	if (!m_ledger && !m_xrSetting->outSpeedAndMarkExcel)
 	{
 		xlsx.deleteLastColumn(18);
 		xlsx.deleteLastColumn(18);
@@ -2321,7 +2369,7 @@ bool hnOutExcelManage::exportLMZHexcel_GZQT(const QString& saveExcelDir, const Q
 			}
 		}
 
-		if (m_xrSetting->outExcelNeedSort)
+		if (!m_ledger && m_xrSetting->outExcelNeedSort)
 		{
 			if (projectInfo.nLineType == -1)
 			{
@@ -2455,7 +2503,7 @@ bool hnOutExcelManage::exportLMZHexcel_GZQT(const QString& saveExcelDir, const Q
 			xlsx.writeAndFormat(rowCount, colCount++, roadType, formatRowIndex);
 		}
 	}
-	if (m_xrSetting->outExcelNeedSort)
+	if (!m_ledger && m_xrSetting->outExcelNeedSort)
 	{
 		if (curProject->getCurProSetInfo().nLineType == -1)
 		{
@@ -2535,10 +2583,10 @@ bool hnOutExcelManage::exportCZSDPJDJJLB(const QString& saveExcelDir, const QStr
 			nowExcelMile.RoadSurface == ROAD_SURFACE_TYPE::ROAD_SN_SURFACE ? QStringLiteral("水泥") : QString("");
 		xlsx.write(QString("J%1").arg(rowCount), roadType, xlsx.cellAt("J4")->format());
 
-		if (m_xrSetting->outSpeedAndMarkExcel)
+		if (m_ledger || m_xrSetting->outSpeedAndMarkExcel)
 		{
 			////车速 
-			xlsx.write(QString("K%1").arg(rowCount), nowExcelMile.getSpeed(), xlsx.cellAt("K4")->format());
+			xlsx.write(QString("K%1").arg(rowCount), (m_ledger && !m_xrSetting->outSpeedAndMarkExcel ? QVariant() : QVariant(nowExcelMile.getSpeed())), xlsx.cellAt("K4")->format());
 			////备注
 			auto markFormat = xlsx.cellAt("L4")->format();
 			markFormat.setTextWrap(true);
@@ -2546,7 +2594,7 @@ bool hnOutExcelManage::exportCZSDPJDJJLB(const QString& saveExcelDir, const QStr
 			xlsx.write(QString("L%1").arg(rowCount), mark, markFormat);
 		}
 	}
-	if (m_xrSetting->outExcelNeedSort)
+	if (!m_ledger && m_xrSetting->outExcelNeedSort)
 	{
 		if (projectInfo.nLineType == -1)
 		{
@@ -2555,7 +2603,7 @@ bool hnOutExcelManage::exportCZSDPJDJJLB(const QString& saveExcelDir, const QStr
 		}
 	}
 
-	if (!m_xrSetting->outSpeedAndMarkExcel)
+	if (!m_ledger && !m_xrSetting->outSpeedAndMarkExcel)
 	{
 		xlsx.deleteLastColumn(11);
 		xlsx.deleteLastColumn(11);
@@ -2596,10 +2644,10 @@ bool hnOutExcelManage::exportCZSDPJDJJLB(const QString& saveExcelDir, const QStr
 		QString roadType = nowExcelMile.RoadSurface == ROAD_SURFACE_TYPE::ROAD_LQ_SURFACE ? QStringLiteral("沥青") :
 			nowExcelMile.RoadSurface == ROAD_SURFACE_TYPE::ROAD_SN_SURFACE ? QStringLiteral("水泥") : QString("");
 		xlsx.write(QString("J%1").arg(rowCount), roadType, xlsx.cellAt("J4")->format());
-		if (m_xrSetting->outSpeedAndMarkExcel)
+		if (m_ledger || m_xrSetting->outSpeedAndMarkExcel)
 		{
 			////车速 
-			xlsx.write(QString("K%1").arg(rowCount), nowExcelMile.getSpeed(), xlsx.cellAt("K4")->format());
+			xlsx.write(QString("K%1").arg(rowCount), (m_ledger && !m_xrSetting->outSpeedAndMarkExcel ? QVariant() : QVariant(nowExcelMile.getSpeed())), xlsx.cellAt("K4")->format());
 			////备注
 
 			auto markFormat = xlsx.cellAt("L4")->format();
@@ -2609,7 +2657,7 @@ bool hnOutExcelManage::exportCZSDPJDJJLB(const QString& saveExcelDir, const QStr
 
 		}
 	}
-	if (m_xrSetting->outExcelNeedSort)
+	if (!m_ledger && m_xrSetting->outExcelNeedSort)
 	{
 		if (projectInfo.nLineType == -1)
 		{
@@ -2618,7 +2666,7 @@ bool hnOutExcelManage::exportCZSDPJDJJLB(const QString& saveExcelDir, const QStr
 		}
 	}
 
-	if (!m_xrSetting->outSpeedAndMarkExcel)
+	if (!m_ledger && !m_xrSetting->outSpeedAndMarkExcel)
 	{
 		xlsx.deleteLastColumn(11);
 		xlsx.deleteLastColumn(11);
@@ -2683,16 +2731,16 @@ bool hnOutExcelManage::exportCZSDPJDJJLB_GZQT(const QString& saveExcelDir, const
 		QString roadType = nowExcelMile.RoadSurface == ROAD_SURFACE_TYPE::ROAD_LQ_SURFACE ? QStringLiteral("沥青") :
 			nowExcelMile.RoadSurface == ROAD_SURFACE_TYPE::ROAD_SN_SURFACE ? QStringLiteral("水泥") : QString("");
 		xlsx.writeAndFormat(rowIndex, colCount++, roadType, formatRowIndex);
-		if (m_xrSetting->outSpeedAndMarkExcel)
+		if (m_ledger || m_xrSetting->outSpeedAndMarkExcel)
 		{
 			//车速 
-			xlsx.writeAndFormat(rowIndex, colCount++, nowExcelMile.getSpeed(), formatRowIndex);
+			xlsx.writeAndFormat(rowIndex, colCount++, (m_ledger && !m_xrSetting->outSpeedAndMarkExcel ? QVariant() : QVariant(nowExcelMile.getSpeed())), formatRowIndex);
 
 			QString mark = nowExcelMile.getUnitStr();
 			xlsx.writeAndFormat(rowIndex, colCount++, mark, formatRowIndex);
 		}
 	}
-	if (m_xrSetting->outExcelNeedSort)
+	if (!m_ledger && m_xrSetting->outExcelNeedSort)
 	{
 		if (projectInfo.nLineType == -1)
 		{
@@ -2701,7 +2749,7 @@ bool hnOutExcelManage::exportCZSDPJDJJLB_GZQT(const QString& saveExcelDir, const
 		}
 	}
 
-	if (!m_xrSetting->outSpeedAndMarkExcel)
+	if (!m_ledger && !m_xrSetting->outSpeedAndMarkExcel)
 	{
 		xlsx.deleteLastColumn(11);
 		xlsx.deleteLastColumn(11);
@@ -2784,10 +2832,10 @@ bool hnOutExcelManage::exportLMMHPJDJB(const QString& saveExcelDir, const QStrin
 		QString roadType = nowExcelMile.RoadSurface == ROAD_SURFACE_TYPE::ROAD_LQ_SURFACE ? QStringLiteral("沥青") :
 			nowExcelMile.RoadSurface == ROAD_SURFACE_TYPE::ROAD_SN_SURFACE ? QStringLiteral("水泥") : QString("");
 		xlsx.write(QString("K%1").arg(rowCount), roadType, xlsx.cellAt("K4")->format());
-		if (m_xrSetting->outSpeedAndMarkExcel)
+		if (m_ledger || m_xrSetting->outSpeedAndMarkExcel)
 		{
 			//车速 
-			xlsx.write(QString("L%1").arg(rowCount), nowExcelMile.getSpeed(), xlsx.cellAt("L4")->format());
+			xlsx.write(QString("L%1").arg(rowCount), (m_ledger && !m_xrSetting->outSpeedAndMarkExcel ? QVariant() : QVariant(nowExcelMile.getSpeed())), xlsx.cellAt("L4")->format());
 			//备注
 			auto markFormat = xlsx.cellAt("M4")->format();
 			markFormat.setTextWrap(true);
@@ -2796,7 +2844,7 @@ bool hnOutExcelManage::exportLMMHPJDJB(const QString& saveExcelDir, const QStrin
 
 		}
 	}
-	if (m_xrSetting->outExcelNeedSort)
+	if (!m_ledger && m_xrSetting->outExcelNeedSort)
 	{
 		if (projectInfo.nLineType == -1)
 		{
@@ -2805,7 +2853,7 @@ bool hnOutExcelManage::exportLMMHPJDJB(const QString& saveExcelDir, const QStrin
 		}
 	}
 
-	if (!m_xrSetting->outSpeedAndMarkExcel)
+	if (!m_ledger && !m_xrSetting->outSpeedAndMarkExcel)
 	{
 		xlsx.deleteLastColumn(12);
 		xlsx.deleteLastColumn(12);
@@ -2903,10 +2951,10 @@ bool hnOutExcelManage::exportIRIexcel(const QString& saveExcelDir, const QString
 		//路面材质
 		QString roadType = nowExcelMile.RoadSurfaceStr;
 		xlsx.write(QString("J%1").arg(rowCount), roadType, xlsx.cellAt("J4")->format());
-		if (m_xrSetting->outSpeedAndMarkExcel)
+		if (m_ledger || m_xrSetting->outSpeedAndMarkExcel)
 		{
 			//车速
-			xlsx.write(QString("K%1").arg(rowCount), nowExcelMile.getSpeed(), xlsx.cellAt("K4")->format());
+			xlsx.write(QString("K%1").arg(rowCount), (m_ledger && !m_xrSetting->outSpeedAndMarkExcel ? QVariant() : QVariant(nowExcelMile.getSpeed())), xlsx.cellAt("K4")->format());
 			//备注
 			auto markFormat = xlsx.cellAt("L4")->format();
 			markFormat.setTextWrap(true);
@@ -2917,7 +2965,7 @@ bool hnOutExcelManage::exportIRIexcel(const QString& saveExcelDir, const QString
 
 	}
 
-	if (m_xrSetting->outExcelNeedSort)
+	if (!m_ledger && m_xrSetting->outExcelNeedSort)
 	{
 		if (projectInfo.nLineType == -1)
 		{
@@ -2926,7 +2974,7 @@ bool hnOutExcelManage::exportIRIexcel(const QString& saveExcelDir, const QString
 		}
 	}
 
-	if (!m_xrSetting->outSpeedAndMarkExcel)
+	if (!m_ledger && !m_xrSetting->outSpeedAndMarkExcel)
 	{
 		xlsx.deleteLastColumn(11);
 		xlsx.deleteLastColumn(11);
@@ -3006,12 +3054,12 @@ bool hnOutExcelManage::exportLMPSexcel(const QString& saveExcelDir, const QStrin
 		QString roadType = nowExcelMile.RoadSurfaceStr;
 		xlsx.write(QString("H%1").arg(rowCount), roadType, format);
 
-		if (m_xrSetting->outSpeedAndMarkExcel)
+		if (m_ledger || m_xrSetting->outSpeedAndMarkExcel)
 		{
 			//车速	
 			format = xlsx.cellAt("I3")->format();
 
-			xlsx.write(QString("I%1").arg(rowCount), nowExcelMile.getSpeed(), format);
+			xlsx.write(QString("I%1").arg(rowCount), (m_ledger && !m_xrSetting->outSpeedAndMarkExcel ? QVariant() : QVariant(nowExcelMile.getSpeed())), format);
 			//备注
 			auto markFormat = xlsx.cellAt("J3")->format();
 			markFormat.setTextWrap(true);
@@ -3025,14 +3073,14 @@ bool hnOutExcelManage::exportLMPSexcel(const QString& saveExcelDir, const QStrin
 		//	总里程
 
 	}
-	if (m_xrSetting->outExcelNeedSort)
+	if (!m_ledger && m_xrSetting->outExcelNeedSort)
 	{
 		if (projectInfo.nLineType == -1)
 		{
 			xlsx.swapColumns(3, 2, 3);
 		}
 	}
-	if (!m_xrSetting->outSpeedAndMarkExcel)
+	if (!m_ledger && !m_xrSetting->outSpeedAndMarkExcel)
 	{
 		xlsx.deleteLastColumn(9);
 		xlsx.deleteLastColumn(9);
@@ -3107,12 +3155,12 @@ bool hnOutExcelManage::exportLMPSexcel_City(const QString& saveExcelDir, const Q
 			nowExcelMile.RoadSurface == ROAD_SURFACE_TYPE::ROAD_SN_SURFACE ? QStringLiteral("水泥") : QString("");
 		xlsx.write(QString("G%1").arg(rowCount), roadType, format);
 
-		if (m_xrSetting->outSpeedAndMarkExcel)
+		if (m_ledger || m_xrSetting->outSpeedAndMarkExcel)
 		{
 			//车速	
 			format = xlsx.cellAt("H3")->format();
 
-			xlsx.write(QString("H%1").arg(rowCount), nowExcelMile.getSpeed(), format);
+			xlsx.write(QString("H%1").arg(rowCount), (m_ledger && !m_xrSetting->outSpeedAndMarkExcel ? QVariant() : QVariant(nowExcelMile.getSpeed())), format);
 			//备注
 
 			auto markFormat = xlsx.cellAt("I3")->format();
@@ -3127,14 +3175,14 @@ bool hnOutExcelManage::exportLMPSexcel_City(const QString& saveExcelDir, const Q
 
 	}
 
-	if (m_xrSetting->outExcelNeedSort)
+	if (!m_ledger && m_xrSetting->outExcelNeedSort)
 	{
 		if (projectInfo.nLineType == -1)
 		{
 			xlsx.swapColumns(3, 2, 3);
 		}
 	}
-	if (!m_xrSetting->outSpeedAndMarkExcel)
+	if (!m_ledger && !m_xrSetting->outSpeedAndMarkExcel)
 	{
 		xlsx.deleteLastColumn(9);
 		xlsx.deleteLastColumn(9);
@@ -3214,10 +3262,10 @@ bool hnOutExcelManage::exportLMMHPJDJB_GZQT(const QString& saveExcelDir, const Q
 		QString roadType = nowExcelMile.RoadSurface == ROAD_SURFACE_TYPE::ROAD_LQ_SURFACE ? QStringLiteral("沥青") :
 			nowExcelMile.RoadSurface == ROAD_SURFACE_TYPE::ROAD_SN_SURFACE ? QStringLiteral("水泥") : QString("");
 		xlsx.writeAndFormat(rowIndex, colCount++, roadType, formatRowIndex);
-		if (m_xrSetting->outSpeedAndMarkExcel)
+		if (m_ledger || m_xrSetting->outSpeedAndMarkExcel)
 		{
 			//车速 
-			xlsx.writeAndFormat(rowIndex, colCount++, nowExcelMile.getSpeed(), formatRowIndex);
+			xlsx.writeAndFormat(rowIndex, colCount++, (m_ledger && !m_xrSetting->outSpeedAndMarkExcel ? QVariant() : QVariant(nowExcelMile.getSpeed())), formatRowIndex);
 			//备注
 			auto markFormat = xlsx.cellAt("L4")->format();
 			markFormat.setTextWrap(true);
@@ -3227,7 +3275,7 @@ bool hnOutExcelManage::exportLMMHPJDJB_GZQT(const QString& saveExcelDir, const Q
 
 		}
 	}
-	if (m_xrSetting->outExcelNeedSort)
+	if (!m_ledger && m_xrSetting->outExcelNeedSort)
 	{
 		if (projectInfo.nLineType == -1)
 		{
@@ -3236,7 +3284,7 @@ bool hnOutExcelManage::exportLMMHPJDJB_GZQT(const QString& saveExcelDir, const Q
 		}
 	}
 
-	if (!m_xrSetting->outSpeedAndMarkExcel)
+	if (!m_ledger && !m_xrSetting->outSpeedAndMarkExcel)
 	{
 		xlsx.deleteLastColumn(12);
 		xlsx.deleteLastColumn(12);
@@ -3251,6 +3299,18 @@ bool hnOutExcelManage::exportLMMHPJDJB_GZQT(const QString& saveExcelDir, const Q
 		return false;
 	}
 	return true;
+}
+
+QVector<hnCommon::hnRoadDiseaseInfo> hnOutExcelManage::areaReportDiseases(hnPro::hnProject* project)
+{
+    QVector<hnCommon::hnRoadDiseaseInfo> diseases;
+    QString error;
+    if (!m_ledger || !m_ledger->readDiseases(project, diseases, error))
+        throw std::runtime_error(error.toLocal8Bit().constData());
+    diseases.append(m_outExcelMileManage->getRutDis());
+    QVector<hnCommon::hnRoadDiseaseInfo> result = m_ledger->areaDiseases(project, diseases);
+    hnReportDiseaseSeverity().apply(result, project);
+    return result;
 }
 
 bool hnOutExcelManage::exportLMBHMJTJB_RECT(const QString& saveExcelDir, const QString & modelBasePath, double xlslen, hnPro::hnProject*curProject)
@@ -3283,12 +3343,12 @@ bool hnOutExcelManage::exportLMBHMJTJB_RECT(const QString& saveExcelDir, const Q
 	//	curProject->getDB()->getDiseaseTable()->readRoadDiseaseData(curProject->getCurProSetInfo(), curProject->trueMileToEncl(m_outExcelMileManage->getStartMile()), curProject->trueMileToEncl(m_outExcelMileManage->getEndMile()), diss, curProject->getCurrentMarkVector(), curProject->getRoadSpace());
 	////	curProject->getDB()->getDiseaseTable()->readRoadDiseaseData(curProject->getCurProSetInfo(), curProject->getCurrentMileVector(), diss, curProject->getCurrentMarkVector(), curProject->getRoadSpace());
 	//}
-	diss = roadDiseasesInExportRange(
+	diss = m_ledger ? areaReportDiseases(curProject) : roadDiseasesInExportRange(
 		curProject,
 		m_outExcelMileManage->getStartMile(),
 		m_outExcelMileManage->getEndMile());
 
-	QVector<hnCommon::hnRoadDiseaseInfo> rutDiss = m_outExcelMileManage->getRutDis();
+	QVector<hnCommon::hnRoadDiseaseInfo> rutDiss = m_ledger ? QVector<hnCommon::hnRoadDiseaseInfo>() : m_outExcelMileManage->getRutDis();
 	if (rutDiss.size() > 0)
 	{
 		diss.append(rutDiss);
@@ -3402,7 +3462,7 @@ bool hnOutExcelManage::exportLMBHMJTJB_Smart(const QString& saveExcelDir, const 
 	auto curMiles = curProject->getCurrentMileVector();
 	//curProject->getDB()->getDiseaseTable()->readRoadDiseaseData(curProject->getCurProSetInfo(), curProject->getCurrentMileVector(), diss, curProject->getCurrentMarkVector(), curProject->getRoadSpace());
 
-	diss = roadDiseasesInExportRange(
+	diss = m_ledger ? areaReportDiseases(curProject) : roadDiseasesInExportRange(
 		curProject,
 		m_outExcelMileManage->getStartMile(),
 		m_outExcelMileManage->getEndMile());
@@ -3726,7 +3786,7 @@ void hnOutExcelManage::exportDiseaseAreaSheet(Document& xlsx, const QVector<hnCo
 			}
 		}
 	}
-	if (m_xrSetting->outExcelNeedSort)
+	if (!m_ledger && m_xrSetting->outExcelNeedSort)
 	{
 		if (curProject->getCurProSetInfo().nLineType == -1)
 		{
@@ -4006,7 +4066,7 @@ bool hnOutExcelManage::exportLMBHMJTJB_Smart_GZQT(const QString& saveExcelDir, c
 
 		}
 	}
-	if (m_xrSetting->outExcelNeedSort)
+	if (!m_ledger && m_xrSetting->outExcelNeedSort)
 	{
 		if (curProject->getCurProSetInfo().nLineType == -1)
 		{
@@ -4170,9 +4230,9 @@ bool hnOutExcelManage::exportLMTCPJDJJLB_GZQT(const QString& saveExcelDir, const
 		xlsx.writeAndFormat(rowIndex, colCount++, nowExcelMile.getPbiEvaluateStr("I", rowIndex), formatRowIndex);
 		xlsx.writeAndFormat(rowIndex, colCount++, roadType, formatRowIndex);
 
-		if (m_xrSetting->outSpeedAndMarkExcel)
+		if (m_ledger || m_xrSetting->outSpeedAndMarkExcel)
 		{
-			xlsx.writeAndFormat(rowIndex, colCount++, nowExcelMile.getSpeed(), formatRowIndex);
+			xlsx.writeAndFormat(rowIndex, colCount++, (m_ledger && !m_xrSetting->outSpeedAndMarkExcel ? QVariant() : QVariant(nowExcelMile.getSpeed())), formatRowIndex);
 			//备注
 			auto markFormat = xlsx.cellAt("J4")->format();
 			markFormat.setTextWrap(true);
@@ -4181,7 +4241,7 @@ bool hnOutExcelManage::exportLMTCPJDJJLB_GZQT(const QString& saveExcelDir, const
 		}
 
 	}
-	if (m_xrSetting->outExcelNeedSort)
+	if (!m_ledger && m_xrSetting->outExcelNeedSort)
 	{
 		if (projectInfo.nLineType == -1)
 		{
@@ -4190,7 +4250,7 @@ bool hnOutExcelManage::exportLMTCPJDJJLB_GZQT(const QString& saveExcelDir, const
 		}
 	}
 
-	if (!m_xrSetting->outSpeedAndMarkExcel)
+	if (!m_ledger && !m_xrSetting->outSpeedAndMarkExcel)
 	{
 		xlsx.deleteLastColumn(12);
 		xlsx.deleteLastColumn(12);
@@ -4290,10 +4350,16 @@ bool hnOutExcelManage::exportRural5211(const QString& directory, int kind, doubl
     hnRural5211ReportWriter writer;
     QString error;
     if (!writer.write(xlsx, project, m_outExcelMileManage->getRoadMessageVec(),
-        static_cast<hnRural5211ReportWriter::Kind>(kind), m_xrSetting->outExcelNeedSort, error))
+        static_cast<hnRural5211ReportWriter::Kind>(kind), !m_ledger && m_xrSetting->outExcelNeedSort, error))
     {
         m_outExcelMileManage->reportExcelError(error);
         return false;
+    }
+    if (m_ledger && kind == hnRural5211ReportWriter::DiseaseSurvey)
+    {
+        const QStringList sheets = xlsx.sheetNames();
+        for (int surface = 0; surface < qMin(3, sheets.size()); ++surface)
+            if (m_ledger->surfaceLength(project, surface) <= 0.0) xlsx.deleteSheet(sheets[surface]);
     }
     name = project->get2DProName() + QStringLiteral("_5211_") + name;
     if (!saveExcel(directory, name, xlsx))
@@ -4373,10 +4439,10 @@ bool hnOutExcelManage::exportLMGZSDPJDJJLB(const QString& saveExcelDir, const QS
 			nowExcelMile.RoadSurface == ROAD_SURFACE_TYPE::ROAD_SN_SURFACE ? QStringLiteral("水泥") : QString("");
 		xlsx.write(QString("H%1").arg(rowCount), roadType, xlsx.cellAt("H4")->format());
 
-		if (m_xrSetting->outSpeedAndMarkExcel)
+		if (m_ledger || m_xrSetting->outSpeedAndMarkExcel)
 		{
 			//车速 
-			xlsx.write(QString("I%1").arg(rowCount), nowExcelMile.getSpeed(), xlsx.cellAt("I4")->format());
+			xlsx.write(QString("I%1").arg(rowCount), (m_ledger && !m_xrSetting->outSpeedAndMarkExcel ? QVariant() : QVariant(nowExcelMile.getSpeed())), xlsx.cellAt("I4")->format());
 			//备注 
 			auto markFormat = xlsx.cellAt("J4")->format();
 			markFormat.setTextWrap(true);
@@ -4387,7 +4453,7 @@ bool hnOutExcelManage::exportLMGZSDPJDJJLB(const QString& saveExcelDir, const QS
 
 	}
 
-	if (m_xrSetting->outExcelNeedSort)
+	if (!m_ledger && m_xrSetting->outExcelNeedSort)
 	{
 		if (projectInfo.nLineType == -1)
 		{
@@ -4396,7 +4462,7 @@ bool hnOutExcelManage::exportLMGZSDPJDJJLB(const QString& saveExcelDir, const QS
 		}
 	}
 
-	if (!m_xrSetting->outSpeedAndMarkExcel)
+	if (!m_ledger && !m_xrSetting->outSpeedAndMarkExcel)
 	{
 		xlsx.deleteLastColumn(9);
 		xlsx.deleteLastColumn(9);
@@ -4492,10 +4558,10 @@ bool hnOutExcelManage::exportLMGZSDPJDJJLB_City(const QString& saveExcelDir, con
 			nowExcelMile.RoadSurface == ROAD_SURFACE_TYPE::ROAD_SN_SURFACE ? QStringLiteral("水泥") : QString("");
 		xlsx.write(QString("H%1").arg(rowCount), roadType, xlsx.cellAt("H4")->format());
 
-		if (m_xrSetting->outSpeedAndMarkExcel)
+		if (m_ledger || m_xrSetting->outSpeedAndMarkExcel)
 		{
 			//车速 
-			xlsx.write(QString("I%1").arg(rowCount), nowExcelMile.getSpeed(), xlsx.cellAt("I4")->format());
+			xlsx.write(QString("I%1").arg(rowCount), (m_ledger && !m_xrSetting->outSpeedAndMarkExcel ? QVariant() : QVariant(nowExcelMile.getSpeed())), xlsx.cellAt("I4")->format());
 			//备注
 
 			auto markFormat = xlsx.cellAt("J4")->format();
@@ -4603,10 +4669,10 @@ bool hnOutExcelManage::exportGZSD_MPD_PJDJJLB(const QString& saveExcelDir, const
 
 
 		xlsx.write(QString("K%1").arg(rowCount), roadType, xlsx.cellAt("K4")->format());
-		if (m_xrSetting->outSpeedAndMarkExcel)
+		if (m_ledger || m_xrSetting->outSpeedAndMarkExcel)
 		{
 			//车速 
-			xlsx.write(QString("L%1").arg(rowCount), nowExcelMile.getSpeed(), xlsx.cellAt("L4")->format());
+			xlsx.write(QString("L%1").arg(rowCount), (m_ledger && !m_xrSetting->outSpeedAndMarkExcel ? QVariant() : QVariant(nowExcelMile.getSpeed())), xlsx.cellAt("L4")->format());
 			//备注
 			auto markFormat = xlsx.cellAt("M4")->format();
 			markFormat.setTextWrap(true);
@@ -4616,7 +4682,7 @@ bool hnOutExcelManage::exportGZSD_MPD_PJDJJLB(const QString& saveExcelDir, const
 		}
 	}
 
-	if (m_xrSetting->outExcelNeedSort)
+	if (!m_ledger && m_xrSetting->outExcelNeedSort)
 	{
 		if (projectInfo.nLineType == -1)
 		{
@@ -4625,7 +4691,7 @@ bool hnOutExcelManage::exportGZSD_MPD_PJDJJLB(const QString& saveExcelDir, const
 		}
 	}
 
-	if (!m_xrSetting->outSpeedAndMarkExcel)
+	if (!m_ledger && !m_xrSetting->outSpeedAndMarkExcel)
 	{
 		xlsx.deleteLastColumn(12);
 		xlsx.deleteLastColumn(12);
@@ -4689,10 +4755,10 @@ bool hnOutExcelManage::exportLMJHZKJCSJTJB(const QString& saveExcelDir, const QS
 			nowExcelMile.RoadSurface == ROAD_SURFACE_TYPE::ROAD_SN_SURFACE ? QStringLiteral("水泥") : QString("");
 		xlsx.writeAndFormat(rowIndex, colCount++, roadType, forMatRowIndex);
 		 
-		if (m_xrSetting->outSpeedAndMarkExcel)
+		if (m_ledger || m_xrSetting->outSpeedAndMarkExcel)
 		{
 			//车速 
-			xlsx.writeAndFormat(rowIndex, colCount++, nowExcelMile.getSpeed(), forMatRowIndex);
+			xlsx.writeAndFormat(rowIndex, colCount++, (m_ledger && !m_xrSetting->outSpeedAndMarkExcel ? QVariant() : QVariant(nowExcelMile.getSpeed())), forMatRowIndex);
 			 
 			//备注 
 			QString mark = nowExcelMile.getUnitStr();
@@ -4802,7 +4868,7 @@ bool hnOutExcelManage::exportJSZKPDMXB(const QString& saveExcelDir, const QStrin
 
 	}
 
-	if (m_xrSetting->outExcelNeedSort)
+	if (!m_ledger && m_xrSetting->outExcelNeedSort)
 	{
 		if (projectInfo.nLineType == -1)
 		{
@@ -5119,10 +5185,10 @@ bool hnOutExcelManage::exportTC_LMTCTJB(Document & xlsx, hnPro::hnProject*curPro
 		xlsx.write(QString("J%1").arg(rowCount), roadType, xlsx.cellAt("J4")->format());
 
 
-		if (m_xrSetting->outSpeedAndMarkExcel)
+		if (m_ledger || m_xrSetting->outSpeedAndMarkExcel)
 		{
 			//车速 
-			xlsx.write(QString("K%1").arg(rowCount), nowExcelMile.getSpeed(), xlsx.cellAt("K4")->format());
+			xlsx.write(QString("K%1").arg(rowCount), (m_ledger && !m_xrSetting->outSpeedAndMarkExcel ? QVariant() : QVariant(nowExcelMile.getSpeed())), xlsx.cellAt("K4")->format());
 			//备注
 			auto markFormat = xlsx.cellAt("L4")->format();
 			markFormat.setTextWrap(true);
@@ -5133,7 +5199,7 @@ bool hnOutExcelManage::exportTC_LMTCTJB(Document & xlsx, hnPro::hnProject*curPro
 
 	}
 
-	if (m_xrSetting->outExcelNeedSort)
+	if (!m_ledger && m_xrSetting->outExcelNeedSort)
 	{
 		if (projectInfo.nLineType == -1)
 		{
@@ -5142,7 +5208,7 @@ bool hnOutExcelManage::exportTC_LMTCTJB(Document & xlsx, hnPro::hnProject*curPro
 		}
 	}
 
-	if (!m_xrSetting->outSpeedAndMarkExcel)
+	if (!m_ledger && !m_xrSetting->outSpeedAndMarkExcel)
 	{
 		xlsx.deleteLastColumn(11);
 		xlsx.deleteLastColumn(11);
@@ -5199,10 +5265,10 @@ bool hnOutExcelManage::exportTC_LMTCZDMGCTJB(Document &xlsx, hnPro::hnProject*cu
 			nowExcelMile.RoadSurface == ROAD_SURFACE_TYPE::ROAD_SN_SURFACE ? QStringLiteral("水泥") : QString("");
 		xlsx.write(QString("I%1").arg(rowCount), roadType, xlsx.cellAt("I4")->format());
 
-		if (m_xrSetting->outSpeedAndMarkExcel)
+		if (m_ledger || m_xrSetting->outSpeedAndMarkExcel)
 		{
 			//车速 
-			xlsx.write(QString("J%1").arg(rowCount), nowExcelMile.getSpeed(), xlsx.cellAt("J4")->format());
+			xlsx.write(QString("J%1").arg(rowCount), (m_ledger && !m_xrSetting->outSpeedAndMarkExcel ? QVariant() : QVariant(nowExcelMile.getSpeed())), xlsx.cellAt("J4")->format());
 			//备注
 			auto markFormat = xlsx.cellAt("K4")->format();
 			markFormat.setTextWrap(true);
@@ -5212,7 +5278,7 @@ bool hnOutExcelManage::exportTC_LMTCZDMGCTJB(Document &xlsx, hnPro::hnProject*cu
 	}
 
 
-	if (m_xrSetting->outExcelNeedSort)
+	if (!m_ledger && m_xrSetting->outExcelNeedSort)
 	{
 		if (projectInfo.nLineType == -1)
 		{
@@ -5221,7 +5287,7 @@ bool hnOutExcelManage::exportTC_LMTCZDMGCTJB(Document &xlsx, hnPro::hnProject*cu
 		}
 	}
 
-	if (!m_xrSetting->outSpeedAndMarkExcel)
+	if (!m_ledger && !m_xrSetting->outSpeedAndMarkExcel)
 	{
 		xlsx.deleteLastColumn(10);
 		xlsx.deleteLastColumn(10);
@@ -5316,7 +5382,7 @@ bool hnOutExcelManage::exportProjectInfoSheet_GZQT(Document &xlsx, hnPro::hnProj
 	xlsx.write(QString("B16"), m_outExcelMileManage->getEndMile(), contextFormat);
 	//检测里程（km） 
 	contextFormat = xlsx.cellAt("B17")->format();
-	xlsx.write(QString("B17"), qAbs(m_outExcelMileManage->getStartMile() - m_outExcelMileManage->getEndMile()) * 0.001, contextFormat);
+	xlsx.write(QString("B17"), m_outExcelMileManage->getCoveredLength() * 0.001, contextFormat);
 
 	return true;
 }
@@ -5362,14 +5428,15 @@ bool hnOutExcelManage::writeDiseasesStatisticsSheet(Document &xlsx, int roadType
 	}
 	//获取面积
 	hnDiseaseSumAreaCaculate caculate;
-	QVector<double> areas = caculate.caculateSumArea(diss, false, type, roadType, curProject);
+	QVector<double> areas = caculate.caculateSumArea(diss, false, type, roadType, curProject, m_ledger != nullptr);
 
 	//判断是否有沥青病害，如果没有，删除相关sheet页
 	QString sheetName;
 	if (roadType == 0)
 	{
 		sheetName = QString::fromLocal8Bit("沥青病害统计表");
-		if (areas.isEmpty() || caculate.isAllZero(areas))
+		if ((!m_ledger || m_ledger->surfaceLength(curProject, roadType) <= 0.0)
+			&& (areas.isEmpty() || caculate.isAllZero(areas)))
 		{
 			xlsx.deleteSheet(sheetName);
 			//把汇总表删掉
@@ -5380,7 +5447,8 @@ bool hnOutExcelManage::writeDiseasesStatisticsSheet(Document &xlsx, int roadType
 	else if (roadType == 1)
 	{
 		sheetName = QString::fromLocal8Bit("水泥病害统计表");
-		if (areas.isEmpty() || caculate.isAllZero(areas))
+		if ((!m_ledger || m_ledger->surfaceLength(curProject, roadType) <= 0.0)
+			&& (areas.isEmpty() || caculate.isAllZero(areas)))
 		{
 			xlsx.deleteSheet(sheetName);
 			//把汇总表删掉
@@ -5391,7 +5459,8 @@ bool hnOutExcelManage::writeDiseasesStatisticsSheet(Document &xlsx, int roadType
 	else
 	{
 		sheetName = QString::fromLocal8Bit("砂石病害统计表");
-		if (areas.isEmpty() || caculate.isAllZero(areas))
+		if ((!m_ledger || m_ledger->surfaceLength(curProject, roadType) <= 0.0)
+			&& (areas.isEmpty() || caculate.isAllZero(areas)))
 		{
 			xlsx.deleteSheet(sheetName);
 			//把汇总表删掉
@@ -5411,10 +5480,16 @@ bool hnOutExcelManage::writeDiseasesStatisticsSheet(Document &xlsx, int roadType
 	double roadWidth = reportRoadWidth(curProject);
 
 	//路段长度
-	double roadLenth = qAbs(m_outExcelMileManage->getStartMile() - m_outExcelMileManage->getEndMile());
+	double roadLenth = m_ledger ? m_ledger->surfaceLength(curProject, roadType)
+		: m_outExcelMileManage->getCoveredLength();
 
 	xlsx.write("B2", roadWidth);
 	xlsx.write("F2", roadLenth);
+	if (m_ledger)
+	{
+		for (int row = 4; row <= 200 && xlsx.read(row, 3).isValid(); ++row)
+			xlsx.write(row, 3, 0.0, xlsx.cellAt(row, 3)->format());
+	}
 
 	// 面积与占比必须使用同一导出区间，占比保留Excel公式。
 	writeDiseaseStatisticsAreaRows(xlsx, areas);
@@ -5469,7 +5544,7 @@ bool hnOutExcelManage::writeDiseasesSumSheet(Document &xlsx, int roadType, QVect
 		auto diseases = excelMile.getRoadDisVec();
 		//计算面积
 		hnDiseaseSumAreaCaculate caculate;
-		QVector<double> areas = caculate.caculateSumArea(diseases, true, type, roadType, curProject);
+		QVector<double> areas = caculate.caculateSumArea(diseases, true, type, roadType, curProject, m_ledger != nullptr);
 		int columnCount = 4;
 		auto areaFormat = xlsx.cellAt("D5")->format();
 		for (auto area : qAsConst(areas))
@@ -5491,7 +5566,7 @@ bool hnOutExcelManage::writeDiseasesSumSheet(Document &xlsx, int roadType, QVect
 		rowCount++;
 
 	}
-	if (m_xrSetting->outExcelNeedSort)
+	if (!m_ledger && m_xrSetting->outExcelNeedSort)
 	{
 		if (curProject->getCurProSetInfo().nLineType == -1)
 		{
@@ -5533,7 +5608,7 @@ bool hnOutExcelManage::writeAsphaltDiseasesStatisticsSheet_Smart_QTDZ(Document &
 	double roadWidth = reportRoadWidth(curProject);
 
 	//路段长度
-	double roadLenth = qAbs(m_outExcelMileManage->getStartMile() - m_outExcelMileManage->getEndMile());
+	double roadLenth = m_outExcelMileManage->getCoveredLength();
 
 	xlsx.write("B2", roadWidth);
 	xlsx.write("F2", roadLenth);
@@ -5600,7 +5675,7 @@ bool hnOutExcelManage::writeAsphaltDiseasesSumSheet_Smart_QTDZ(Document &xlsx, Q
 		rowCount++;
 
 	}
-	if (m_xrSetting->outExcelNeedSort)
+	if (!m_ledger && m_xrSetting->outExcelNeedSort)
 	{
 		if (curProject->getCurProSetInfo().nLineType == -1)
 		{
@@ -5649,7 +5724,7 @@ bool hnOutExcelManage::writeCementDiseasesStatisticsSheet_Smart_QTDZ(Document &x
 	double roadWidth = reportRoadWidth(curProject);
 
 	//路段长度
-	double roadLenth = qAbs(m_outExcelMileManage->getStartMile() - m_outExcelMileManage->getEndMile());
+	double roadLenth = m_outExcelMileManage->getCoveredLength();
 
 	xlsx.write("B2", roadWidth);
 	xlsx.write("F2", roadLenth);
@@ -5715,7 +5790,7 @@ bool hnOutExcelManage::writeCementDiseasesSumSheet_Smart_QTDZ(Document &xlsx, QV
 
 		rowCount++;
 	}
-	if (m_xrSetting->outExcelNeedSort)
+	if (!m_ledger && m_xrSetting->outExcelNeedSort)
 	{
 		if (curProject->getCurProSetInfo().nLineType == -1)
 		{
@@ -5731,7 +5806,7 @@ bool hnOutExcelManage::writeCementDiseasesSumSheet_Smart_QTDZ(Document &xlsx, QV
 QString hnOutExcelManage::addMetersToTable(const double meter, const QString &tableName)
 {
 	//加在后面的米
-	QString afterMeter = "_" + QString::number(meter) + "m";
+	QString afterMeter = m_ledger ? QString() : "_" + QString::number(meter) + "m";
 
 	QFileInfo fileInfo(tableName);
 
@@ -5845,7 +5920,7 @@ double hnOutExcelManage::getCloseMile(const double& value, hnPro::hnProject*curP
 {
 	QVector<hnOutExcelMile> excelMiles = m_outExcelMileManage->getRoadMessageVec();
 	QVector<hnOutExcelMile> result;
-	if (m_xrSetting->outExcelNeedSort)
+	if (!m_ledger && m_xrSetting->outExcelNeedSort)
 	{
 		if (curProject->getCurProSetInfo().nLineType == -1)
 		{
@@ -5897,13 +5972,20 @@ double hnOutExcelManage::getCloseMile(const double& value, hnPro::hnProject*curP
 
 bool hnOutExcelManage::saveExcel(const QString& saveDir, const QString& ExcelName, Document &xlsx)
 {
-	//保存表格
+    // 预检运行完整计算和填表，不产生文件。
+    if (m_validateOnly)
+    {
+        m_savedCount++;
+        return true;
+    }
 	QString saveExcelName = saveDir + ExcelName;
 	if (!xlsx.saveAs(saveExcelName))
-	{
-		return false;
-	}
-	return true;
+    {
+        if (m_ledger) throw std::runtime_error(QStringLiteral("保存报表失败：%1").arg(saveExcelName).toLocal8Bit().constData());
+        return false;
+    }
+    m_savedCount++;
+    return true;
 	////保存表格
 	//QString saveExcelName = saveDir + ExcelName;
 
@@ -5913,9 +5995,9 @@ bool hnOutExcelManage::saveExcel(const QString& saveDir, const QString& ExcelNam
 	//}
 }
 
-QSharedPointer<hnOutExcelMileManage> hnOutExcelManage::m_outExcelMileManage;
 
-HnXRSettings* hnOutExcelManage::m_xrSetting=HnXRSettings::getInstance();
+
+
 
 int hnOutExcelManage::progressDefault = 0 ;
  

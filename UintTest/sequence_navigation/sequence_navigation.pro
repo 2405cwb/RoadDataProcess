@@ -1,0 +1,10 @@
+QT += core gui widgets sql concurrent testlib
+CONFIG += console release no_batch
+CONFIG -= app_bundle debug
+TARGET = SequenceNavigationTests
+SOURCES += main.cpp
+INCLUDEPATH += ../../TunnelViewerSDK/include ../../TunnelViewerSDK/src ../../3rd/opencv3.2.0/include
+INCLUDEPATH += $$OUT_PWD
+LIBS += $$PWD/../../bin/Release-x64/TunnelViewerSDK.lib
+LIBS += $$PWD/../../bin/Release-x64/hnConfigService.lib
+LIBS += $$PWD/../../3rd/opencv3.2.0/lib/opencv_world320.lib

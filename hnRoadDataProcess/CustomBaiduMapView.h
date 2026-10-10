@@ -15,6 +15,7 @@ struct GpsInfo
 		MileInfo = msg;
 	}
 	QString MileInfo;
+	bool startsSegment = false;
 	// x lat  y :long
 	QPointF gps;
 };

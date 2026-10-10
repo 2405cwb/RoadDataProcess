@@ -33,17 +33,25 @@ namespace hnPro
 		int imageHeight = 0;
 		int leftPixel = 0;
 		int rightPixel = 0;
+		// 用户指定的实际道路宽度；0 表示沿用相机原始标定比例。
+		double specifiedRoadWidthMeters = 0.0;
 		QString projectRoot;
 		QString previewImagePath;
 		QString errorMessage;
 		hnLineCameraModuleInfo camera0;
 		hnLineCameraModuleInfo camera1;
 
-		double meterPerPixelWidth() const { return mmPerPixelWidth / 1000.0; }
+		double meterPerPixelWidth() const
+		{
+			return validAreaConfigured && rightPixel > leftPixel && specifiedRoadWidthMeters > 0.0
+				? specifiedRoadWidthMeters / (rightPixel - leftPixel) : mmPerPixelWidth / 1000.0;
+		}
 		double meterPerPixelHeight() const { return mmPerPixelHeight / 1000.0; }
 		double roadWidthMeters() const
 		{
-			return validAreaConfigured ? (rightPixel - leftPixel) * meterPerPixelWidth() : 0.0;
+			if (!validAreaConfigured) return 0.0;
+			return specifiedRoadWidthMeters > 0.0 ? specifiedRoadWidthMeters
+				: (rightPixel - leftPixel) * meterPerPixelWidth();
 		}
 		double imageLengthMeters() const
 		{
@@ -64,7 +72,7 @@ namespace hnPro
 		bool hasSecondaryCamera() const { return camera1.configExists; }
 		bool centeredBoundsForRoadWidth(double requestedWidthMeters, int& centeredLeft, int& centeredRight) const
 		{
-			const double metersPerPixel = meterPerPixelWidth();
+			const double metersPerPixel = mmPerPixelWidth / 1000.0;
 			if (!qIsFinite(requestedWidthMeters) || requestedWidthMeters <= 0.0 ||
 				metersPerPixel <= 0.0 || imageWidth <= 0 ||
 				requestedWidthMeters > imageWidth * metersPerPixel + 1e-9)

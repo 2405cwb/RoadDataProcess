@@ -8,6 +8,9 @@
 #include <QTemporaryDir>
 #include <QTextStream>
 #include <QtTest/QTest>
+#include <QLineEdit>
+#include <QPushButton>
+#include "../hnRoadDataProcess/hnLineCameraValidAreaDialog.h"
 
 namespace
 {
@@ -112,4 +115,73 @@ void test_LineCameraConfig::calculatesCenteredBoundsFromRoadWidth()
 	QCOMPARE(right, 4096);
 	QVERIFY(!info.centeredBoundsForRoadWidth(3.75, left, right));
 	QVERIFY(!info.centeredBoundsForRoadWidth(0.0001, left, right));
+}
+
+void test_LineCameraConfig::preservesSpecifiedWidthAndCoordinates()
+{
+	QTemporaryDir temporaryDir;
+	const QString root = createLineCameraProject(temporaryDir, QStringLiteral("0.58823529"), QStringLiteral("1"), QStringLiteral("0"));
+	hnPro::hnLineCameraInfo info = hnPro::hnLineCameraConfig::load(root);
+	QImage image(6365, 20, QImage::Format_RGB32);
+	image.fill(Qt::black);
+	QVERIFY(image.save(info.previewImagePath));
+	info = hnPro::hnLineCameraConfig::load(root);
+	QVERIFY(info.centeredBoundsForRoadWidth(3.2, info.leftPixel, info.rightPixel));
+	QCOMPARE(info.rightPixel - info.leftPixel, 5441);
+	info.validAreaConfigured = true;
+	QVERIFY(info.roadWidthMeters() != 3.2);
+	info.specifiedRoadWidthMeters = 3.2;
+	QCOMPARE(info.roadWidthMeters(), 3.2);
+	QVERIFY(qAbs(info.meterPerPixelWidth() * 5441 - 3.2) < 1e-12);
+	QCOMPARE(info.roadXFromPixel(info.leftPixel), 0.0);
+	QCOMPARE(info.roadXFromPixel(info.rightPixel), 3.2);
+	QString error;
+	QVERIFY2(hnPro::hnLineCameraConfig::saveValidArea(info, &error), qPrintable(error));
+	info = hnPro::hnLineCameraConfig::load(root);
+	QCOMPARE(info.roadWidthMeters(), 3.2);
+	QCOMPARE(info.camera0.mmPerPixelWidth, 0.58823529);
+	info.leftPixel += 3;
+	info.rightPixel += 3;
+	QCOMPARE(info.roadWidthMeters(), 3.2);
+	// 旧版只有像素边界的配置仍按原始相机比例读取。
+	QFile oldConfig(hnPro::hnLineCameraConfig::validAreaConfigPath(root));
+	QVERIFY(oldConfig.open(QIODevice::WriteOnly));
+	oldConfig.write("[ValidArea]\nVersion=1\nLeftPixel=462\nRightPixel=5903\nImageWidth=6365\n");
+	oldConfig.close();
+	info = hnPro::hnLineCameraConfig::load(root);
+	QCOMPARE(info.specifiedRoadWidthMeters, 0.0);
+	QVERIFY(qAbs(info.roadWidthMeters() - 3.20058821289) < 1e-12);
+}
+
+void test_LineCameraConfig::dialogPreservesSpecifiedWidth()
+{
+	QTemporaryDir temporaryDir;
+	const QString root = createLineCameraProject(temporaryDir, QStringLiteral("0.58823529"), QStringLiteral("1"), QStringLiteral("0"));
+	hnPro::hnLineCameraInfo info = hnPro::hnLineCameraConfig::load(root);
+	QImage image(6365, 20, QImage::Format_RGB32);
+	image.fill(Qt::black);
+	QVERIFY(image.save(info.previewImagePath));
+	info = hnPro::hnLineCameraConfig::load(root);
+	hnLineCameraValidAreaDialog dialog(info);
+	const QList<QLineEdit*> edits = dialog.findChildren<QLineEdit*>();
+	QCOMPARE(edits.size(), 3);
+	edits.at(2)->setText(QStringLiteral("3.2"));
+	const QList<QPushButton*> buttons = dialog.findChildren<QPushButton*>();
+	QPushButton* center = nullptr;
+	for (QPushButton* button : buttons)
+		if (button->text() == QStringLiteral("按宽度居中")) center = button;
+	QVERIFY(center);
+	center->click();
+	QCOMPARE(dialog.selectedInfo().roadWidthMeters(), 3.2);
+	QCOMPARE(edits.at(2)->text(), QStringLiteral("3.2"));
+	center->click();
+	QCOMPARE(dialog.selectedInfo().rightPixel - dialog.selectedInfo().leftPixel, 5441);
+	QVERIFY(hnPro::hnLineCameraConfig::saveValidArea(dialog.selectedInfo()));
+	hnLineCameraValidAreaDialog reopened(hnPro::hnLineCameraConfig::load(root));
+	QCOMPARE(reopened.selectedInfo().roadWidthMeters(), 3.2);
+	QCOMPARE(reopened.findChildren<QLineEdit*>().at(2)->text(), QStringLiteral("3.2"));
+	for (QPushButton* button : buttons)
+		if (button->text() == QStringLiteral("恢复整图")) button->click();
+	QCOMPARE(dialog.selectedInfo().roadWidthMeters(), 3.2);
+	QCOMPARE(dialog.selectedInfo().rightPixel - dialog.selectedInfo().leftPixel, 6365);
 }

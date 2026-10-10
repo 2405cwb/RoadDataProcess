@@ -41,6 +41,10 @@ public:
 	//不包括两个点所在的矩形
 	QVector<QRect> caculateIntersectedRects(const QLineF &line, const QVector<QRect> &rects);
 
+	// 合并后的小框必须从第一组连通到第二组，防止只把两组记录挂到同一病害。
+	bool mergedRectsConnectSources(const QVector<QRect>& mergedRects,
+		const QVector<QRect>& firstRects, const QVector<QRect>& secondRects) const;
+
 	//判断一个点在很多矩形中，所在的自动化模式矩形  针对大image坐标系
 	QVector<QRect> littleRects(const QPoint &point, QVector<QRect> rects);
 

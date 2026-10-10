@@ -6,12 +6,17 @@
 #include <QPushButton> 
 #include <QFileDialog>
 #include <QTimer>
+#include <QPointer>
 #include "../hnProject/hnProject.h"
 #include "../hnProject/hn2DProject.h"
 #include "..\hnApplication\hnDataManager.h"
 #include "..\hnQtCommon\MyCommonMethods.h"
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QRegularExpression>
+#include <QtMath>
+#include <QTime>
+#include <QDir>
 CustomBaiduMapView::CustomBaiduMapView(QWidget *parent)
 	: QWidget(parent),m_webView(nullptr)
 {
@@ -168,25 +173,111 @@ void CustomBaiduMapView::SetCurPoint(double lat, double lng)
 
 void CustomBaiduMapView::onShowRoadClicked()
 {
-	QJsonArray coordsArray;
-	for (const auto & pt : m_gpsData)
+	// GPS 匹配可能在打开工程后完成，点击时重新读取当前文件。
+	loadGpsData();
+	if (m_gpsData.size() < 2)
 	{
-		QJsonArray point; 
-		point.append(pt.gps.x());
-		point.append(pt.gps.y());
-		coordsArray.append(point);
+		QMessageBox::warning(this, QStringLiteral("无法显示轨迹"),
+			QStringLiteral("当前工程没有足够的轨迹坐标，请检查 GPS2Mile.txt。"));
+		return;
 	}
-	QJsonDocument doc(coordsArray);
-	QString jsonStr = QString::fromUtf8(doc.toJson(QJsonDocument::Compact));
-	
-	QString script = QString("LoadNewProjectTrajectory(%1);").arg(jsonStr);
-	m_webView->page()->runJavaScript(jsonStr);
+
+	QJsonArray coordsArray;
+	for (const GpsInfo& point : m_gpsData)
+	{
+		QJsonArray coordinates;
+		coordinates.append(point.gps.x()); // 经度
+		coordinates.append(point.gps.y()); // 纬度
+		coordinates.append(point.startsSegment);
+		coordsArray.append(coordinates);
+	}
+	const QString json = QString::fromUtf8(QJsonDocument(coordsArray).toJson(QJsonDocument::Compact));
+	// 当前地图页没有 LoadNewProjectTrajectory；直接使用已初始化的天地图对象绘制。
+	const QString script = QStringLiteral(R"JS(
+(function(coordinates) {
+    if (!window.map || typeof T === "undefined") return "map_unavailable";
+    try {
+        var points = [], segments = [], segment = [];
+        coordinates.forEach(function(point) {
+            if (point[2] && segment.length) { segments.push(segment); segment = []; }
+            var position = new T.LngLat(point[0], point[1]);
+            segment.push(position); points.push(position);
+        });
+        if (segment.length) segments.push(segment);
+        if (window.hnProjectTrajectory) {
+            try { map.removeOverLay(window.hnProjectTrajectory); } catch (ignored) {}
+            window.hnProjectTrajectory = null;
+        }
+        (window.hnProjectTrajectories || []).forEach(function(line) {
+            try { map.removeOverLay(line); } catch (ignored) {}
+        });
+        window.hnProjectTrajectories = [];
+        segments.forEach(function(part) {
+            if (part.length < 2) return;
+            var line = new T.Polyline(part, { color: "red", weight: 4, opacity: 0.85 });
+            window.hnProjectTrajectories.push(line); map.addOverLay(line);
+        });
+        map.setViewport(points);
+        return "ok";
+    } catch (error) {
+        return "draw_error: " + String(error);
+    }
+})(%1);
+)JS").arg(json);
+	QPointer<CustomBaiduMapView> view(this);
+	m_webView->page()->runJavaScript(script, [view](const QVariant& result)
+	{
+		if (!view || result.toString() == QStringLiteral("ok")) return;
+		const QString detail = result.toString();
+		QMessageBox::warning(view.data(), QStringLiteral("无法显示轨迹"),
+			detail == QStringLiteral("map_unavailable")
+			? QStringLiteral("地图尚未加载完成或当前无法连接天地图，请稍后重试。")
+			: QStringLiteral("轨迹绘制失败：%1").arg(detail.isEmpty()
+				? QStringLiteral("地图页面没有返回结果") : detail));
+	});
 }
 
 void CustomBaiduMapView::onShowMileClicked()
 {
-	m_mileCnt = 0;
-	m_webView->page()->runJavaScript("ShowMile();");
+	// GPS 匹配可能在打开工程后完成，点击时重新读取当前文件。
+	loadGpsData();
+	// 一次传递全部桩号，替换本工程的旧图块，避免异步逐字段取数和重复添加。
+	QJsonArray markers;
+	for (const GpsInfo& point : m_mileData)
+	{
+		QJsonArray marker;
+		marker.append(point.gps.x());
+		marker.append(point.gps.y());
+		marker.append(point.MileInfo);
+		markers.append(marker);
+	}
+	const QString json = QString::fromUtf8(QJsonDocument(markers).toJson(QJsonDocument::Compact));
+	const QString script = QStringLiteral(R"JS(
+(function(markers) {
+    if (!window.map || typeof T === "undefined") return "map_unavailable";
+    (window.hnMileageOverlays || []).forEach(function(overlay) {
+        try { map.removeOverLay(overlay); } catch (ignored) {}
+    });
+    window.hnMileageOverlays = [];
+    markers.forEach(function(item) {
+        var position = new T.LngLat(item[0], item[1]);
+        var marker = new T.Marker(position);
+        var label = new T.Label({ text: item[2], position: position, offset: new T.Point(15, -15) });
+        window.hnMileageOverlays.push(marker, label);
+        map.addOverLay(marker); map.addOverLay(label);
+    });
+    return "ok";
+})(%1);
+)JS").arg(json);
+	QPointer<CustomBaiduMapView> view(this);
+	m_webView->page()->runJavaScript(script, [view](const QVariant& result)
+	{
+		if (view && result.toString() != QStringLiteral("ok"))
+		{
+			QMessageBox::warning(view.data(), QStringLiteral("无法显示桩号"),
+				QStringLiteral("地图尚未准备完成，请稍后重试。"));
+		}
+	});
 }
 
 void CustomBaiduMapView::onClearClicked()
@@ -208,6 +299,8 @@ void CustomBaiduMapView::onAddMarkClicked()
 
 void CustomBaiduMapView::onShowStartClicked()
 {
+	// GPS 匹配可能在打开工程后完成，点击时重新读取当前文件。
+	loadGpsData();
 	if (m_gpsData.isEmpty())
 	{
 		return;
@@ -263,11 +356,13 @@ void  CustomBaiduMapView::loadGpsData()
 {
 	m_gpsData.clear();
 	m_mileData.clear();
+	m_pointCnt = 0;
+	m_mileCnt = 0;
 	auto dataManager = hnApp::hnDataManager::getDataManager();
 	hnPro::hnProject* curProject = dataManager->getCurrentProject();
 
 	//弹出界面
-	if (!dataManager->isOpenProject())
+	if (!dataManager->isOpenProject() || !curProject || !curProject->get2DProject())
 	{
 		return ;
 	}
@@ -287,79 +382,102 @@ void  CustomBaiduMapView::loadGpsData()
 			return ;
 		}
 
+		// GPSInfo 保存原始有效定位的时间；长时间缺测时禁止连接或插值公里桩。
+		QList<QPair<int, int> > missingRanges;
+		QFile sourceGps(QFileInfo(gpsFilePath).dir().filePath(QStringLiteral("GPSInfo.txt")));
+		if (sourceGps.open(QIODevice::ReadOnly | QIODevice::Text))
+		{
+			QTextStream sourceStream(&sourceGps);
+			int previousTime = -1;
+			int dayOffset = 0;
+			while (!sourceStream.atEnd())
+			{
+				const QString timeText = sourceStream.readLine().section(' ', 0, 0).trimmed();
+				const QTime time = QTime::fromString(timeText, QStringLiteral("HHmmsszzz"));
+				if (!time.isValid()) continue;
+				int currentTime = time.msecsSinceStartOfDay() + dayOffset;
+				if (previousTime >= 0 && currentTime < previousTime - 43200000)
+				{
+					dayOffset += 86400000;
+					currentTime += 86400000;
+				}
+				if (previousTime >= 0 && currentTime - previousTime > 5000)
+				{
+					missingRanges.append(qMakePair(previousTime, currentTime));
+				}
+				previousTime = currentTime;
+			}
+		}
 		QTextStream ts(&file);
-		int counter = 0;
-		int oldMile = 0;
-		int mile = 0;
-		int direction = curProject->getCurProSetInfo().nLineType; // 假设方向为正（可根据需要修改为动态配置）
-		int totalLines = 0;
-
-		// 先计算总行数以确定终点
-		QStringList lines;
-		while (!ts.atEnd()) {
-			lines.append(ts.readLine());
-		}
-		totalLines = lines.size();
-
-		// 重置流以重新读取
-		file.seek(0);
-		ts.seek(0);
-
-		while (!ts.atEnd() && counter < totalLines) {
-			QString line = lines[counter];
-			QStringList sp = line.split(" ");
-			if (sp.size() < 6) { // 确保有6个字段
-				counter++;
-				continue;
+		double previousMile = 0.0;
+		int previousTime = -1;
+		int lastReadTime = -1;
+		int dayOffset = 0;
+		QPointF previousPoint;
+		while (!ts.atEnd())
+		{
+			const QStringList fields = ts.readLine().trimmed().split(
+				QRegularExpression(QStringLiteral("\\s+")), QString::SkipEmptyParts);
+			if (fields.size() < 6) continue;
+			bool longitudeOk = false, latitudeOk = false, mileOk = false;
+			const double longitude = fields.at(1).toDouble(&longitudeOk);
+			const double latitude = fields.at(2).toDouble(&latitudeOk);
+			const double mile = fields.at(5).toDouble(&mileOk);
+			const QTime time = QTime::fromString(fields.at(0), QStringLiteral("HHmmsszzz"));
+			if (!longitudeOk || !latitudeOk || !mileOk || !time.isValid() ||
+				!qIsFinite(longitude) || !qIsFinite(latitude) || !qIsFinite(mile) ||
+				qAbs(longitude) > 180.0 || qAbs(latitude) > 90.0 ||
+				(longitude == 0.0 && latitude == 0.0)) continue;
+			int currentTime = time.msecsSinceStartOfDay() + dayOffset;
+			if (lastReadTime >= 0 && currentTime < lastReadTime - 43200000)
+			{
+				dayOffset += 86400000;
+				currentTime += 86400000;
 			}
-
-			double lat = sp.at(1).toDouble();
-			double lon = sp.at(2).toDouble();
-			mile = sp.at(5).toInt();
-
-			QPointF curPoint(lat, lon);
-			GpsInfo curGps("", curPoint);
-			m_gpsData.push_back(curGps);
-			// 起点
-			if (counter == 0) {
-				QPointF point(lat, lon);
-				QString msg = QStringLiteral("起点 K%1+%2").arg(mile / 1000).arg(mile % 1000, 3, 10, QChar('0'));
-				GpsInfo gps(msg, point);
-				m_mileData.push_back(gps);
+			lastReadTime = currentTime;
+			bool missing = false;
+			bool startsSegment = m_gpsData.isEmpty();
+			for (const auto& range : missingRanges)
+			{
+				if (currentTime > range.first && currentTime < range.second) missing = true;
+				if (previousTime >= 0 && previousTime <= range.first && currentTime >= range.second)
+					startsSegment = true;
 			}
-			// 终点
-			else if (counter == totalLines - 1) {
-				QPointF point(lat, lon);
-				QString msg = QStringLiteral("终点 K%1+%2").arg(mile / 1000).arg(mile % 1000, 3, 10, QChar('0'));
-				GpsInfo gps(msg, point);
-				m_mileData.push_back(gps);
+			if (missing) continue;
+			const QPointF point(longitude, latitude);
+			GpsInfo gps(QString(), point);
+			gps.startsSegment = startsSegment;
+			m_gpsData.append(gps);
+			if (m_gpsData.size() == 1)
+			{
+				const int startMile = qRound(mile);
+				m_mileData.append(GpsInfo(QStringLiteral("起点 K%1+%2")
+					.arg(startMile / 1000).arg(startMile % 1000, 3, 10, QChar('0')), point));
 			}
-			// 中间每公里点
-			else {
-				if (direction > 0) { // 里程递增
-					int tt1000 = (oldMile + 500) / 1000 * 1000;
-					if (oldMile < tt1000 && mile >= tt1000) {
-						QPointF point(lat, lon);
-						QString msg = QStringLiteral("K%1").arg(tt1000 / 1000);
-						GpsInfo gps(msg, point);
-						m_mileData.push_back(gps);
-					}
-				}
-				else { // 里程递减
-					int tt1000 = (oldMile + 500) / 1000 * 1000;
-					if (oldMile > tt1000 && mile <= tt1000) {
-						QPointF point(lat, lon);
-						QString msg = QStringLiteral("K%1").arg(tt1000 / 1000);
-						GpsInfo gps(msg, point);
-						m_mileData.push_back(gps);
-					}
+			else if (!startsSegment && mile != previousMile && qAbs(mile - previousMile) <= 100.0)
+			{
+				// 按实际桩号变化找整公里，兼容上/下行；异常的大跨度不生成虚假的公里位置。
+				const bool increasing = mile > previousMile;
+				int kilometer = increasing ? int(qFloor(previousMile / 1000.0)) + 1
+					: int(qCeil(previousMile / 1000.0)) - 1;
+				for (; increasing ? kilometer * 1000.0 <= mile : kilometer * 1000.0 >= mile;
+					kilometer += increasing ? 1 : -1)
+				{
+					const double ratio = (kilometer * 1000.0 - previousMile) / (mile - previousMile);
+					m_mileData.append(GpsInfo(QStringLiteral("K%1").arg(kilometer),
+						previousPoint + (point - previousPoint) * ratio));
 				}
 			}
-
-			oldMile = mile;
-			counter++;
+			previousMile = mile;
+			previousTime = currentTime;
+			previousPoint = point;
 		}
-
+		if (!m_gpsData.isEmpty())
+		{
+			const int endMile = qRound(previousMile);
+			m_mileData.append(GpsInfo(QStringLiteral("终点 K%1+%2")
+				.arg(endMile / 1000).arg(endMile % 1000, 3, 10, QChar('0')), previousPoint));
+		}
 		file.close();
 	}
 }

@@ -164,6 +164,7 @@
     <QtMoc Include="depthDialog.h" />
     <ClInclude Include="DepthDisease.h" />
     <QtMoc Include="hn2d3dPixBaseWidget.h" />
+    <ClInclude Include="hnNavigationRefreshGate.h" />
     <ClInclude Include="hnAdjustImage.h" />
     <QtMoc Include="hnDiseaseService.h" />
     <ClInclude Include="hnSdkDiseaseGraphicsLayer.h" />

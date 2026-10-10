@@ -14,21 +14,25 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QSet>
+#include <QSignalBlocker>
+#include <QSettings>
+#include <QDir>
+#include "../hnQtCommon/MyCommonMethods.h"
 
 hnAddStreetDiseaseDialog::hnAddStreetDiseaseDialog(QVector<hnDiseaseSetInfo> LJInfo,
     QVector<hnDiseaseSetInfo> YXInfo, QWidget* parent)
-    : QDialog(parent), m_tree(new QTreeWidget(this)), m_search(new QLineEdit(this)),
+    : QDialog(parent), m_tabs(new QTabWidget(this)), m_tree(new QTreeWidget(this)), m_search(new QLineEdit(this)),
       m_customName(new QComboBox(this)), m_customCount(new QSpinBox(this)),
-      m_customRemark(new QLineEdit(this)), m_location(new QLabel(this)), m_side(0)
+      m_customRemark(new QLineEdit(this)), m_location(new QLabel(this)), m_side(0),
+      m_boxSelectionEnabled(false)
 {
     setWindowTitle(QStringLiteral("添加景观病害"));
     resize(700, 580);
     setMinimumSize(560, 400);
     QVBoxLayout* layout = new QVBoxLayout(this);
     layout->addWidget(m_location);
-    QTabWidget* tabs = new QTabWidget(this);
-    layout->addWidget(tabs);
-    QWidget* standardPage = new QWidget(tabs);
+    layout->addWidget(m_tabs);
+    QWidget* standardPage = new QWidget(m_tabs);
     QVBoxLayout* standardLayout = new QVBoxLayout(standardPage);
     m_search->setPlaceholderText(QStringLiteral("搜索标准病害名称…"));
     m_search->setClearButtonEnabled(true);
@@ -44,8 +48,8 @@ hnAddStreetDiseaseDialog::hnAddStreetDiseaseDialog(QVector<hnDiseaseSetInfo> LJI
     addStandardGroup(QStringLiteral("沿线设施"), YXInfo);
     addStandardGroup(QStringLiteral("路基损坏"), LJInfo);
     m_tree->expandAll();
-    tabs->addTab(standardPage, QStringLiteral("标准病害"));
-    QWidget* customPage = new QWidget(tabs);
+    m_tabs->addTab(standardPage, QStringLiteral("标准病害"));
+    QWidget* customPage = new QWidget(m_tabs);
     QFormLayout* customLayout = new QFormLayout(customPage);
     m_customName->setObjectName(QStringLiteral("customStreetName"));
     m_customCount->setObjectName(QStringLiteral("customStreetCount"));
@@ -62,7 +66,7 @@ hnAddStreetDiseaseDialog::hnAddStreetDiseaseDialog(QVector<hnDiseaseSetInfo> LJI
     QLabel* hint = new QLabel(QStringLiteral("自定义记录随工程保存，可导出明细，不参与标准病害扣分。"), customPage);
     hint->setWordWrap(true);
     customLayout->addRow(hint);
-    tabs->addTab(customPage, QStringLiteral("自定义病害"));
+    m_tabs->addTab(customPage, QStringLiteral("自定义病害"));
     auto service = hnApp::hnDataManager::getDataManager()->getDiseaseService();
     QSet<QString> names;
     for (const auto& disease : service->getAllStreetDiseases())
@@ -70,6 +74,29 @@ hnAddStreetDiseaseDialog::hnAddStreetDiseaseDialog(QVector<hnDiseaseSetInfo> LJI
     QStringList sortedNames = names.toList(); sortedNames.sort();
     m_customName->addItems(sortedNames);
     m_customName->setCurrentIndex(-1);
+    const QString statePath = QDir(MyCommonMethods::GetUserPath()).filePath(QStringLiteral("StreetDiseaseDialog.ini"));
+    QSettings state(statePath, QSettings::IniFormat);
+    state.setIniCodec("UTF-8");
+    const int lastTab = state.value(QStringLiteral("Selection/LastTab"), 0).toInt();
+    if (lastTab >= 0 && lastTab < m_tabs->count()) m_tabs->setCurrentIndex(lastTab);
+    if (m_tabs->currentIndex() == 1)
+    {
+        const QString lastName = state.value(QStringLiteral("Selection/LastCustomName")).toString();
+        const int lastIndex = m_customName->findText(lastName);
+        if (!lastName.isEmpty() && lastIndex >= 0) m_customName->setCurrentIndex(lastIndex);
+    }
+    connect(m_tabs, &QTabWidget::currentChanged, this, [statePath](int index) {
+        QSettings settings(statePath, QSettings::IniFormat);
+        settings.setIniCodec("UTF-8");
+        settings.setValue(QStringLiteral("Selection/LastTab"), index);
+    });
+    connect(m_customName, static_cast<void (QComboBox::*)(int)>(&QComboBox::activated),
+        this, [this, statePath](int index) {
+            if (index < 0 || m_tabs->currentIndex() != 1) return;
+            QSettings settings(statePath, QSettings::IniFormat);
+            settings.setIniCodec("UTF-8");
+            settings.setValue(QStringLiteral("Selection/LastCustomName"), m_customName->itemText(index));
+        });
     QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
     layout->addWidget(buttons);
     buttons->button(QDialogButtonBox::Save)->setText(QStringLiteral("保存"));
@@ -77,6 +104,32 @@ hnAddStreetDiseaseDialog::hnAddStreetDiseaseDialog(QVector<hnDiseaseSetInfo> LJI
     connect(buttons, &QDialogButtonBox::accepted, this, &hnAddStreetDiseaseDialog::saveSelection);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(m_search, &QLineEdit::textChanged, this, &hnAddStreetDiseaseDialog::filterDiseases);
+    connect(m_tree, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* selected, int column) {
+        if (!m_boxSelectionEnabled || column != 0 || selected->childCount() != 0 ||
+            selected->checkState(0) != Qt::Checked) return;
+        const QSignalBlocker blocker(m_tree);
+        for (int i = 0; i < m_tree->topLevelItemCount(); ++i)
+        {
+            QTreeWidgetItem* group = m_tree->topLevelItem(i);
+            for (int j = 0; j < group->childCount(); ++j)
+            {
+                QTreeWidgetItem* item = group->child(j);
+                if (item != selected) item->setCheckState(0, Qt::Unchecked);
+            }
+        }
+        m_customName->setCurrentIndex(-1);
+        m_customName->setEditText(QString());
+    });
+    connect(m_customName, &QComboBox::currentTextChanged, this, [this](const QString& value) {
+        if (!m_boxSelectionEnabled || value.trimmed().isEmpty()) return;
+        const QSignalBlocker blocker(m_tree);
+        for (int i = 0; i < m_tree->topLevelItemCount(); ++i)
+        {
+            QTreeWidgetItem* group = m_tree->topLevelItem(i);
+            for (int j = 0; j < group->childCount(); ++j)
+                group->child(j)->setCheckState(0, Qt::Unchecked);
+        }
+    });
 }
 hnAddStreetDiseaseDialog::~hnAddStreetDiseaseDialog() {}
 void hnAddStreetDiseaseDialog::setCurrentHnMile(const hnMile& mile)
@@ -85,6 +138,11 @@ void hnAddStreetDiseaseDialog::setCurrentHnMile(const hnMile& mile)
     m_location->setText(QStringLiteral("当前桩号：%1 米　相对里程：%2 米").arg(mile.dTrueMile, 0, 'f', 2).arg(mile.dEnclMile, 0, 'f', 2));
 }
 void hnAddStreetDiseaseDialog::setImageSide(int side) { m_side = side == 1 ? 1 : 0; }
+void hnAddStreetDiseaseDialog::setBoxSelection(const QRect& imageRect)
+{
+    m_boxSelectionEnabled = imageRect.isValid();
+    m_imageRect = imageRect.normalized();
+}
 QVector<hnRoadDiseaseInfo> hnAddStreetDiseaseDialog::getSelectDiseases() { return m_selectDiseases; }
 void hnAddStreetDiseaseDialog::addStandardGroup(const QString& name, const QVector<hnDiseaseSetInfo>& infos)
 {
@@ -165,6 +223,22 @@ void hnAddStreetDiseaseDialog::saveSelection()
     {
         QMessageBox::information(this, QStringLiteral("请选择病害"), QStringLiteral("请勾选标准病害，或填写自定义病害名称。")); return;
     }
+    if (m_boxSelectionEnabled)
+    {
+        if (m_selectDiseases.size() != 1)
+        {
+            QMessageBox::warning(this, QStringLiteral("框选病害"), QStringLiteral("框选时只能选择一种病害。"));
+            return;
+        }
+        hnRoadDiseaseInfo& disease = m_selectDiseases.first();
+        hnCommon::hn2dRectI rect;
+        rect.p0 = hnCommon::hn2dPointWithMileI(m_imageRect.left(), m_imageRect.top(), m_currentMile.dEnclMile, 0.0);
+        rect.p1 = hnCommon::hn2dPointWithMileI(m_imageRect.right(), m_imageRect.top(), m_currentMile.dEnclMile, 0.0);
+        rect.p2 = hnCommon::hn2dPointWithMileI(m_imageRect.right(), m_imageRect.bottom(), m_currentMile.dEnclMile, 0.0);
+        rect.p3 = hnCommon::hn2dPointWithMileI(m_imageRect.left(), m_imageRect.bottom(), m_currentMile.dEnclMile, 0.0);
+        disease.vec2dRect.push_back(rect);
+        disease.nRectCnt = 1;
+    }
     auto project = hnApp::hnDataManager::getDataManager()->getCurrentProject();
     auto db = project->getDB();
     bool ok = db->executeDB("BEGIN IMMEDIATE");
@@ -189,5 +263,12 @@ void hnAddStreetDiseaseDialog::saveSelection()
         QMessageBox::warning(this, QStringLiteral("保存失败"), QStringLiteral("病害未保存，请检查成果数据库是否可写。")); return;
     }
     hnApp::hnDataManager::getDataManager()->getDiseaseService()->invalidateCache();
+    if (m_tabs->currentIndex() == 1 && !name.isEmpty())
+    {
+        const QString statePath = QDir(MyCommonMethods::GetUserPath()).filePath(QStringLiteral("StreetDiseaseDialog.ini"));
+        QSettings state(statePath, QSettings::IniFormat);
+        state.setIniCodec("UTF-8");
+        state.setValue(QStringLiteral("Selection/LastCustomName"), name);
+    }
     accept();
 }

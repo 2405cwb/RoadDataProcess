@@ -1,0 +1,473 @@
+{
+    "低等级农村公路": {
+        "单项指标出表": [
+            {
+                "DisplayName": "路面平整度评价等级记录表",
+                "IsChecked": false,
+                "IsShow": true,
+                "ModelName": "路面平整度评价等级记录表.xlsx",
+                "ModelPath": "报表模板\\低等级农村公路\\设计模式\\单项指标出表\\路面平整度评价等级记录表.xlsx",
+                "RoadModelName": "路面平整度评价等级记录表",
+                "Segments": [
+                    "10",
+                    "100",
+                    "1000",
+                    "10,1000",
+                    "100,1000",
+                    "10,100,1000"
+                ],
+                "SelectSegment": 2
+            },
+            {
+                "DisplayName": "路面破损评价等级记录表",
+                "IsChecked": true,
+                "IsShow": true,
+                "ModelName": "路面破损评价等级记录表.xlsx",
+                "ModelPath": "报表模板\\低等级农村公路\\设计模式\\单项指标出表\\路面破损评价等级记录表.xlsx",
+                "RoadModelName": "路面破损评价等级记录表",
+                "Segments": [
+                    "10",
+                    "100",
+                    "1000",
+                    "10,1000",
+                    "100,1000",
+                    "10,100,1000"
+                ],
+                "SelectSegment": 2
+            },
+            {
+                "DisplayName": "路面病害面积统计表",
+                "IsChecked": false,
+                "IsShow": true,
+                "ModelName": "路面病害面积统计表.xlsx",
+                "ModelPath": "报表模板\\低等级农村公路\\设计模式\\单项指标出表\\路面病害面积统计表.xlsx",
+                "RoadModelName": "路面病害面积统计表",
+                "Segments": [
+                    "10",
+                    "100",
+                    "1000",
+                    "10,1000",
+                    "100,1000",
+                    "10,100,1000"
+                ],
+                "SelectSegment": 2
+            },
+            {
+                "DisplayName": "CPMS路面病害调查表",
+                "IsChecked": false,
+                "IsShow": false,
+                "ModelName": "CPMS路面病害调查表.xlsx",
+                "ModelPath": "报表模板\\低等级农村公路\\设计模式\\单项指标出表\\CPMS路面病害调查表.xlsx",
+                "RoadModelName": "CPMS路面病害调查表",
+                "Segments": [
+                    "10",
+                    "100",
+                    "1000",
+                    "10,1000",
+                    "100,1000",
+                    "10,100,1000"
+                ],
+                "SelectSegment": 0
+            },
+            {
+                "DisplayName": "路面综合评价等级记录表",
+                "IsChecked": false,
+                "IsShow": true,
+                "ModelName": "路面综合评价等级记录表.xlsx",
+                "ModelPath": "报表模板\\低等级农村公路\\设计模式\\单项指标出表\\路面综合评价等级记录表.xlsx",
+                "RoadModelName": "路面综合评价等级记录表",
+                "Segments": [
+                    "10",
+                    "100",
+                    "1000",
+                    "10,1000",
+                    "100,1000",
+                    "10,100,1000"
+                ],
+                "SelectSegment": 2
+            },
+            {
+                "DisplayName": "技术状况评定明细表",
+                "IsChecked": false,
+                "IsShow": true,
+                "ModelName": "技术状况评定明细表.xlsx",
+                "ModelPath": "报表模板\\低等级农村公路\\设计模式\\单项指标出表\\技术状况评定明细表.xlsx",
+                "RoadModelName": "技术状况评定明细表",
+                "Segments": [
+                    "10",
+                    "100",
+                    "1000",
+                    "10,1000",
+                    "100,1000",
+                    "10,100,1000"
+                ],
+                "SelectSegment": 2
+            },
+			{
+                "DisplayName": "空间定位数据表",
+                "IsChecked": false,
+                "IsShow": true,
+                "ModelName": "空间定位数据.xlsx",
+                "ModelPath": "报表模板\\低等级农村公路\\自动化模式\\单项指标出表\\空间定位数据.xlsx",
+                "RoadModelName": "空间定位数据表",
+                "Segments": [
+                    "10",
+                    "100",
+                    "1000",
+                    "10,1000",
+                    "100,1000",
+                    "10,100,1000"
+                ],
+                "SelectSegment": 0
+            }
+        ]
+    },
+    "城镇道路": {
+        "单项指标出表": [
+            {
+                "DisplayName": "车辙深度评价等级记录表",
+                "IsChecked": false,
+                "IsShow": true,
+                "ModelName": "车辙深度评价等级记录表.xlsx",
+                "ModelPath": "报表模板\\城镇道路\\设计模式\\单项指标出表\\车辙深度评价等级记录表.xlsx",
+                "RoadModelName": "车辙深度评价等级记录表",
+                "Segments": [
+                    "10",
+                    "100",
+                    "1000",
+                    "10,1000",
+                    "100,1000",
+                    "10,100,1000"
+                ],
+                "SelectSegment": 0
+            },
+            {
+                "DisplayName": "路面构造深度评价等级记录表",
+                "IsChecked": false,
+                "IsShow": true,
+                "ModelName": "路面构造深度评价等级记录表.xlsx",
+                "ModelPath": "报表模板\\城镇道路\\设计模式\\单项指标出表\\路面构造深度评价等级记录表.xlsx",
+                "RoadModelName": "路面构造深度评价等级记录表",
+                "Segments": [
+                    "10",
+                    "100",
+                    "1000",
+                    "10,1000",
+                    "100,1000",
+                    "10,100,1000"
+                ],
+                "SelectSegment": 0
+            },
+            {
+                "DisplayName": "路面平整度评价等级记录表",
+                "IsChecked": false,
+                "IsShow": true,
+                "ModelName": "路面平整度评价等级记录表.xlsx",
+                "ModelPath": "报表模板\\城镇道路\\设计模式\\单项指标出表\\路面平整度评价等级记录表.xlsx",
+                "RoadModelName": "路面平整度评价等级记录表",
+                "Segments": [
+                    "10",
+                    "100",
+                    "1000",
+                    "10,1000",
+                    "100,1000",
+                    "10,100,1000"
+                ],
+                "SelectSegment": 0
+            },
+            {
+                "DisplayName": "路面破损评价等级记录表",
+                "IsChecked": false,
+                "IsShow": true,
+                "ModelName": "路面破损评价等级记录表.xlsx",
+                "ModelPath": "报表模板\\城镇道路\\设计模式\\单项指标出表\\路面破损评价等级记录表.xlsx",
+                "RoadModelName": "路面破损评价等级记录表",
+                "Segments": [
+                    "10",
+                    "100",
+                    "1000",
+                    "10,1000",
+                    "100,1000",
+                    "10,100,1000"
+                ],
+                "SelectSegment": 0
+            },
+            {
+                "DisplayName": "路面病害面积统计表",
+                "IsChecked": false,
+                "IsShow": true,
+                "ModelName": "路面病害面积统计表.xlsx",
+                "ModelPath": "报表模板\\城镇道路\\设计模式\\单项指标出表\\路面病害面积统计表.xlsx",
+                "RoadModelName": "路面病害面积统计表",
+                "Segments": [
+                    "10",
+                    "100",
+                    "1000",
+                    "10,1000",
+                    "100,1000",
+                    "10,100,1000"
+                ],
+                "SelectSegment": 0
+            },
+            {
+                "DisplayName": "路面磨耗评价等级记录表",
+                "IsChecked": false,
+                "IsShow": true,
+                "ModelName": "路面磨耗评价等级记录表.xlsx",
+                "ModelPath": "报表模板\\城镇道路\\设计模式\\单项指标出表\\路面磨耗评价等级记录表.xlsx",
+                "RoadModelName": "路面磨耗评价等级记录表",
+                "Segments": [
+                    "10",
+                    "100",
+                    "1000",
+                    "10,1000",
+                    "100,1000",
+                    "10,100,1000"
+                ],
+                "SelectSegment": 0
+            },
+			{
+                "DisplayName": "空间定位数据表",
+                "IsChecked": false,
+                "IsShow": true,
+                "ModelName": "空间定位数据.xlsx",
+                "ModelPath": "报表模板\\低等级农村公路\\自动化模式\\单项指标出表\\空间定位数据.xlsx",
+                "RoadModelName": "空间定位数据表",
+                "Segments": [
+                    "10",
+                    "100",
+                    "1000",
+                    "10,1000",
+                    "100,1000",
+                    "10,100,1000"
+                ],
+                "SelectSegment": 0
+            }
+        ]
+    },
+    "等级公路 JTG H20-2018": {
+        "单项指标出表": [
+            {
+                "DisplayName": "车辙深度评价等级记录表",
+                "IsChecked": false,
+                "IsShow": true,
+                "ModelName": "车辙深度评价等级记录表.xlsx",
+                "ModelPath": "报表模板\\等级公路 JTG H20-2018\\设计模式\\单项指标出表\\车辙深度评价等级记录表.xlsx",
+                "RoadModelName": "车辙深度评价等级记录表",
+                "Segments": [
+                    "10",
+                    "100",
+                    "1000",
+                    "10,1000",
+                    "100,1000",
+                    "10,100,1000"
+                ],
+                "SelectSegment": 2
+            },
+            {
+                "DisplayName": "路面磨耗评价等级记录表",
+                "IsChecked": false,
+                "IsShow": true,
+                "ModelName": "路面磨耗评价等级记录表.xlsx",
+                "ModelPath": "报表模板\\等级公路 JTG H20-2018\\设计模式\\单项指标出表\\路面磨耗评价等级记录表.xlsx",
+                "RoadModelName": "路面磨耗评价等级记录表",
+                "Segments": [
+                    "10",
+                    "100",
+                    "1000",
+                    "10,1000",
+                    "100,1000",
+                    "10,100,1000"
+                ],
+                "SelectSegment": 5
+            },
+            {
+                "DisplayName": "路面平整度评价等级记录表",
+                "IsChecked": false,
+                "IsShow": true,
+                "ModelName": "路面平整度评价等级记录表.xlsx",
+                "ModelPath": "报表模板\\等级公路 JTG H20-2018\\设计模式\\单项指标出表\\路面平整度评价等级记录表.xlsx",
+                "RoadModelName": "路面平整度评价等级记录表",
+                "Segments": [
+                    "10",
+                    "100",
+                    "1000",
+                    "10,1000",
+                    "100,1000",
+                    "10,100,1000"
+                ],
+                "SelectSegment": 0
+            },
+            {
+                "DisplayName": "路面破损评价等级记录表",
+                "IsChecked": false,
+                "IsShow": true,
+                "ModelName": "路面破损评价等级记录表.xlsx",
+                "ModelPath": "报表模板\\等级公路 JTG H20-2018\\设计模式\\单项指标出表\\路面破损评价等级记录表.xlsx",
+                "RoadModelName": "路面破损评价等级记录表",
+                "Segments": [
+                    "10",
+                    "100",
+                    "1000",
+                    "10,1000",
+                    "100,1000",
+                    "10,100,1000"
+                ],
+                "SelectSegment": 0
+            },
+            {
+                "DisplayName": "路面病害面积统计表",
+                "IsChecked": false,
+                "IsShow": true,
+                "ModelName": "路面病害面积统计表.xlsx",
+                "ModelPath": "报表模板\\等级公路 JTG H20-2018\\设计模式\\单项指标出表\\路面病害面积统计表.xlsx",
+                "RoadModelName": "路面病害面积统计表",
+                "Segments": [
+                    "10",
+                    "100",
+                    "1000",
+                    "10,1000",
+                    "100,1000",
+                    "10,100,1000"
+                ],
+                "SelectSegment": 2
+            },
+            {
+                "DisplayName": "路面跳车评价等级记录表",
+                "IsChecked": false,
+                "IsShow": true,
+                "ModelName": "路面跳车评价等级记录表.xlsx",
+                "ModelPath": "报表模板\\等级公路 JTG H20-2018\\设计模式\\单项指标出表\\路面跳车评价等级记录表.xlsx",
+                "RoadModelName": "路面跳车评价等级记录表",
+                "Segments": [
+                    "10",
+                    "100",
+                    "1000",
+                    "10,1000",
+                    "100,1000",
+                    "10,100,1000"
+                ],
+                "SelectSegment": 0
+            },
+            {
+                "DisplayName": "CPMS路面病害调查表",
+                "IsChecked": false,
+                "IsShow": false,
+                "ModelName": "CPMS路面病害调查表.xlsx",
+                "ModelPath": "报表模板\\等级公路 JTG H20-2018\\设计模式\\单项指标出表\\CPMS路面病害调查表.xlsx",
+                "RoadModelName": "CPMS路面病害调查表",
+                "Segments": [
+                    "10",
+                    "100",
+                    "1000",
+                    "10,1000",
+                    "100,1000",
+                    "10,100,1000"
+                ],
+                "SelectSegment": 0
+            },
+            {
+                "DisplayName": "路面综合评价等级记录表",
+                "IsChecked": true,
+                "IsShow": true,
+                "ModelName": "路面综合评价等级记录表.xlsx",
+                "ModelPath": "报表模板\\等级公路 JTG H20-2018\\设计模式\\单项指标出表\\路面综合评价等级记录表.xlsx",
+                "RoadModelName": "路面综合评价等级记录表",
+                "Segments": [
+                    "10",
+                    "100",
+                    "1000",
+                    "10,1000",
+                    "100,1000",
+                    "10,100,1000"
+                ],
+                "SelectSegment": 5
+            },
+            {
+                "DisplayName": "技术状况评定明细表",
+                "IsChecked": false,
+                "IsShow": true,
+                "ModelName": "技术状况评定明细表.xlsx",
+                "ModelPath": "报表模板\\等级公路 JTG H20-2018\\设计模式\\单项指标出表\\技术状况评定明细表.xlsx",
+                "RoadModelName": "技术状况评定明细表",
+                "Segments": [
+                    "10",
+                    "100",
+                    "1000",
+                    "10,1000",
+                    "100,1000",
+                    "10,100,1000"
+                ],
+                "SelectSegment": 0
+            },
+            {
+                "DisplayName": "路面构造深度SMTD评价等级记录表",
+                "IsChecked": true,
+                "IsShow": true,
+                "ModelName": "路面构造深度SMTD评价等级记录表.xlsx",
+                "ModelPath": "报表模板\\等级公路 JTG H20-2018\\设计模式\\单项指标出表\\路面构造深度SMTD评价等级记录表.xlsx",
+                "RoadModelName": "路面构造深度SMTD评价等级记录表",
+                "Segments": [
+                    "10",
+                    "100",
+                    "1000",
+                    "10,1000",
+                    "100,1000",
+                    "10,100,1000"
+                ],
+                "SelectSegment": 5
+            },
+            {
+                "DisplayName": "路面构造深度MPD评价等级记录表",
+                "IsChecked": true,
+                "IsShow": true,
+                "ModelName": "路面构造深度MPD评价等级记录表.xlsx",
+                "ModelPath": "报表模板\\等级公路 JTG H20-2018\\设计模式\\单项指标出表\\路面构造深度MPD评价等级记录表.xlsx",
+                "RoadModelName": "路面构造深度MPD评价等级记录表",
+                "Segments": [
+                    "10",
+                    "100",
+                    "1000",
+                    "10,1000",
+                    "100,1000",
+                    "10,100,1000"
+                ],
+                "SelectSegment": 5
+            },
+            {
+                "DisplayName": "路面几何状况检测数据统计表",
+                "IsChecked": false,
+                "IsShow": true,
+                "ModelName": "路面几何状况检测数据统计表.xlsx",
+                "ModelPath": "报表模板\\等级公路 JTG H20-2018\\设计模式\\单项指标出表\\路面几何状况检测数据统计表.xlsx",
+                "RoadModelName": "路面几何状况检测数据统计表",
+                "Segments": [
+                    "10",
+                    "100",
+                    "1000",
+                    "10,1000",
+                    "100,1000",
+                    "10,100,1000"
+                ],
+                "SelectSegment": 0
+            },
+			{
+                "DisplayName": "空间定位数据表",
+                "IsChecked": false,
+                "IsShow": true,
+                "ModelName": "空间定位数据.xlsx",
+                "ModelPath": "报表模板\\低等级农村公路\\自动化模式\\单项指标出表\\空间定位数据.xlsx",
+                "RoadModelName": "空间定位数据表",
+                "Segments": [
+                    "10",
+                    "100",
+                    "1000",
+                    "10,1000",
+                    "100,1000",
+                    "10,100,1000"
+                ],
+                "SelectSegment": 0
+            }
+        ]
+    }
+}
