@@ -751,6 +751,10 @@ release\main.moc: ..\..\..\..\TunnelViewerSDK\src\TiledGraphicsView.h \
 		C:\Qt\Qt5.8.0\5.8\msvc2015_64\include\QtConcurrent\qtconcurrentstoredfunctioncall.h \
 		C:\Qt\Qt5.8.0\5.8\msvc2015_64\include\QtCore\QUuid \
 		C:\Qt\Qt5.8.0\5.8\msvc2015_64\include\QtCore\QDebug \
+		C:\Qt\Qt5.8.0\5.8\msvc2015_64\include\QtCore\QFile \
+		C:\Qt\Qt5.8.0\5.8\msvc2015_64\include\QtCore\QFileInfo \
+		C:\Qt\Qt5.8.0\5.8\msvc2015_64\include\QtCore\QLockFile \
+		C:\Qt\Qt5.8.0\5.8\msvc2015_64\include\QtCore\QRegularExpression \
 		..\..\..\hnApplication\hnNavigationRefreshGate.h \
 		C:\Qt\Qt5.8.0\5.8\msvc2015_64\include\QtTest\QtTest \
 		C:\Qt\Qt5.8.0\5.8\msvc2015_64\include\QtTest\QtTestDepends \
@@ -809,7 +813,6 @@ release\main.moc: ..\..\..\..\TunnelViewerSDK\src\TiledGraphicsView.h \
 		C:\Qt\Qt5.8.0\5.8\msvc2015_64\include\QtCore\QSettings \
 		..\..\..\hnConfigService\HnXRSettings.h \
 		..\..\..\hnConfigService\configService.h \
-		C:\Qt\Qt5.8.0\5.8\msvc2015_64\include\QtCore\QFile \
 		..\..\..\hnConfigService\hnconfigservice_global.h \
 		..\..\..\hnConfigService\cfgInterface.h \
 		..\..\..\hnQtCommon\HnProjectEnums.h \
@@ -1467,6 +1470,10 @@ release\main.obj: ..\main.cpp ..\..\..\..\TunnelViewerSDK\src\TiledGraphicsView.
 		C:\Qt\Qt5.8.0\5.8\msvc2015_64\include\QtConcurrent\qtconcurrentstoredfunctioncall.h \
 		C:\Qt\Qt5.8.0\5.8\msvc2015_64\include\QtCore\QUuid \
 		C:\Qt\Qt5.8.0\5.8\msvc2015_64\include\QtCore\QDebug \
+		C:\Qt\Qt5.8.0\5.8\msvc2015_64\include\QtCore\QFile \
+		C:\Qt\Qt5.8.0\5.8\msvc2015_64\include\QtCore\QFileInfo \
+		C:\Qt\Qt5.8.0\5.8\msvc2015_64\include\QtCore\QLockFile \
+		C:\Qt\Qt5.8.0\5.8\msvc2015_64\include\QtCore\QRegularExpression \
 		..\..\..\hnApplication\hnNavigationRefreshGate.h \
 		C:\Qt\Qt5.8.0\5.8\msvc2015_64\include\QtTest\QtTest \
 		C:\Qt\Qt5.8.0\5.8\msvc2015_64\include\QtTest\QtTestDepends \
@@ -1525,7 +1532,6 @@ release\main.obj: ..\main.cpp ..\..\..\..\TunnelViewerSDK\src\TiledGraphicsView.
 		C:\Qt\Qt5.8.0\5.8\msvc2015_64\include\QtCore\QSettings \
 		..\..\..\hnConfigService\HnXRSettings.h \
 		..\..\..\hnConfigService\configService.h \
-		C:\Qt\Qt5.8.0\5.8\msvc2015_64\include\QtCore\QFile \
 		..\..\..\hnConfigService\hnconfigservice_global.h \
 		..\..\..\hnConfigService\cfgInterface.h \
 		..\..\..\hnQtCommon\HnProjectEnums.h \

@@ -14,6 +14,53 @@
 #include <QtConcurrent/QtConcurrentRun>
 #include <QUuid>
 #include <QDebug>
+#include <QFile>
+#include <QFileInfo>
+#include <QLockFile>
+#include <QScopedPointer>
+#include <QRegularExpression>
+
+// 后台清理仅匹配本模块生成的日志，文件锁保护仍在使用的报告。
+class ViewPerformanceLogRetention
+{
+public:
+    enum { MaxFiles = 50, MaxBytes = 20 * 1024 * 1024, MaxAgeDays = 7 };
+
+    void prune(const QString& directory, const QDateTime& now = QDateTime::currentDateTimeUtc()) const
+    {
+        QDir dir(directory);
+        QLockFile cleanupLock(dir.filePath(QStringLiteral(".retention.lock")));
+        if (!cleanupLock.tryLock(0)) return;
+        const QRegularExpression pattern(QStringLiteral(
+            "^view-[0-9]{8}-[0-9]{6}-[0-9]{3}-[A-Za-z0-9_-]+-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\.json$"));
+        const QFileInfoList candidates = dir.entryInfoList(QStringList() << QStringLiteral("view-*.json"),
+            QDir::Files | QDir::NoSymLinks, QDir::Time | QDir::Reversed);
+        QFileInfoList reports;
+        qint64 totalBytes = 0;
+        for (const QFileInfo& file : candidates)
+        {
+            if (!pattern.match(file.fileName()).hasMatch()) continue;
+            reports.append(file);
+            totalBytes += file.size();
+        }
+        int count = reports.size();
+        const QDateTime oldestAllowed = now.addDays(-MaxAgeDays);
+        for (const QFileInfo& file : reports)
+        {
+            if (count <= MaxFiles && totalBytes <= MaxBytes && file.lastModified().toUTC() >= oldestAllowed)
+                continue;
+            QLockFile reportLock(file.absoluteFilePath() + QStringLiteral(".lock"));
+            reportLock.setStaleLockTime(0);
+            if (!reportLock.tryLock(0)) continue;
+            if (QFile::remove(file.absoluteFilePath()))
+            {
+                --count;
+                totalBytes -= file.size();
+            }
+            else qWarning().noquote() << "[VIEW_PERFORMANCE] Cleanup failed:" << file.absoluteFilePath();
+        }
+    }
+};
 
 // 仅在界面线程收集计数；限量保留慢事件，后台原子替换报告。
 class ViewPerformanceRecorder : public QObject
@@ -29,6 +76,11 @@ public:
         m_path = dir.filePath(QStringLiteral("view-%1-%2-%3.json")
             .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz")),
                 view, QUuid::createUuid().toString().remove('{').remove('}')));
+        m_activeLock.reset(new QLockFile(m_path + QStringLiteral(".lock")));
+        m_activeLock->setStaleLockTime(0);
+        if (!m_activeLock->tryLock(0))
+            qWarning().noquote() << "[VIEW_PERFORMANCE] Cannot protect active report:" << m_path;
+        m_write = QtConcurrent::run([directory]() { ViewPerformanceLogRetention().prune(directory); });
         m_clock.start();
         m_pulseClock.start();
         QTimer* pulse = new QTimer(this);
@@ -120,6 +172,7 @@ public:
             QSaveFile file(path);
             if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
                 qWarning().noquote() << "[VIEW_PERFORMANCE] Save failed:" << path << file.errorString();
+            ViewPerformanceLogRetention().prune(QFileInfo(path).absolutePath());
         });
     }
 
@@ -129,6 +182,7 @@ private:
     QString m_context;
     QDateTime m_started;
     QString m_path;
+    QScopedPointer<QLockFile> m_activeLock;
     QElapsedTimer m_clock;
     QElapsedTimer m_pulseClock;
     QMap<QString, Stage> m_stages;

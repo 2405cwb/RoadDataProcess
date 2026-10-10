@@ -267,6 +267,60 @@ private slots:
             .value(QStringLiteral("maximum_ms")).toDouble() >= 40.0);
     }
 
+    void performanceRetentionLimitsCountBytesAndProtectsActiveReports()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QDir dir(directory.path());
+        const QString unrelated = dir.filePath(QStringLiteral("view-user-notes.json"));
+        QFile note(unrelated);
+        QVERIFY(note.open(QIODevice::WriteOnly));
+        note.write("keep");
+        note.close();
+        QString activePath;
+        {
+            ViewPerformanceRecorder active(directory.path(), QStringLiteral("3D"), QStringLiteral("test"));
+            activePath = active.path();
+            active.flush();
+            QTest::qWait(100);
+            active.flush();
+            QTRY_VERIFY(QFile::exists(activePath));
+            for (int i = 0; i < 60; ++i)
+            {
+                const QString name = QStringLiteral("view-20200101-000000-000-2D-%1.json")
+                    .arg(QUuid::createUuid().toString().mid(1, 36));
+                QFile report(dir.filePath(name));
+                QVERIFY(report.open(QIODevice::WriteOnly));
+                QCOMPARE(report.write("{}"), qint64(2));
+            }
+            ViewPerformanceLogRetention().prune(directory.path());
+            QVERIFY(dir.entryList(QStringList() << QStringLiteral("view-*-2D-*.json")
+                << QStringLiteral("view-*-3D-*.json"), QDir::Files).size() <= ViewPerformanceLogRetention::MaxFiles);
+            QVERIFY(QFile::exists(activePath));
+            ViewPerformanceLogRetention().prune(directory.path(), QDateTime::currentDateTimeUtc().addDays(8));
+            QVERIFY(QFile::exists(activePath));
+            QCOMPARE(dir.entryList(QStringList() << QStringLiteral("view-*-2D-*.json"), QDir::Files).size(), 0);
+        }
+        ViewPerformanceLogRetention().prune(directory.path(), QDateTime::currentDateTimeUtc().addDays(8));
+        QVERIFY(!QFile::exists(activePath));
+        QVERIFY(QFile::exists(unrelated));
+        for (int i = 0; i < 3; ++i)
+        {
+            QFile report(dir.filePath(QStringLiteral("view-20200101-000000-000-2D-%1.json")
+                .arg(QUuid::createUuid().toString().mid(1, 36))));
+            QVERIFY(report.open(QIODevice::WriteOnly));
+            const QByteArray bytes(8 * 1024 * 1024, 'x');
+            QCOMPARE(report.write(bytes), qint64(bytes.size()));
+        }
+        ViewPerformanceLogRetention().prune(directory.path());
+        qint64 totalBytes = 0;
+        const QFileInfoList reports = dir.entryInfoList(QStringList() << QStringLiteral("view-*-2D-*.json"), QDir::Files);
+        for (const QFileInfo& file : reports) totalBytes += file.size();
+        QVERIFY(totalBytes <= ViewPerformanceLogRetention::MaxBytes);
+        QCOMPARE(reports.size(), 2);
+        QVERIFY(QFile::exists(unrelated));
+    }
+
     void timedFileDecodeMatchesOriginalDecode()
     {
         QTemporaryDir directory;
