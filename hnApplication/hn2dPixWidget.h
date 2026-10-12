@@ -27,6 +27,8 @@ class HNAPPLICATION_EXPORT hn2dPixWidget final: public hn2d3dPixBaseWidget
 
 public:
 	hn2dPixWidget(QWidget *parent = Q_NULLPTR);
+	// 将二维显示点转换为三维原图坐标，不应用三维显示镜像。
+	bool mapSdkPointTo3d(const QString& pixName, const QPoint& point, hn3dPointWithMileI& out);
 	~hn2dPixWidget();
 
 public:

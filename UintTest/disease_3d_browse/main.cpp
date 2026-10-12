@@ -8,6 +8,7 @@
 #include <QTemporaryDir>
 #include <QFileInfo>
 #include <QtConcurrent>
+#include <QThreadPool>
 #include "../../hnApplication/LittleFrameRenderPathBuilder.h"
 
 using namespace hnApp;
@@ -39,6 +40,7 @@ struct hnRoadDiseaseInfo
     int nDrawType = 1;
 };
 struct hnProjectSetInfo { int picPixelX = 1024, picPixelY = 4096; double dRadioY = 8.0 / 4096; };
+struct hnMile { double dEnclMile = 0; };
 struct Project3d
 {
     bool horizontal = false, vertical = false;
@@ -47,6 +49,7 @@ struct Project3d
     double getImageHeightScale() const { return 8.0 / 4096; }
     bool getIsHMirrored() const { return horizontal; }
     bool getIsVMirrored() const { return vertical; }
+    double getMileByImage(const QString& name) const { return name.toDouble(); }
 };
 struct Project
 {
@@ -54,8 +57,10 @@ struct Project
     Project3d image2d;
     Project3d* get3DProject() { return &image; }
     Project3d* get2DProject() { return &image2d; }
-    hnProjectSetInfo getCurProSetInfo() { return hnProjectSetInfo(); }
-    double get2d3dMileDiff() const { return 0; }
+    hnProjectSetInfo settings;
+    double mileDiff = 0;
+    hnProjectSetInfo getCurProSetInfo() { return settings; }
+    double get2d3dMileDiff() const { return mileDiff; }
 };
 struct hnDataManager
 {
@@ -73,18 +78,32 @@ struct hnDataManager
     bool available = true;
     static hnDataManager* getDataManager() { static hnDataManager manager; return &manager; }
     Project* getCurrentProject() { return available ? &project : nullptr; }
+    bool isOpenProject() const { return available; }
     GeometryService* getDiseaseService() { return &geometry; }
 };
-struct hn2d3dCoordinates { int single2dXToSingle3dX(int x) const { return x; } };
+struct hn2d3dCoordinates
+{
+    int single2dXToSingle3dX(int x) const { return x; }
+    int single3dXToSingle2dX(int x) const { return x; }
+};
 struct pixImagePoint { QString pixName; QPoint pixPoint; };
 enum class hn3dImageMode { Gray, RGB };
 enum SdkLittleFrameRenderMode { SdkLittleFrameRenderDenseRect, SdkLittleFrameRenderSparseCells };
 struct hn2d3dPixBaseWidget
 {
+    int m_pixHeight = 2048;
+    bool m_isVMirrored = false;
+    double sdkPixPointToEncoderMile(const pixImagePoint& point) const
+    { return 16.0 + (m_pixHeight - point.pixPoint.y()) * 2.0 / m_pixHeight; }
+    double sdkDiseasePointToEncoderMile(const pixImagePoint& point) const;
     QPainterPath sdkDiseaseScenePath(const hnRoadDiseaseInfo&) { return QPainterPath(); }
 };
 struct hn3dPixWidget : hn2d3dPixBaseWidget
 {
+    QVector<hnMile> m_2dMileVector;
+    bool mapSdkPointTo2d(const QString&, const QPoint&, hn2dPointWithMileI&);
+    QString pixName3dConvertWithoutPath(QString name) const
+    { if (name.startsWith("GREY")) name = name.mid(4); return name; }
     QString m_selectedSdkDiseaseKey;
     QMap<double, QString> m_encoderMileGrayPixNameMap;
     hn3dImageMode m_3dImageMode = hn3dImageMode::Gray;
@@ -95,7 +114,10 @@ struct hn3dPixWidget : hn2d3dPixBaseWidget
     hn3dPixWidget()
     {
         for (int mile = 0; mile <= 128; mile += 8)
+        {
             m_encoderMileGrayPixNameMap.insert(mile, QString::number(mile));
+            hnMile frame; frame.dEnclMile = mile; m_2dMileVector.append(frame);
+        }
     }
     QString sdkDiseaseKey(const hnRoadDiseaseInfo&) const { return QStringLiteral("DisJL#1"); }
     bool cachedSdkLittleFrameScenePath(const hnRoadDiseaseInfo&, QPainterPath&) { return false; }
@@ -109,6 +131,18 @@ struct hn3dPixWidget : hn2d3dPixBaseWidget
     QPainterPath sdkDiseaseScenePath(const hnRoadDiseaseInfo& disease);
     bool isSdkNavigationPreviewActive() const { return false; }
 };
+
+struct hn2dPixWidget
+{
+    bool m_isHMirrored = false, m_isVMirrored = false;
+    int m_pixWidth = 1024, m_pixHeight = 4096;
+    QMap<QString, hnMile> m_pixNameHnMileMap;
+    hn2dPixWidget() { hnMile mile; mile.dEnclMile = 16; m_pixNameHnMileMap.insert(QStringLiteral("16"), mile); }
+    bool resolveSdkImageName(const QString& name, QString& result) { result = name; return true; }
+    bool mapSdkPointTo3d(const QString&, const QPoint&, hn3dPointWithMileI&);
+};
+
+#include "production-mapping.inc"
 
 #include "production-path.inc"
 
@@ -133,6 +167,10 @@ class BrowseTests : public QObject
 {
     Q_OBJECT
 private slots:
+    void cleanupTestCase()
+    {
+        QThreadPool::globalInstance()->waitForDone();
+    }
     void backgroundBatchCommitsAndRejectsMissingDatabase()
     {
         QTemporaryDir directory;
@@ -307,18 +345,11 @@ private slots:
         cell.p0 = {100, 1500, 16}; cell.p1 = {200, 1500, 16};
         cell.p2 = {200, 1600, 16}; cell.p3 = {100, 1600, 16};
         source.vec2dRect.push_back(cell);
-        hnRoadDiseaseInfo displayed = source;
-        hn2dRectI& displayCell = displayed.vec2dRect[0];
-        for (auto point : { &displayCell.p0, &displayCell.p1, &displayCell.p2, &displayCell.p3 })
-        {
-            if (horizontal) point->x = 1023 - point->x;
-            if (vertical) point->y = 4095 - point->y;
-        }
         hn3dPixWidget view;
         Project3d& mirror = hnDataManager::getDataManager()->project.image2d;
         mirror.horizontal = false;
         mirror.vertical = false;
-        const QPainterPath expected = view.sdkDiseaseScenePath(displayed);
+        const QPainterPath expected = view.sdkDiseaseScenePath(source);
         QVERIFY(!expected.isEmpty());
         mirror.horizontal = horizontal;
         mirror.vertical = vertical;
@@ -329,6 +360,108 @@ private slots:
         QCOMPARE(source.vec2dRect[0].p0.x, 100);
         QCOMPARE(source.vec2dRect[0].p0.y, 1500);
         QVERIFY(source.vec3dRect.empty());
+    }
+
+    void bothViewMirrorCombinationsKeepStoredGeometryStable()
+    {
+        auto manager = hnDataManager::getDataManager();
+        manager->geometry.useSaved = false;
+        hnRoadDiseaseInfo source;
+        hn2dRectI cell;
+        cell.p0 = {100, 1500, 16}; cell.p1 = {200, 1500, 16};
+        cell.p2 = {200, 1600, 16}; cell.p3 = {100, 1600, 16};
+        source.vec2dRect.push_back(cell);
+        hn3dPixWidget baseline;
+        baseline.sdkDiseaseScenePath(source);
+        const hnRoadDiseaseInfo canonical = manager->geometry.saved;
+        for (int two = 0; two < 4; ++two)
+        {
+            for (int three = 0; three < 4; ++three)
+            {
+                manager->project.image2d.horizontal = (two & 1) != 0;
+                manager->project.image2d.vertical = (two & 2) != 0;
+                manager->project.image.horizontal = (three & 1) != 0;
+                manager->project.image.vertical = (three & 2) != 0;
+                hn3dPixWidget view;
+                view.m_isHMirrored = manager->project.image.horizontal;
+                view.m_isVMirrored = manager->project.image.vertical;
+                const QPainterPath expected = view.sdkDiseaseScenePath(canonical);
+                QCOMPARE(view.sdkDiseaseScenePath(source), expected);
+                QCOMPARE(manager->geometry.saved.vec3dRect[0].p0.x, canonical.vec3dRect[0].p0.x);
+                QCOMPARE(manager->geometry.saved.vec3dRect[0].p0.y, canonical.vec3dRect[0].p0.y);
+                QCOMPARE(manager->geometry.saved.vec3dRect[0].p0.bottomEncoderMile,
+                    canonical.vec3dRect[0].p0.bottomEncoderMile);
+
+                hn2dPixWidget twoView;
+                twoView.m_isHMirrored = manager->project.image2d.horizontal;
+                twoView.m_isVMirrored = manager->project.image2d.vertical;
+                const QPoint displayed2d(twoView.m_isHMirrored ? 1023 - 100 : 100,
+                    twoView.m_isVMirrored ? 4095 - 1500 : 1500);
+                hn3dPointWithMileI mapped3d;
+                QVERIFY(twoView.mapSdkPointTo3d(QStringLiteral("16"), displayed2d, mapped3d));
+                QCOMPARE(mapped3d.x, 100);
+                QCOMPARE(mapped3d.y, 1500);
+                QCOMPARE(mapped3d.bottomEncoderMile, 16);
+                const QPoint displayed3d(view.m_isHMirrored ? 1023 - 100 : 100,
+                    view.m_isVMirrored ? 4095 - 1500 : 1500);
+                hn2dPointWithMileI mapped2d;
+                QVERIFY(view.mapSdkPointTo2d(QStringLiteral("GREY16"), displayed3d, mapped2d));
+                QCOMPARE(mapped2d.x, 100);
+                QCOMPARE(mapped2d.y, 1500);
+                QCOMPARE(mapped2d.m_dmi, 16);
+            }
+        }
+        manager->project.image2d.horizontal = manager->project.image2d.vertical = false;
+        manager->project.image.horizontal = manager->project.image.vertical = false;
+    }
+
+    void differentFrameSizesAndMileageOffsetKeepCanonicalGeometry()
+    {
+        auto manager = hnDataManager::getDataManager();
+        manager->project.settings.picPixelY = 1024;
+        manager->project.settings.dRadioY = 2.0 / 1024;
+        manager->project.mileDiff = 1.0;
+        hn2dPixWidget twoView;
+        twoView.m_pixHeight = 1024;
+        hnMile frame; frame.dEnclMile = 18;
+        twoView.m_pixNameHnMileMap.clear();
+        twoView.m_pixNameHnMileMap.insert(QStringLiteral("18"), frame);
+        hn3dPixWidget threeView;
+        threeView.m_2dMileVector.clear();
+        for (int mile = 0; mile < 40; mile += 2)
+        { frame.dEnclMile = mile; threeView.m_2dMileVector.append(frame); }
+        for (int flags = 0; flags < 4; ++flags)
+        {
+            twoView.m_isHMirrored = (flags & 1) != 0;
+            twoView.m_isVMirrored = (flags & 2) != 0;
+            hn3dPointWithMileI mapped3d;
+            const QPoint displayed(twoView.m_isHMirrored ? 923 : 100, twoView.m_isVMirrored ? 523 : 500);
+            QVERIFY(twoView.mapSdkPointTo3d(QStringLiteral("18"), displayed, mapped3d));
+            QCOMPARE(mapped3d.x, 100);
+            QCOMPARE(mapped3d.y, 3060);
+            QCOMPARE(mapped3d.bottomEncoderMile, 16);
+            threeView.m_isHMirrored = twoView.m_isHMirrored;
+            threeView.m_isVMirrored = twoView.m_isVMirrored;
+            hn2dPointWithMileI mapped2d;
+            const QPoint threeDisplayed(threeView.m_isHMirrored ? 923 : 100,
+                threeView.m_isVMirrored ? 1035 : 3060);
+            QVERIFY(threeView.mapSdkPointTo2d(QStringLiteral("GREY16"), threeDisplayed, mapped2d));
+            QCOMPARE(mapped2d.x, 100);
+            QCOMPARE(mapped2d.y, 500);
+            QCOMPARE(mapped2d.m_dmi, 18);
+        }
+        manager->project.settings = hnProjectSetInfo();
+        manager->project.mileDiff = 0;
+    }
+
+    void verticalMirrorDoesNotChangeSavedDiseaseMileage()
+    {
+        hn2d3dPixBaseWidget view;
+        pixImagePoint point{QStringLiteral("frame"), QPoint(100, 500)};
+        const double expected = view.sdkDiseasePointToEncoderMile(point);
+        view.m_isVMirrored = true;
+        point.pixPoint.setY(2047 - 500);
+        QCOMPARE(view.sdkDiseasePointToEncoderMile(point), expected);
     }
 };
 QTEST_APPLESS_MAIN(BrowseTests)

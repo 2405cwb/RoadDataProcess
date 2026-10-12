@@ -284,6 +284,8 @@ protected:
 
 	// 把 SDK 命中的单图像素点转换成连续编码器里程。
 	double sdkPixPointToEncoderMile(const pixImagePoint& point) const;
+	// 病害属性按原图位置计算，不能使用纵向镜像后的显示里程。
+	double sdkDiseasePointToEncoderMile(const pixImagePoint& point) const;
 
 	// 把 SDK anchor 转换成连续编码器里程。
 	double sdkAnchorToEncoderMile(const TiledViewAnchor& anchor) const;

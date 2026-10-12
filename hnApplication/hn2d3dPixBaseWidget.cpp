@@ -483,6 +483,15 @@ double hn2d3dPixBaseWidget::sdkPixPointToEncoderMile(const pixImagePoint& point)
 	return imageBeginMile + offsetInImage;
 }
 
+double hn2d3dPixBaseWidget::sdkDiseasePointToEncoderMile(const pixImagePoint& point) const
+{
+	if (m_pixHeight <= 0) return 0.0;
+	pixImagePoint source = point;
+	const int y = qBound(0, point.pixPoint.y(), m_pixHeight - 1);
+	source.pixPoint.setY(m_isVMirrored ? m_pixHeight - 1 - y : y);
+	return sdkPixPointToEncoderMile(source);
+}
+
 double hn2d3dPixBaseWidget::sdkAnchorToEncoderMile(const TiledViewAnchor& anchor) const
 {
 	if (!anchor.valid)

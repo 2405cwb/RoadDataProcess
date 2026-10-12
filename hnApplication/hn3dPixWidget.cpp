@@ -1036,8 +1036,6 @@ QPainterPath hn3dPixWidget::sdkDiseaseScenePath(const hnRoadDiseaseInfo& disease
 		}
 
 		const hnProjectSetInfo projectSetInfo = project->getCurProSetInfo();
-		const bool image2dHMirrored = project->get2DProject() && project->get2DProject()->getIsHMirrored();
-		const bool image2dVMirrored = project->get2DProject() && project->get2DProject()->getIsVMirrored();
 		const int image2dHeight = qMax(1, projectSetInfo.picPixelY);
 		const int image3dWidth = project->get3DProject()->getImagePixelWidth();
 		const int image3dHeight = project->get3DProject()->getImagePixelHeight();
@@ -1050,14 +1048,14 @@ QPainterPath hn3dPixWidget::sdkDiseaseScenePath(const hnRoadDiseaseInfo& disease
 			return QPainterPath();
 		}
 
-		auto map2dPointTo3d = [&project, &projectSetInfo, image2dHMirrored, image2dVMirrored,
+		auto map2dPointTo3d = [&project, &projectSetInfo,
 			image2dHeight, image3dWidth, image3dHeight, image3dHeightScale]
 			(const hn2dPointWithMileI& source, hn3dPointWithMileI& target) -> bool
 		{
-			// 与二维视图一致，先将数据库坐标转换为显示坐标，再计算横向位置和里程。
+			// 补算使用数据库原图坐标，与二维、三维显示镜像均无关。
 			const int image2dWidth = qMax(1, projectSetInfo.picPixelX);
-			const int sourceX = qBound(0, image2dHMirrored ? image2dWidth - 1 - source.x : source.x, image2dWidth - 1);
-			const int sourceY = qBound(0, image2dVMirrored ? image2dHeight - 1 - source.y : source.y, image2dHeight - 1);
+			const int sourceX = qBound(0, source.x, image2dWidth - 1);
+			const int sourceY = qBound(0, source.y, image2dHeight - 1);
 			const double encoderMile2d = source.m_dmi + (image2dHeight - sourceY) * projectSetInfo.dRadioY;
 			const double encoderMile3d = qMax(0.0, encoderMile2d - project->get2d3dMileDiff());
 			const double bottomMile3d = qFloor(encoderMile3d / 8.0) * 8.0;
@@ -1068,8 +1066,6 @@ QPainterPath hn3dPixWidget::sdkDiseaseScenePath(const hnRoadDiseaseInfo& disease
 			int y = qRound(image3dHeight - offsetIn3dImage / image3dHeightScale);
 			x = qBound(0, x, image3dWidth - 1);
 			y = qBound(0, y, image3dHeight - 1);
-			if (project->get3DProject()->getIsHMirrored()) x = image3dWidth - 1 - x;
-			if (project->get3DProject()->getIsVMirrored()) y = image3dHeight - 1 - y;
 
 			target.x = x;
 			target.y = y;
@@ -2163,8 +2159,8 @@ bool hn3dPixWidget::updateSdkAreaDiseaseGeometry(hnRoadDiseaseInfo& disease, boo
 			disease.vec2dRect = mapped;
 		}
 	}
-	const double beginMile = sdkPixPointToEncoderMile(m_diseaseStartPoint);
-	const double endMile = sdkPixPointToEncoderMile(m_diseaseEndPoint);
+	const double beginMile = sdkDiseasePointToEncoderMile(m_diseaseStartPoint);
+	const double endMile = sdkDiseasePointToEncoderMile(m_diseaseEndPoint);
 	disease.nPixelWid = qAbs(m_diseaseEndPoint.pixPoint.x() - m_diseaseStartPoint.pixPoint.x());
 	disease.dWidth = disease.nPixelWid * m_widthScale;
 	disease.dLength = qAbs(endMile - beginMile);
@@ -3007,6 +3003,74 @@ double hn3dPixWidget::projectEncoderMileToSdkViewEncoderMile(double projectEncod
 	const double diff2d3d = hnDataManager::getDataManager()->getCurrentProject()->get2d3dMileDiff();
 	return projectEncoderMile - diff2d3d;
 }
+bool hn3dPixWidget::mapSdkPointTo2d(const QString& pixName, const QPoint& point, hn2dPointWithMileI& out)
+{
+	auto dataManager = hnDataManager::getDataManager();
+	if (!dataManager || !dataManager->isOpenProject() ||
+		!dataManager->getCurrentProject() || !dataManager->getCurrentProject()->get3DProject() ||
+		!dataManager->getCurrentProject()->get2DProject())
+	{
+		return false;
+	}
+
+	QString projectImageName;
+	if (!resolveSdkImageName(pixName, projectImageName))
+	{
+		projectImageName = pixName;
+	}
+
+	QString pixFileName = pixName3dConvertWithoutPath(QFileInfo(projectImageName).fileName());
+	const double bottom3dMile = dataManager->getCurrentProject()->get3DProject()->getMileByImage(pixFileName);
+	const double heightScale3d = dataManager->getCurrentProject()->get3DProject()->getImageHeightScale();
+	if (heightScale3d <= 0.0)
+	{
+		return false;
+	}
+
+	// 还原源图镜像后映射；入库坐标不包含目标视图镜像。
+	QPoint sourcePoint(qBound(0, point.x(), m_pixWidth - 1), qBound(0, point.y(), m_pixHeight - 1));
+	if (m_isHMirrored) sourcePoint.setX(m_pixWidth - 1 - sourcePoint.x());
+	if (m_isVMirrored) sourcePoint.setY(m_pixHeight - 1 - sourcePoint.y());
+	const int y3d = sourcePoint.y();
+	const double point3dMile = bottom3dMile + (m_pixHeight - y3d) * heightScale3d;
+	const double target2dMile = point3dMile + dataManager->getCurrentProject()->get2d3dMileDiff();
+
+	double bottom2dMile = -1.0;
+	for (const hnMile& mile : qAsConst(m_2dMileVector))
+	{
+		if (mile.dEnclMile <= target2dMile)
+		{
+			bottom2dMile = mile.dEnclMile;
+		}
+		else
+		{
+			break;
+		}
+	}
+	if (bottom2dMile < 0.0)
+	{
+		return false;
+	}
+
+	const hnProjectSetInfo projectSetInfo = dataManager->getCurrentProject()->getCurProSetInfo();
+	if (projectSetInfo.dRadioY <= 0.0)
+	{
+		return false;
+	}
+
+	hn2d3dCoordinates coordinates;
+	int x = coordinates.single3dXToSingle2dX(sourcePoint.x());
+	int y = qRound(projectSetInfo.picPixelY - (target2dMile - bottom2dMile) / projectSetInfo.dRadioY);
+	x = qBound(0, x, qMax(0, projectSetInfo.picPixelX - 1));
+	y = qBound(0, y, qMax(0, projectSetInfo.picPixelY - 1));
+
+
+	out.x = x;
+	out.y = y;
+	out.m_dmi = bottom2dMile;
+	return true;
+}
+
 vector<hn2dRectI> hn3dPixWidget::generateLargeFrameHn2dRectVector(const QRect & rect)
 {
 	std::vector<hn2dRectI> vec;
@@ -3018,74 +3082,7 @@ vector<hn2dRectI> hn3dPixWidget::generateLargeFrameHn2dRectVector(const QRect & 
 		{
 			auto toHnPoint = [this](const QString& pixName, const QPoint& point, hn2dPointWithMileI& out)->bool
 			{
-				auto dataManager = hnDataManager::getDataManager();
-				if (!dataManager || !dataManager->isOpenProject() ||
-					!dataManager->getCurrentProject() || !dataManager->getCurrentProject()->get3DProject() ||
-					!dataManager->getCurrentProject()->get2DProject())
-				{
-					return false;
-				}
-
-				QString projectImageName;
-				if (!resolveSdkImageName(pixName, projectImageName))
-				{
-					projectImageName = pixName;
-				}
-
-				QString pixFileName = pixName3dConvertWithoutPath(QFileInfo(projectImageName).fileName());
-				const double bottom3dMile = dataManager->getCurrentProject()->get3DProject()->getMileByImage(pixFileName);
-				const double heightScale3d = dataManager->getCurrentProject()->get3DProject()->getImageHeightScale();
-				if (heightScale3d <= 0.0)
-				{
-					return false;
-				}
-
-				const int y3d = qBound(0, point.y(), qMax(0, m_pixHeight));
-				const double point3dMile = bottom3dMile + (m_pixHeight - y3d) * heightScale3d;
-				const double target2dMile = point3dMile + dataManager->getCurrentProject()->get2d3dMileDiff();
-
-				double bottom2dMile = -1.0;
-				for (const hnMile& mile : qAsConst(m_2dMileVector))
-				{
-					if (mile.dEnclMile <= target2dMile)
-					{
-						bottom2dMile = mile.dEnclMile;
-					}
-					else
-					{
-						break;
-					}
-				}
-				if (bottom2dMile < 0.0)
-				{
-					return false;
-				}
-
-				const hnProjectSetInfo projectSetInfo = dataManager->getCurrentProject()->getCurProSetInfo();
-				if (projectSetInfo.dRadioY <= 0.0)
-				{
-					return false;
-				}
-
-				hn2d3dCoordinates coordinates;
-				int x = coordinates.single3dXToSingle2dX(qBound(0, point.x(), qMax(0, m_pixWidth - 1)));
-				int y = qRound(projectSetInfo.picPixelY - (target2dMile - bottom2dMile) / projectSetInfo.dRadioY);
-				x = qBound(0, x, qMax(0, projectSetInfo.picPixelX - 1));
-				y = qBound(0, y, qMax(0, projectSetInfo.picPixelY - 1));
-
-				if (dataManager->getCurrentProject()->get2DProject()->getIsHMirrored())
-				{
-					x = projectSetInfo.picPixelX - 1 - x;
-				}
-				if (dataManager->getCurrentProject()->get2DProject()->getIsVMirrored())
-				{
-					y = projectSetInfo.picPixelY - 1 - y;
-				}
-
-				out.x = x;
-				out.y = y;
-				out.m_dmi = bottom2dMile;
-				return true;
+				return mapSdkPointTo2d(pixName, point, out);
 			};
 
 			for (const SdkSingleImageRect& sdkRect : qAsConst(sdkRects))
@@ -3122,6 +3119,16 @@ vector<hn2dRectI> hn3dPixWidget::generateLargeFrameHn2dRectVector(const QRect & 
 }
 hnCommon::hn2dPointWithMileI hn3dPixWidget::getHnPoint2dWithMileI(const QPoint & point)
 {
+	if (hasSdkImageView())
+	{
+		hn2dPointWithMileI result;
+		result.m_dmi = -1;
+		QString pixName;
+		const QPoint pixel = bigImagePointToSingleImagePoint(point, &pixName);
+		mapSdkPointTo2d(pixName, pixel, result);
+		return result;
+	}
+
 	if (!hnApp::hnDataManager::getDataManager()->isOpenProject())
 	{
 		return hnCommon::hn2dPointWithMileI();
@@ -4394,74 +4401,7 @@ vector<hn2dRectI> hn3dPixWidget::generateLittleFrameHn2dRectVector(const QVector
 	{
 		auto to2dPoint = [this](const pixImagePoint& sdkPoint, hn2dPointWithMileI& out)->bool
 		{
-			auto dataManager = hnDataManager::getDataManager();
-			if (!dataManager || !dataManager->isOpenProject() ||
-				!dataManager->getCurrentProject() || !dataManager->getCurrentProject()->get3DProject() ||
-				!dataManager->getCurrentProject()->get2DProject())
-			{
-				return false;
-			}
-
-			QString projectImageName;
-			if (!resolveSdkImageName(sdkPoint.pixName, projectImageName))
-			{
-				return false;
-			}
-
-			QString pixFileName = pixName3dConvertWithoutPath(QFileInfo(projectImageName).fileName());
-			const double bottom3dMile = dataManager->getCurrentProject()->get3DProject()->getMileByImage(pixFileName);
-			const double heightScale3d = dataManager->getCurrentProject()->get3DProject()->getImageHeightScale();
-			if (heightScale3d <= 0.0)
-			{
-				return false;
-			}
-
-			const int y3d = qBound(0, sdkPoint.pixPoint.y(), qMax(0, m_pixHeight));
-			const double point3dMile = bottom3dMile + (m_pixHeight - y3d) * heightScale3d;
-			const double target2dMile = point3dMile + dataManager->getCurrentProject()->get2d3dMileDiff();
-
-			double bottom2dMile = -1.0;
-			for (const hnMile& mile : qAsConst(m_2dMileVector))
-			{
-				if (mile.dEnclMile <= target2dMile)
-				{
-					bottom2dMile = mile.dEnclMile;
-				}
-				else
-				{
-					break;
-				}
-			}
-			if (bottom2dMile < 0.0)
-			{
-				return false;
-			}
-
-			const hnProjectSetInfo projectSetInfo = dataManager->getCurrentProject()->getCurProSetInfo();
-			if (projectSetInfo.dRadioY <= 0.0)
-			{
-				return false;
-			}
-
-			hn2d3dCoordinates coordinates;
-			int x = coordinates.single3dXToSingle2dX(qBound(0, sdkPoint.pixPoint.x(), qMax(0, m_pixWidth - 1)));
-			int y = qRound(projectSetInfo.picPixelY - (target2dMile - bottom2dMile) / projectSetInfo.dRadioY);
-			x = qBound(0, x, qMax(0, projectSetInfo.picPixelX - 1));
-			y = qBound(0, y, qMax(0, projectSetInfo.picPixelY - 1));
-
-			if (dataManager->getCurrentProject()->get2DProject()->getIsHMirrored())
-			{
-				x = projectSetInfo.picPixelX - 1 - x;
-			}
-			if (dataManager->getCurrentProject()->get2DProject()->getIsVMirrored())
-			{
-				y = projectSetInfo.picPixelY - 1 - y;
-			}
-
-			out.x = x;
-			out.y = y;
-			out.m_dmi = bottom2dMile;
-			return true;
+			return mapSdkPointTo2d(sdkPoint.pixName, sdkPoint.pixPoint, out);
 		};
 
 		for (const LittleFrameSingleRectSelection& selection : qAsConst(m_currentLittleFrameSingleSelections))

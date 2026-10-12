@@ -331,6 +331,15 @@ void hnDxfInfoPreprocess::exportDegreeRoad2018_LittelFrameDxf(const GridDisease_
 	 
 	if (setDiseases(exportPath, excelFileNames, direction, path, diseases, roadType))
 	{
+		// 小框表格的计算长宽为占位值，展布范围使用病害框长宽，保留原统计面积。
+		for (Disease_C& disease : diseases)
+		{
+			const bool isTransverseCrack = QString::fromLocal8Bit(disease.diseaseType)
+				== QStringLiteral("横向裂缝");
+			// 普通展布图的横向裂缝分支会交换计算长宽，这里按框坐标方向适配。
+			disease.calcHeight = isTransverseCrack ? disease.rectWidth : disease.rectHeight;
+			disease.calcWidth = isTransverseCrack ? disease.rectHeight : disease.rectWidth;
+		}
 		if (!isNationProvincialRoad)
 		{
 			OutputXRDxf(path.toLocal8Bit().data(), diseases, gridDisease, direction, roadType);

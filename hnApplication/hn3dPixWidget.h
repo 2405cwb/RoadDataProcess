@@ -25,6 +25,8 @@ public projectType
 public:
 	//构造函数
 	hn3dPixWidget(QWidget *parent = Q_NULLPTR);
+	// 将三维显示点转换为二维原图坐标，不应用二维显示镜像。
+	bool mapSdkPointTo2d(const QString& pixName, const QPoint& point, hn2dPointWithMileI& out);
 
 	//加载3d影像
 	void load3DImagePictures();

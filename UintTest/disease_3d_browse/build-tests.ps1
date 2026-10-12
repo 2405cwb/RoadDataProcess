@@ -22,6 +22,19 @@ if ($LASTEXITCODE -ne 0) { throw 'SUBST failed' }
 try {
     $build = "$drive\UintTest\disease_3d_browse\.build"
     New-Item -ItemType Directory -Path $build -Force | Out-Null
+    $two = [IO.File]::ReadAllText((Join-Path $root 'hnApplication/hn2dPixWidget.cpp'), [Text.Encoding]::GetEncoding(936))
+    $twoStart = $two.IndexOf('bool hn2dPixWidget::mapSdkPointTo3d(')
+    $twoEnd = $two.IndexOf('vector<hn3dRectI> hn2dPixWidget::generateLargeFrameHn3dRectVector(', $twoStart)
+    $threeStart = $source.IndexOf('bool hn3dPixWidget::mapSdkPointTo2d(')
+    $threeEnd = $source.IndexOf('vector<hn2dRectI> hn3dPixWidget::generateLargeFrameHn2dRectVector(', $threeStart)
+    if ($twoStart -lt 0 -or $twoEnd -le $twoStart -or $threeStart -lt 0 -or $threeEnd -le $threeStart) { throw 'Production mapping methods not found' }
+    $mapping = $two.Substring($twoStart, $twoEnd-$twoStart) + $source.Substring($threeStart, $threeEnd-$threeStart)
+    $base = [IO.File]::ReadAllText((Join-Path $root 'hnApplication/hn2d3dPixBaseWidget.cpp'), [Text.Encoding]::GetEncoding(936))
+    $baseStart = $base.IndexOf('double hn2d3dPixBaseWidget::sdkDiseasePointToEncoderMile(')
+    $baseEnd = $base.IndexOf('double hn2d3dPixBaseWidget::sdkAnchorToEncoderMile(', $baseStart)
+    if ($baseStart -lt 0 -or $baseEnd -le $baseStart) { throw 'Production disease mileage method not found' }
+    $mapping += $base.Substring($baseStart, $baseEnd-$baseStart)
+    [IO.File]::WriteAllText((Join-Path $build 'production-mapping.inc'), $mapping, [Text.UTF8Encoding]::new($true))
     [IO.File]::WriteAllText((Join-Path $build 'production-path.inc'), $source.Substring($start,$end-$start), (New-Object Text.UTF8Encoding($true)))
     $table = [IO.File]::ReadAllText((Join-Path $root 'hnDataTable/hnRoadDiseaseTable.cpp'), [Text.Encoding]::GetEncoding(936))
     $tableStart = $table.IndexOf('bool hnRoadDiseaseTable::saveMissing3dGeometry(')
