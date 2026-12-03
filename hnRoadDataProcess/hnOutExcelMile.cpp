@@ -931,11 +931,50 @@ bool hnOutExcelMile::StartCalculate(bool onlyInitSetInfo /*= false */)
 		Type, RoadDegreestr, RoadSurface, drawType, m_roadTypeSetInfo);
 	if (!found)
 	{
-		reportCalculationError(QStringLiteral("找不到道路计算参数，已停止该类型分段的指标计算：规范=%1，等级=%2，路面=%3，作业模式=%4")
-			.arg(HnProjectEnums::roadTypeEnumToQString(Type))
-			.arg(RoadDegreestr)
-			.arg(RoadSurfaceStr)
-			.arg(QString::fromLocal8Bit(hnCommon::workTypeToQString(drawType))));
+		// 分段等级可能覆盖导入时选的默认等级，优先定位实际生效的工程打标。
+		QString qstrStandard = HnProjectEnums::roadTypeEnumToQString(Type);
+		QString qstrDefaultGrade = QString::fromLocal8Bit(m_project->getCurProSetInfo().strRoadLevel);
+		QVector<QString> vecGrades = hnApp::hnDataManager::getDataManager()->getRoadLevel(Type);
+		bool bInvalidGrade = !vecGrades.isEmpty() && !vecGrades.contains(RoadDegreestr);
+		QString qstrReason = QStringLiteral("缺少道路计算参数：%1 / %2 / %3（%4）。")
+			.arg(qstrStandard, RoadDegreestr, RoadSurfaceStr, QString::fromLocal8Bit(hnCommon::workTypeToQString(drawType)));
+		if (bInvalidGrade)
+		{
+			QStringList qstrAllowedGrades;
+			for (const QString& qstrGrade : vecGrades)
+			{
+				qstrAllowedGrades.append(qstrGrade);
+			}
+			qstrReason = QStringLiteral("分段等级“%1”不适用于%2（%3）。工程默认等级：%4。")
+				.arg(RoadDegreestr, qstrStandard, RoadSurfaceStr, qstrDefaultGrade);
+			// 按采集里程取当前分段之前最后一条等级打标；倒向桩号也能定位原始位置。
+			const auto vecMarks = m_project->getCurrentMarkVector();
+			const hnCommon::hnMarkInfo* pGradeMark = nullptr;
+			double dSegmentDmi = qMin(getStartDmi(), getEndDmi());
+			for (const auto& mark : vecMarks)
+			{
+				if (mark.nType == hnCommon::ROAD_MARK_TYPE::ROAD_GRAD && mark.dEnclMile <= dSegmentDmi + 0.001 &&
+					(!pGradeMark || mark.dEnclMile >= pGradeMark->dEnclMile))
+				{
+					pGradeMark = &mark;
+				}
+			}
+			if (pGradeMark && QString::fromLocal8Bit(pGradeMark->strMark) == RoadDegreestr)
+			{
+				qstrReason += QStringLiteral("\n对应等级打标：%1「%2」。请修改该打标；若此后路段沿用工程默认等级，可删除该打标。")
+					.arg(MyCommonMethods::convertMileToString(pGradeMark->dTrueMile), RoadDegreestr);
+			}
+			else
+			{
+				qstrReason += QStringLiteral("\n请核对工程等级、等级打标或台账中的分段等级。");
+			}
+			qstrReason += QStringLiteral("\n%1可用等级：%2。").arg(qstrStandard, qstrAllowedGrades.join(QStringLiteral("、")));
+		}
+		else
+		{
+			qstrReason += QStringLiteral("\n请核对该等级和路面材质对应的规范参数。");
+		}
+		reportCalculationError(qstrReason);
 		return false;
 	}
 

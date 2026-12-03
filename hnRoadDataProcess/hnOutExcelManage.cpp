@@ -2766,9 +2766,9 @@ void hnOutExcelManage::outPwiReport(const QString& saveExcelDir, const QString& 
 	hnPro::hnProject* curProject, double sMile, double eMile)
 {
 	// 与二维相同，项目须具备构造深度检测数据；独立的 MPD 数据不参与磨耗表。
-	QString qstrError = QStringLiteral("%1：路面磨耗表缺少有效的 MTD 数据或分段结果。").arg(curProject->get2DProName());
 	if (!curProject->get2DProject()->_IsIRIMTD)
 	{
+		QString qstrError = QStringLiteral("%1：工程未启用构造深度检测，未生成路面磨耗表。").arg(curProject->get2DProName());
 		if (!m_xrSetting->ExcelErrorMessageList.contains(qstrError))
 		{
 			m_xrSetting->ExcelErrorMessageList.append(qstrError);
@@ -2781,8 +2781,8 @@ void hnOutExcelManage::outPwiReport(const QString& saveExcelDir, const QString& 
 	equipment.SPEED = m_xrSetting->outSpeedAndMarkExcel;
 	if (!initSegmentInterval(curProject, xlslen, equipment, sMile, eMile))
 	{
-		// 取数失败时不生成带零值的报表，保留已有的分段错误供用户核查。
-		m_outExcelMileManage->reportExcelError(qstrError);
+		// 具体原因由分段和 MTD 读取分别记录，不能把道路等级不匹配报成 MTD 缺失。
+		m_outExcelMileManage->reportExcelError(QStringLiteral("%1：路面磨耗表未生成，请核对分段计算提示。").arg(curProject->get2DProName()));
 		return;
 	}
 	exportLMMHPJDJB(saveExcelDir, modelBasePath, xlslen, curProject);

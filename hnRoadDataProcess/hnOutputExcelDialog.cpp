@@ -1,6 +1,7 @@
 ﻿#include "../hnQtCommon/hnWindowUiState.h"
 #include "../hnQtCommon/hnProgressStyle.h"
 #include "hnOutputExcelDialog.h"
+#include "hnReportExportResultDlg.h"
 #include "../hnProject/hnProjectManager.h"
 #include <QButtonGroup>
 #include <QMessageBox>
@@ -896,7 +897,10 @@ void hnOutputExcelDialog::onOkButton()
         catch (const std::exception& error)
         {
             m_progressDialog->hide();
-            QMessageBox::critical(this, QStringLiteral("报表导出失败"), QString::fromLocal8Bit(error.what()));
+            // 导出中断也直接显示完整异常，保留复制和打开目录操作。
+            QStringList qstrDetails = QStringList() << QString::fromLocal8Bit(error.what());
+            hnReportExportResultDlg result(m_xrSetting->OutPath, qstrDetails, true, this);
+            result.exec();
             return;
         }
 
@@ -934,19 +938,18 @@ void hnOutputExcelDialog::onOkButton()
 
 	m_xrSetting->outExcel = true;
 	const QStringList exportErrors = m_xrSetting->ExcelErrorMessageList;
-	QMessageBox resultBox(this);
-	resultBox.setWindowTitle(exportErrors.isEmpty() ? QStringLiteral("报表导出完成")
-		: QStringLiteral("报表导出完成（有数据提示）"));
-	resultBox.setIcon(exportErrors.isEmpty() ? QMessageBox::Information : QMessageBox::Warning);
-	resultBox.setText(exportErrors.isEmpty()
-		? QStringLiteral("所有报表任务已处理完成。")
-		: QStringLiteral("报表任务已处理完成，共汇总 %1 项数据问题。\n导出过程中未重复弹窗，请展开“详细信息”统一查看。")
-			.arg(exportErrors.size()));
-	resultBox.setInformativeText(QStringLiteral("输出目录：%1").arg(QDir::toNativeSeparators(m_xrSetting->OutPath)));
+	// 有数据提示时默认展开明细；完全成功仍使用简短确认。
 	if (!exportErrors.isEmpty())
 	{
-		resultBox.setDetailedText(exportErrors.join(QStringLiteral("\n\n")));
+		hnReportExportResultDlg result(m_xrSetting->OutPath, exportErrors, false, this);
+		result.exec();
+		return;
 	}
+	QMessageBox resultBox(this);
+	resultBox.setWindowTitle(QStringLiteral("报表导出完成"));
+	resultBox.setIcon(QMessageBox::Information);
+	resultBox.setText(QStringLiteral("所有报表任务已处理完成。"));
+	resultBox.setInformativeText(QStringLiteral("输出目录：%1").arg(QDir::toNativeSeparators(m_xrSetting->OutPath)));
 	QPushButton* openFolderButton = resultBox.addButton(QStringLiteral("打开输出目录"), QMessageBox::ActionRole);
 	resultBox.addButton(QStringLiteral("关闭"), QMessageBox::AcceptRole);
 	resultBox.exec();

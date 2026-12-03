@@ -2921,7 +2921,7 @@ bool hnOutExcelMileManage::writeMtdValue()
 		{
 			try
 			{
-				QString message = m_project->get2DProName() + QStringLiteral("\r\n上次【计算IRM】中【构造深度MTD】计算到一半退出了软件\n请【清除结果——车辙】后重新【计算IRM】!");
+				QString message = m_project->get2DProName() + QStringLiteral("\r\n上次【计算IRM】中【构造深度MTD】计算到一半退出了软件\n请清除构造深度 MTD 结果后重新计算。");
 				string mes = message.toLocal8Bit();
 				reportExcelError(message);
 				//	throw std::runtime_error(mes.c_str());
@@ -2954,7 +2954,7 @@ bool hnOutExcelMileManage::writeMtdValue()
 			{
 				try
 				{
-					QString message = m_project->get2DProName() + QStringLiteral("\r\n上次【计算IRM】中【右侧构造深度MTD】计算到一半退出了软件\n请【清除结果——车辙】后重新【计算IRM】!");
+					QString message = m_project->get2DProName() + QStringLiteral("\r\n上次【计算IRM】中【右侧构造深度MTD】计算到一半退出了软件\n请清除构造深度 MTD 结果后重新计算。");
 					string mes = message.toLocal8Bit();
 					reportExcelError(message);
 					//	throw std::runtime_error(mes.c_str());
@@ -2990,7 +2990,7 @@ bool hnOutExcelMileManage::writeMtdValue()
 				{
 					try
 					{
-						QString message = m_project->get2DProName() + QStringLiteral("\r\n上次【计算IRM】中【中间构造深度MTD】计算到一半退出了软件\n请【清除结果——车辙】后重新【计算IRM】!");
+						QString message = m_project->get2DProName() + QStringLiteral("\r\n上次【计算IRM】中【中间构造深度MTD】计算到一半退出了软件\n请清除构造深度 MTD 结果后重新计算。");
 						string mes = message.toLocal8Bit();
 						reportExcelError(message);
 						//	throw std::runtime_error(mes.c_str());
@@ -3017,6 +3017,9 @@ bool hnOutExcelMileManage::writeMtdValue()
 	}
 	if (!hasValue)
 	{
+		// 只有实际读不到 MTD 时才提示检查检测数据，与分段参数错误分开。
+		reportExcelError(QStringLiteral("%1：未读取到有效的 MTD 数据，请检查 %2 中的 MTD_10m.txt。")
+			.arg(m_project->get2DProName(), QDir::toNativeSeparators(resultPath)));
 		return false;
 	}
 	int len = m_roadSplietVec.size();
