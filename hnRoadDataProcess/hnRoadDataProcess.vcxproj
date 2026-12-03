@@ -86,7 +86,7 @@
       <QtUicDir>..\bin\$(Configuration)-x64\uic\</QtUicDir>
     </QtUic>
     <PostBuildEvent>
-      <Command>copy /Y "$(ProjectDir)..\3rd\opencv3.2.0\bin\opencv_world320.dll" "$(OutDir)opencv_world480.dll"&#xD;&#xA;if not exist "$(OutDir)config\GjExportModeConfig.json" xcopy /Y /I "$(ProjectDir)config\GjExportModeConfig.json" "$(OutDir)config\"&#xD;&#xA;if not exist "$(OutDir)config\OutDataDesignSetting.json" xcopy /Y /I "$(ProjectDir)config\OutDataDesignSetting.json" "$(OutDir)config\"</Command>
+      <Command>copy /Y "$(ProjectDir)..\3rd\opencv3.2.0\bin\opencv_world320.dll" "$(OutDir)opencv_world480.dll"&#xD;&#xA;if not exist "$(OutDir)config\GjExportModeConfig.json" xcopy /Y /I "$(ProjectDir)config\GjExportModeConfig.json" "$(OutDir)config\"&#xD;&#xA;if not exist "$(OutDir)config\OutDataDesignSetting.json" xcopy /Y /I "$(ProjectDir)config\OutDataDesignSetting.json" "$(OutDir)config\"&#xD;&#xA;if not exist "$(OutDir)RoadParamDB" mkdir "$(OutDir)RoadParamDB"&#xD;&#xA;for %%F in ("$(ProjectDir)..\resources\RoadParamDB\*.db") do if not exist "$(OutDir)RoadParamDB\%%~nxF" copy /Y "%%~fF" "$(OutDir)RoadParamDB\%%~nxF"</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
@@ -301,6 +301,7 @@
     <ClInclude Include="hnProjectDiagnosticService.h" />
     <ClInclude Include="hnSimpleProjectExportPaths.h" />
     <ClInclude Include="hnSimpleProjectRoadSamples.h" />
+    <ClInclude Include="hnCityReportRules.h" />
     <ClInclude Include="hnProjectImportValidator.h" />
     <QtMoc Include="hnXlsxInterface.h" />
   </ItemGroup>

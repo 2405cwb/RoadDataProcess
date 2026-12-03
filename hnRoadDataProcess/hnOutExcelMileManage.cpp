@@ -1,3 +1,4 @@
+#include "hnCityReportRules.h"
 #include "hnOutExcelMileManage.h"
 #include "hnDiseaseAreaReview.h"
 #include <QSet>
@@ -856,6 +857,8 @@ bool hnOutExcelMileManage::readRutDiseaseDepths(QVector<hnOutExcelMile>& miles, 
 	}
 	//const double BaseLen = 10;
 	int len = miles.size();
+	bool bCity = m_standard == HnProjectEnums::CityRoad;
+	hnCityReportRules cityRules;
 
 	int startidx = 0, endidx = 0, ValStridx = 0;
 	double BaseLen = 0.1;
@@ -872,6 +875,12 @@ bool hnOutExcelMileManage::readRutDiseaseDepths(QVector<hnOutExcelMile>& miles, 
 			double temp = m_project->get2DProject()->_DMIScale;
 			startidx = MyCommonMethods::MathRoundToInt(dimS * m_project->get2DProject()->_DMIScale / BaseLen);
 			endidx = MyCommonMethods::MathRoundToInt(dimE * temp / BaseLen);
+			if (bCity)
+			{
+				// 二维的每米采样边界用 .NET 的中点取偶，自动识别不加 RDI 修正量。
+				startidx = static_cast<int>(cityRules.roundEven(dimS * temp / BaseLen, 0));
+				endidx = static_cast<int>(cityRules.roundEven(dimE * temp / BaseLen, 0));
+			}
 			// 读取 0.1 米采样。无效记录不参与均值；单仪器文件包含双轮迹。
 			bool bDualCamera = m_project->get2DProject()->_RutMode == 1;
 			int nEnd = qMin(endidx, qMax(LStrs.size(), RStrs.size()));
@@ -903,13 +912,21 @@ bool hnOutExcelMileManage::readRutDiseaseDepths(QVector<hnOutExcelMile>& miles, 
 				bRight = bRight && std::isfinite(dRight);
 				if (bLeft)
 				{
-					ltval = qAbs(dLeft) + m_xrSetting->rutLeftCorrect;
+					ltval = qAbs(dLeft);
+					if (!bCity)
+					{
+						ltval += m_xrSetting->rutLeftCorrect;
+					}
 					suml += ltval;
 					lvalnum++;
 				}
 				if (bRight)
 				{
-					rtval = qAbs(dRight) + m_xrSetting->rutRightCorrect;
+					rtval = qAbs(dRight);
+					if (!bCity)
+					{
+						rtval += m_xrSetting->rutRightCorrect;
+					}
 					sumr += rtval;
 					rvalnum++;
 				}
@@ -956,11 +973,14 @@ bool hnOutExcelMileManage::appendRutDiseases(QVector<hnOutExcelMile>& vecCells)
 	// 同时处理普通和台账出表：每个采集区间只记所属材质、道路等级的有效病害。
 	rutDiss.clear();
 	QVector<hnOutExcelMile> vecEligible;
-	for (const auto& cell : vecCells)
+	QVector<int> vecEligibleIndex;
+	for (int i = 0; i < vecCells.size(); i++)
 	{
+		const auto& cell = vecCells[i];
 		if (cell.RoadSurface == ROAD_LQ_SURFACE && (m_xrSetting->czDisOutSelectExcel != 2 || cell.RoadGrad > 1))
 		{
 			vecEligible.append(cell);
+			vecEligibleIndex.append(i);
 		}
 	}
 	// 水泥或未选择检测的等级不读车辙文件。
@@ -975,6 +995,9 @@ bool hnOutExcelMileManage::appendRutDiseases(QVector<hnOutExcelMile>& vecCells)
 	}
 	bool bCity = m_standard == HnProjectEnums::CityRoad;
 	QMap<QString, hnRoadTypeSetInfo> mapRules;
+	QVector<int> vecLeftActive(vecCells.size(), 0);
+	QVector<int> vecRightActive(vecCells.size(), 0);
+	hnCityReportRules cityRules;
 	for (int i = 0; i < vecEligible.size(); i++)
 	{
 		const auto& cell = vecEligible[i];
@@ -990,25 +1013,27 @@ bool hnOutExcelMileManage::appendRutDiseases(QVector<hnOutExcelMile>& vecCells)
 			mapRules.insert(cell.RoadDegreestr, rule);
 		}
 		const auto& rule = mapRules[cell.RoadDegreestr];
-		// 城镇左右轮迹独立计量；等级公路取较深轮迹。末段不等待后续采样结束才记入。
-		int nSideCount = 1;
+		// 城镇左右轮迹独立判断，先保留每米状态，再按二维规则合并。
 		if (bCity)
 		{
-			nSideCount = 2;
+			int nIndex = vecEligibleIndex[i];
+			int nDecimals = qBound(0, m_xrSetting->sheetRoundingOffNum, 15);
+			if (rule.dRutThreslodUp > 0.0)
+			{
+				vecLeftActive[nIndex] = cityRules.roundEven(vecLeft[i], nDecimals) > rule.dRutThreslodUp;
+				vecRightActive[nIndex] = cityRules.roundEven(vecRight[i], nDecimals) > rule.dRutThreslodUp;
+			}
+			continue;
 		}
-		for (int j = 0; j < nSideCount; j++)
+		// 等级公路沿用原有逐区间分摊及轻重分级。
 		{
 			double dDepth = vecMax[i];
-			if (bCity)
-			{
-				dDepth = j == 0 ? vecLeft[i] : vecRight[i];
-			}
 			int nLevel = -1;
 			if (rule.dRutThreslodUp > 0.0 && dDepth > rule.dRutThreslodUp)
 			{
 				nLevel = 2;
 			}
-			else if (!bCity && rule.dRutThreslodDown > 0.0 && dDepth > rule.dRutThreslodDown)
+			else if (rule.dRutThreslodDown > 0.0 && dDepth > rule.dRutThreslodDown)
 			{
 				nLevel = 1;
 			}
@@ -1026,11 +1051,67 @@ bool hnOutExcelMileManage::appendRutDiseases(QVector<hnOutExcelMile>& vecCells)
 			disease.dRoadWidth = hnReportProjectInfo::roadWidth(m_project);
 			disease.nRSurfaceType = ROAD_LQ_SURFACE;
 			disease.nDrawType = m_projectSet.nDrawType;
-			disease.nLevel = bCity ? 0 : nLevel;
+			disease.nLevel = nLevel;
 			disease.diseaseWeight = 1.0;
 			strcpy(disease.strDiseaseTableName, "DisCZ");
-			strcpy(disease.strDisName, bCity ? "车辙" : nLevel == 1 ? "车辙.轻" : "车辙.重");
+			if (nLevel == 1)
+			{
+				strcpy(disease.strDisName, QStringLiteral("车辙.轻").toLocal8Bit().constData());
+			}
+			else
+			{
+				strcpy(disease.strDisName, QStringLiteral("车辙.重").toLocal8Bit().constData());
+			}
 			rutDiss.append(disease);
+		}
+	}
+	if (!bCity)
+	{
+		return true;
+	}
+
+	// 二维按连续超阈值的样本数计长，直到下一米不超阈值才生成；
+	// 整段面积落在这一米的起点，未闭合的尾段不生成。
+	for (int nSide = 0; nSide < 2; nSide++)
+	{
+		const QVector<int>* pActive = &vecLeftActive;
+		if (nSide == 1)
+		{
+			pActive = &vecRightActive;
+		}
+		int nLength = 0;
+		for (int i = 0; i < vecCells.size(); i++)
+		{
+			double dPoint = qMin(vecCells[i].getStartDmi(), vecCells[i].getEndDmi());
+			// 台账不连续时不跨缺测区域拼接同一条病害。
+			if (i > 0 && qAbs(dPoint - qMax(vecCells[i - 1].getStartDmi(), vecCells[i - 1].getEndDmi())) > 0.000001)
+			{
+				nLength = 0;
+			}
+			if (pActive->at(i))
+			{
+				nLength++;
+				continue;
+			}
+			if (nLength == 0 || vecCells[i].RoadSurface != ROAD_LQ_SURFACE)
+			{
+				nLength = 0;
+				continue;
+			}
+			hnCommon::hnRoadDiseaseInfo disease;
+			disease.dDmiStart = disease.dDmiEnd = disease.dDmi = disease.dMileage = dPoint;
+			disease.dLength = disease.dRealLen = nLength;
+			disease.dWidth = disease.dReaWidth = m_xrSetting->RutDisWidth;
+			disease.dArea = disease.dRealLen * disease.dReaWidth;
+			disease.dRoadWidth = hnReportProjectInfo::roadWidth(m_project);
+			disease.nRSurfaceType = ROAD_LQ_SURFACE;
+			disease.nDrawType = m_projectSet.nDrawType;
+			disease.nLevel = 0;
+			disease.diseaseWeight = 1.0;
+			strcpy(disease.strDiseaseTableName, "DisCZ");
+			strcpy(disease.strDisName, QStringLiteral("车辙").toLocal8Bit().constData());
+			rutDiss.append(disease);
+			nLength = 0;
 		}
 	}
 	return true;

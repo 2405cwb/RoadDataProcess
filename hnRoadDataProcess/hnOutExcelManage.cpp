@@ -1,4 +1,5 @@
-﻿#include "hnOutExcelManage.h"
+﻿#include "hnCityReportRules.h"
+#include "hnOutExcelManage.h"
 #include <QApplication>
 #include <QEventLoop>
 #include <QMessageBox> 
@@ -2952,97 +2953,100 @@ bool hnOutExcelManage::exportIRIexcel(const QString& saveExcelDir, const QString
 		return false;
 	}
 
-	//获取内容的样式
-	hnXlsxInterface xlsxInterface;
-	//Format contextFormat = xlsxInterface.getContentFormat();
-
-
 	//获取工程信息
 	auto projectInfo = curProject->getCurProSetInfo();
 	//下面这些从第n行开始
 	int rowCount = 4;
 	//获得每一行的数据
 	QVector<hnOutExcelMile> excelMiles = m_outExcelMileManage->getRoadMessageVec();
-	//auto nowProject = p_OutExcelMileManage->getProject();
-	//nowProject.getCurProSetInfo()
-	Format format;
-	QXlsx::Cell* cell;
+	// 城镇设计模板少一列道路编号；分别对准两份模板的 IRI、RQI 和原等级字段。
+	bool bCity = curProject->getBaseStandard() == HnProjectEnums::CityRoad;
+	int nOffset = 0;
+	if (bCity && curProject->getBaseDrawType() == hnCommon::DESIGN)
+	{
+		nOffset = 1;
+	}
+	bool bAdditional = m_ledger || m_xrSetting->outSpeedAndMarkExcel;
 
 	if (m_xrSetting->RQIJudgeType == 0)
 	{
-		xlsx.write(QString("G2"), QStringLiteral("代表IRI"));
+		xlsx.write(2, 7 - nOffset, QStringLiteral("代表IRI"));
 
 	}
 	else
 	{
-		xlsx.write(QString("G2"), QStringLiteral("最大IRI"));
+		xlsx.write(2, 7 - nOffset, QStringLiteral("最大IRI"));
 
 	}
 	for (int i = 0; i < excelMiles.size(); ++i, rowCount++)
 	{
 		auto nowExcelMile = excelMiles.at(i);
-		//开始桩号	
-		double sMile = nowExcelMile.getStartMile();
-		format = xlsx.cellAt("A4")->format();
-		xlsx.write(QString("A%1").arg(rowCount), QString::fromLocal8Bit(projectInfo.strNumber), format);
-		format = xlsx.cellAt("B4")->format();
-
-		xlsx.write(QString("B%1").arg(rowCount), sMile, format);
-		//结束桩号	
-		double eMile = nowExcelMile.getEndMile();
-		xlsx.write(QString("C%1").arg(rowCount), eMile, format);
-		//车道	
-		format = xlsx.cellAt("D4")->format();
-		QString RoadNum = QString::fromLocal8Bit(projectInfo.strRoadNO);
-		xlsx.write(QString("D%1").arg(rowCount), RoadNum, format);
-
-		//左平整度
-		format = xlsx.cellAt("E4")->format();
-		auto lIriValue = nowExcelMile.getLeftIriValue();
-		xlsx.write(QString("E%1").arg(rowCount), lIriValue, format);
-		//右平整度
-		auto rIriValue = nowExcelMile.getRightIriValue();
-		xlsx.write(QString("F%1").arg(rowCount), rIriValue, xlsx.cellAt("F4")->format());
-		//代表平整度
-		auto judgeValue = nowExcelMile.getJudgeIirValue();
-		xlsx.write(QString("G%1").arg(rowCount), judgeValue, xlsx.cellAt("G4")->format());
-
-		//RQI
-		QString IriExcelValue = nowExcelMile.getIriExcelStr();
-		xlsx.write(QString("H%1").arg(rowCount), IriExcelValue, xlsx.cellAt("H4")->format());
-		//评价等级
-		QString grade = nowExcelMile.getIriEvaluateStr("H", rowCount);
-		xlsx.write(QString("I%1").arg(rowCount), grade, xlsx.cellAt("I4")->format());
-		//路面材质
-		QString roadType = nowExcelMile.RoadSurfaceStr;
-		xlsx.write(QString("J%1").arg(rowCount), roadType, xlsx.cellAt("J4")->format());
-		if (m_ledger || m_xrSetting->outSpeedAndMarkExcel)
+		// 保持各模板的原有列与样式，避免设计模式的等级写进路面材质列。
+		if (nOffset == 0)
 		{
-			//车速
-			xlsx.write(QString("K%1").arg(rowCount), (m_ledger && !m_xrSetting->outSpeedAndMarkExcel ? QVariant() : QVariant(nowExcelMile.getSpeed())), xlsx.cellAt("K4")->format());
-			//备注
-			auto markFormat = xlsx.cellAt("L4")->format();
+			xlsx.write(rowCount, 1, QString::fromLocal8Bit(projectInfo.strNumber), xlsx.cellAt(4, 1)->format());
+		}
+		xlsx.write(rowCount, 2 - nOffset, nowExcelMile.getStartMile(), xlsx.cellAt(4, 2 - nOffset)->format());
+		xlsx.write(rowCount, 3 - nOffset, nowExcelMile.getEndMile(), xlsx.cellAt(4, 3 - nOffset)->format());
+		xlsx.write(rowCount, 4 - nOffset, QString::fromLocal8Bit(projectInfo.strRoadNO), xlsx.cellAt(4, 4 - nOffset)->format());
+		xlsx.write(rowCount, 5 - nOffset, nowExcelMile.getLeftIriValue(), xlsx.cellAt(4, 5 - nOffset)->format());
+		xlsx.write(rowCount, 6 - nOffset, nowExcelMile.getRightIriValue(), xlsx.cellAt(4, 6 - nOffset)->format());
+		xlsx.write(rowCount, 7 - nOffset, nowExcelMile.getJudgeIirValue(), xlsx.cellAt(4, 7 - nOffset)->format());
+		xlsx.write(rowCount, 8 - nOffset, nowExcelMile.getIriExcelStr(), xlsx.cellAt(4, 8 - nOffset)->format());
+		QString qstrRqiColumn(QChar('H' - nOffset));
+		xlsx.write(rowCount, 9 - nOffset, nowExcelMile.getIriEvaluateStr(qstrRqiColumn, rowCount), xlsx.cellAt(4, 9 - nOffset)->format());
+		xlsx.write(rowCount, 10 - nOffset, nowExcelMile.RoadSurfaceStr, xlsx.cellAt(4, 10 - nOffset)->format());
+		if (bAdditional)
+		{
+			// 台账保留备注；没有启用车速时台账行的车速为空。
+			QVariant speed;
+			if (!m_ledger || m_xrSetting->outSpeedAndMarkExcel)
+			{
+				speed = nowExcelMile.getSpeed();
+			}
+			xlsx.write(rowCount, 11 - nOffset, speed, xlsx.cellAt(4, 11 - nOffset)->format());
+			auto markFormat = xlsx.cellAt(4, 12 - nOffset)->format();
 			markFormat.setTextWrap(true);
-			QString mark = nowExcelMile.getUnitStr();
-			xlsx.write(QString("L%1").arg(rowCount), mark, markFormat);
+			xlsx.write(rowCount, 12 - nOffset, nowExcelMile.getUnitStr(), markFormat);
 		}
-
-
 	}
 
-	if (!m_ledger && m_xrSetting->outExcelNeedSort)
+	if (!m_ledger && m_xrSetting->outExcelNeedSort && projectInfo.nLineType == -1)
 	{
-		if (projectInfo.nLineType == -1)
+		xlsx.swapColumns(4, 2 - nOffset, 3 - nOffset);
+		xlsx.reverseRowsFrom(2 - nOffset, 12 - nOffset, 4);
+	}
+
+	if (!bAdditional)
+	{
+		xlsx.deleteLastColumn(11 - nOffset);
+		xlsx.deleteLastColumn(11 - nOffset);
+	}
+	// 先处理可选列再写公式：模板删列会搬移单元格值，不能搬动新公式。
+	if (bCity)
+	{
+		hnCityReportRules cityRules;
+		int nIriGrade = 11 - nOffset;
+		if (bAdditional)
 		{
-			xlsx.swapColumns(4, 2, 3);
-			xlsx.reverseRowsFrom(2, 12, 4);
+			nIriGrade += 2;
 		}
-	}
-
-	if (!m_ledger && !m_xrSetting->outSpeedAndMarkExcel)
-	{
-		xlsx.deleteLastColumn(11);
-		xlsx.deleteLastColumn(11);
+		const auto headerFormat = xlsx.cellAt(2, 9 - nOffset)->format();
+		xlsx.mergeCells(QXlsx::CellRange(2, nIriGrade, 3, nIriGrade), headerFormat);
+		xlsx.write(2, nIriGrade, QStringLiteral("IRI 评价等级"), headerFormat);
+		xlsx.setColumnWidth(nIriGrade, nIriGrade, 16);
+		const auto dataFormat = xlsx.cellAt(4, 9 - nOffset)->format();
+		for (int i = 0; i < excelMiles.size(); i++)
+		{
+			// 无测值不判级；采用对应路段等级和二维的原始 IRI 取值规则。
+			if (!excelMiles[i].getIriExcelStr().isEmpty())
+			{
+				int nRow = i + 4;
+				QString qstrGrade = cityRules.iriGradeFormula(excelMiles[i].RoadDegreestr, nRow,
+					curProject->get2DProject()->_IsDIRIMTD, 5 - nOffset);
+				xlsx.write(nRow, nIriGrade, qstrGrade, dataFormat);
+			}
+		}
 	}
 	//工程信息
 	exportProjectInfoSheet(xlsx, curProject);

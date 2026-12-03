@@ -176,7 +176,7 @@ struct hnReportProjectInfo
 class hnOutExcelMileManage
 {
 public:
-    struct Set { double RutDisWidth = 0.4; int czDisOutSelectExcel = 1; } setting;
+    struct Set { double RutDisWidth = 0.4; int czDisOutSelectExcel = 1; int sheetRoundingOffNum = 1; } setting;
     struct ProjectSet { int nDrawType = 0; } m_projectSet;
     hnRutProjectStub project;
     hnRutProjectStub* m_project = &project;
@@ -194,9 +194,11 @@ public:
     void reportExcelError(const QString&) {}
     bool appendRutDiseases(QVector<hnOutExcelMile>& vecCells);
 };
+#include "../../hnRoadDataProcess/hnCityReportRules.h"
+#include "../../hnRoadDataProcess/DrPciCalculator.h"
 #include "production-rut.inc"
 
-// 覆盖实际出表函数的阈值、分左右轮迹、跨边界区间、末段和两种规范的分级。
+// 检查实际出表函数的阈值、左右轮迹、共享分段边界以及二维未闭合尾段规则。
 int checkRutDiseaseThreshold()
 {
     hnOutExcelMileManage worker;
@@ -209,10 +211,39 @@ int checkRutDiseaseThreshold()
     cells[2].start = 2.5;
     cells[2].end = 2.0;
     CHECK(worker.appendRutDiseases(cells));
-    CHECK(worker.rutDiss.size() == 3);
-    CHECK(near(worker.rutDiss.at(0).dArea, 0.4) && near(worker.rutDiss.at(1).dArea, 0.4));
-    CHECK(near(worker.rutDiss.at(2).dArea, 0.2) && near(worker.rutDiss.at(2).dDmiStart, 2.0));
-    CHECK(worker.rutDiss.at(2).nLevel == 0);
+    CHECK(worker.rutDiss.size() == 1);
+    // 左侧末段仍超阈值，二维不生成；右侧起点在下一段，面积不向前分摊。
+    const auto& rut = worker.rutDiss.at(0);
+    CHECK(near(rut.dArea, 0.4) && near(rut.dDmiStart, 2.0) && near(rut.dDmiEnd, 2.0));
+    CHECK(rut.nLevel == 0);
+    double area = 0.0;
+    CHECK(hnDrPci::clippedWeightedArea(rut.dDmiStart, rut.dDmiEnd, rut.dArea, 1.0, 0.0, 2.0, area) && near(area, 0.0));
+    CHECK(hnDrPci::clippedWeightedArea(rut.dDmiStart, rut.dDmiEnd, rut.dArea, 1.0, 2.0, 3.0, area) && near(area, 0.4));
+
+    worker.left[0] = 15.6;
+    worker.left[2] = 15.0;
+    CHECK(worker.appendRutDiseases(cells));
+    CHECK(worker.rutDiss.size() == 2);
+    CHECK(near(worker.rutDiss.at(0).dArea, 0.8) && near(worker.rutDiss.at(0).dDmiStart, 2.0));
+    CHECK(near(worker.rutDiss.at(1).dArea, 0.4) && near(worker.rutDiss.at(1).dDmiStart, 2.0));
+
+    hnCityReportRules cityRules;
+    CHECK(near(cityRules.roundEven(14.5, 0), 14.0) && near(cityRules.roundEven(15.5, 0), 16.0));
+    struct IriCase { const char* road; const char* a; const char* b; const char* c; };
+    const IriCase cases[] = {
+        {u8"快速路", "2.6", "4.1", "7.3"}, {u8"主干路", "4.1", "5.7", "7.8"},
+        {u8"次干路", "4.1", "5.7", "7.8"}, {u8"支路", "4.6", "6.6", "8.3"}
+    };
+    for (const auto& item : cases)
+    {
+        const QString road = QString::fromUtf8(item.road);
+        const QString pattern = QStringLiteral("=IF(%1<=%2,\"A\",IF(%1<=%3,\"B\",IF(%1<=%4,\"C\",\"D\")))");
+        const QString a = QString::fromLatin1(item.a);
+        const QString b = QString::fromLatin1(item.b);
+        const QString c = QString::fromLatin1(item.c);
+        CHECK(cityRules.iriGradeFormula(road, 4, false) == pattern.arg(QStringLiteral("E4"), a, b, c));
+        CHECK(cityRules.iriGradeFormula(road, 4, true) == pattern.arg(QStringLiteral("AVERAGE(E4:F4)"), a, b, c));
+    }
     worker.m_standard = HnProjectEnums::DegreeRoad2018;
     CHECK(worker.appendRutDiseases(cells));
     CHECK(worker.rutDiss.size() == 3);
@@ -377,6 +408,11 @@ int main(int argc, char** argv)
     CHECK(checkAreaDisplay() == 0);
     CHECK(checkRutDiseaseThreshold() == 0);
     const QString source = app.arguments().at(1);
+    if (source == QStringLiteral("--city-report"))
+    {
+        std::cout << "PASS: City IRI thresholds, two rut tracks, shared boundary and unclosed tail\n";
+        return 0;
+    }
     if (app.arguments().contains(QStringLiteral("--city")))
     {
         return checkLegacyCity(source);
