@@ -66,6 +66,9 @@ protected:
 	// 分割病害
 	bool segDisease(double dBegMile, double dEndMile, hnDiseaseInfoBase* roadDisease);
 
+	// 截取报表病害在所属车道内的横向范围，不修改原始报表尺寸。
+	bool clipDiseaseToLane(hnDiseaseInfoBase* disease, int lane, double laneWidth);
+
 protected:
 	// 起始里程
 	double m_dBegMileage;

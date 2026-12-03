@@ -1,5 +1,6 @@
 #include "hnDataManager.h"
 #include "../hnCommon/hnDiseaseAreaRule.h"
+#include "../hnCommon/hnLineCameraDiseaseGeometry.h"
 #include <QCoreApplication>
 #include <QDir>
 #include "..\hnProject\hnProjectManager.h"
@@ -556,6 +557,18 @@ namespace hnApp
  
 	void hnDataManager::setDiseaseCalcuteSize( hnRoadDiseaseInfo& dis)
 	{
+        // 线阵小框按当前物理比例计量，不依赖识别库是否有匹配的轻重等级参数。
+        auto project = getCurrentProject();
+        if (project && project->isLineCameraProject() && dis.nDrawType == 1
+            && project->getLineCameraInfo().validAreaConfigured)
+        {
+            const hnPro::hnLineCameraInfo& info = project->getLineCameraInfo();
+            hnCommon::hnLineCameraDiseaseGeometry geometry;
+            if (!geometry.update(dis, info.imageHeight, info.meterPerPixelWidth(),
+                info.meterPerPixelHeight(), project->getCurProSetInfo().dRoadWidth)) dis.dArea = 0.0;
+            return;
+        }
+
 		int drawType = hnApp::hnDataManager::getDataManager()->getCurrentProject()->getCurProSetInfo().nDrawType;
 		HnProjectEnums::StandardParmTypeEnum type = HnProjectEnums::roadTypeQStringToEnum(dis.strRoadStandard);
 		hnDiseaseSetInfo setInfo;
@@ -2091,7 +2104,19 @@ namespace hnApp
 			// 自动化小框：面积按小方格数量计算；计算长宽默认沿用最大外接矩形真实长宽。
 			calcwidth = realwidth;
 			calcheight = realheight;
-			dis.dArea = dis.vec2dRect.size() * 0.1*0.1;
+            auto project = getCurrentProject();
+            if (project && project->isLineCameraProject() && project->getLineCameraInfo().validAreaConfigured)
+            {
+                // 线阵小框可能被有效区域裁成残格，面积按原图几何并集和当前比例计算。
+                const hnPro::hnLineCameraInfo& info = project->getLineCameraInfo();
+                hnCommon::hnLineCameraDiseaseGeometry geometry;
+                if (!geometry.update(dis, info.imageHeight, info.meterPerPixelWidth(),
+                    info.meterPerPixelHeight(), project->getCurProSetInfo().dRoadWidth)) dis.dArea = 0.0;
+            }
+            else
+            {
+                dis.dArea = dis.vec2dRect.size() * 0.1 * 0.1;
+            }
 		} 
 		else
 		{	 ///面积公式：

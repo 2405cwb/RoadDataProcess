@@ -1,100 +1,59 @@
 #pragma once
-
-#include <QDialog>
-#include <QGroupBox>
-#include <QFileDialog>
-#include <QLabel>
-#include <QPushButton>
-#include <QLineEdit>
-#include <QCheckBox>
-#include <QRadioButton>
-#include <QGridLayout>
-#include <QHBoxLayout>
-#include <QVBoxLayout>
-#include <QMessageBox>
+#include <QtWidgets>
 #include "hnDxfInfoPreprocess.h"
-
 
 class hnDxfCaculateDialog : public QDialog
 {
-	Q_OBJECT
-
+    Q_OBJECT
 public:
-	hnDxfCaculateDialog(QWidget *parent = Q_NULLPTR);
-	~hnDxfCaculateDialog();
-
-private:
-	//初始化ui
-	void initUI();
-	//初始化车道excel选择的布局
-	void initLaneExcelChooseWidgets(QGridLayout *layout);
-	//添加车道每行的窗口
-	void addLaneRowWidgets(QGridLayout *layout,int row,const QString &labelText);
-	//更新按钮状态 row为当前点击按钮的行序号
-	void updatePushButtonState(QGridLayout *layout, int row);
-	//更新lineEdit状态   row为当前点击按钮的行序号
-	void updateLineEditState(QGridLayout *layout, int row);
-
+    explicit hnDxfCaculateDialog(QWidget* parent = NULL);
+protected:
+    void showEvent(QShowEvent* event) override;
+    void reject() override;
+    void closeEvent(QCloseEvent* event) override;
 private slots:
-	//槽函数 选择报表文件按钮点击 
-	void slot_chooseExcelPushButtonCliecked();
-	//槽函数 取消按钮点击
-	void slot_cancelPushButtonClicked();
-	//槽函数 确定按钮点击
-	void slot_okPushButtonClicked();
-	//国省道checkBox状态变化
-	void slot_nationProvincialRoadCheckBoxStateChanged(bool state);
-
+    void addLane();
+    void removeLane();
+    void chooseReport();
+    void copyReportPath();
+    void chooseDirectory();
+    void validateInputs();
+    void rangeEdited();
+    void restoreRange();
+    void widthEdited();
+    void restoreWidth();
+    void startExport();
+    void updateStage(const QString& text);
+    void openDirectory();
+    void openMaterialDirectory();
 private:
-	// 国省道消息对话框提示
-	void nationProvincialRoadMessageBoxInfo();
-	
-private:
-	//预处理上行的文件
-	int preprocessUpFile(const QString &saveDirName);
-
-	//预处理下行的文件
-	int preProcessDownFile(const QString &saveDirName);
-
-	// 预处理全幅的文件
-	int preProcessAllFile(const QString &saveDirName);
-
-private:
-	//根据用户在界面上的选择，获取excel表名，如果选择有问题，则返回空的QStringlist
-	QStringList getExcelFileNames();
-	//获取excel表名的集合 根据布局来
-	QStringList getExcelFileNames(QGridLayout *layout);
-
-private:
-	//上行的group box
-	QGroupBox *m_upGroupBox;
-	//下行的group box
-	QGroupBox *m_downGroupBox;
-	//主布局 垂直布局
-	QVBoxLayout *m_mainVBoxLineEdit;
-	//上行的栅格布局
-	QGridLayout *m_upGridLayout;
-	//下行的栅格布局
-	QGridLayout *m_downGridlayout;
-	//最下面的选项布局
-	QHBoxLayout *m_optionHBoxLayout;
-	//全幅 radio button
-	QRadioButton *m_allRadioButton;
-	//上行右幅 radio button
-	QRadioButton *m_rightRadioButton;
-	//下行左幅  radio button
-	QRadioButton *m_leftRadioButton;
-	//国省道 check box
-	QCheckBox *m_nationProvincialRoadCheckBox;
-	//起始里程line edit
-	QLineEdit *m_beginMileLineEdit;
-	//终止里程line edit
-	QLineEdit *m_endMileLineEdit;
-	//确定按钮
-	QPushButton *m_okPushButton;
-	//取消按钮
-	QPushButton *m_cancelPushButton;
-	//路面宽度 line edit
-	QLineEdit *m_roadWidthLineEdit;
-	
+    void createLanePage(int side);
+    void appendLane(int side);
+    QStringList selectedFiles(int side) const;
+    void setBusy(bool busy);
+    QWidget* m_inputs;
+    QWidget* m_outputControls;
+    QComboBox* m_mode;
+    QCheckBox* m_provincial;
+    QTabWidget* m_tabs;
+    QTableWidget* m_lanes[2];
+    QPushButton* m_add[2];
+    QPushButton* m_remove[2];
+    QLineEdit* m_begin;
+    QLineEdit* m_end;
+    QLineEdit* m_width;
+    QLineEdit* m_directory;
+    QListWidget* m_issues;
+    QLabel* m_status;
+    QLabel* m_materialPreview;
+    QPushButton* m_openMaterial[2];
+    QPushButton* m_export;
+    QPushButton* m_close;
+    QPushButton* m_open;
+    bool m_busy;
+    bool m_manualRange;
+    bool m_manualWidth;
+    bool m_validating;
+    QMap<QString, hnDxfReportInfo> m_reports;
+    QMap<QString, QString> m_reportStamps;
 };

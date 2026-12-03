@@ -254,6 +254,10 @@ private:
 	//根据自动化模式病害的坐标矩形数组，创建写入数据库的2d坐标数组
 	vector<hn2dRectI> generateLittleFrameHn2dRectVector(const QVector<QRect> &rects);
 
+	// 小框移动按角点转换，保留跨图像接缝的格子几何。
+	bool translateLittleFramePoint(const hn2dPointWithMileI& source, const QPoint& offset,
+		hn2dPointWithMileI& target, hn3dPointWithMileI* target3d);
+
 	bool makeLittleFrameHn2dRect(const QRect&bigImageRect,hn2dRectI& hnRect);
 
 	//根据自动化模式病害的坐标矩形数组，创建写入数据库的3d坐标数组

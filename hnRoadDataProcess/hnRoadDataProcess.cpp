@@ -149,12 +149,13 @@ static double projectDistanceFromRightEdge(hnPro::hnProject* project, double sou
 	{
 		return 0.0;
 	}
-	if (project->isLineCameraProject())
-	{
-		return project->getLineCameraInfo().distanceFromRight(sourcePixelX);
-	}
-	const double width = project->getCurProSetInfo().dRoadWidth;
-	return qBound(0.0, width - sourcePixelX * project->getCurProSetInfo().dRadioX, width);
+	const double width = project->effectiveRoadWidth();
+	const double sourceDistance = project->isLineCameraProject()
+		? project->getLineCameraInfo().distanceFromRight(sourcePixelX)
+		: qBound(0.0, width - sourcePixelX * project->getCurProSetInfo().dRadioX, width);
+	// 与统计表一致，输出病害中心到水平镜像后显示右侧的距离。
+	const bool mirrored = project->get2DProject() && project->get2DProject()->getIsHMirrored();
+	return mirrored ? qBound(0.0, width - sourceDistance, width) : sourceDistance;
 }
 
 static bool ensureLineCameraAreasForRecentProjects(std::vector<hnCommon::hnProjectDataInfo>& projects, QWidget* parent)

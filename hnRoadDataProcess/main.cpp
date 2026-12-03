@@ -4,6 +4,8 @@
 
 #include "hnRoadDataProcess.h"
 #include <QtWidgets/QApplication>
+#include <QtWidgets/QMessageBox>
+#include <cstring>
 #include "logMgr.h"
 #include <windows.h>
 #include <QDateTime>
@@ -22,6 +24,12 @@
 
 namespace
 {
+	bool hnHasDiseaseSeamGeometryFix()
+	{
+		const HMODULE application = ::GetModuleHandleW(L"hnApplication.dll");
+		return application && ::GetProcAddress(application, "hnDiseaseSeamGeometryV2");
+	}
+
 	// Qt 5.8 必须在 QApplication 创建前把进程设为逐显示器 DPI 感知。
 	// 原来的 SetProcessDPIAware 只按主屏缩放工作，跨 150%/100% 屏幕后会产生全局鼠标坐标偏移。
 	bool hnEnablePerMonitorDpiAwareness()
@@ -94,6 +102,11 @@ void logOutput(QtMsgType type, const QMessageLogContext &context, const QString 
 
 int main(int argc, char *argv[])
 {
+	const bool diseaseGeometryFixed = hnHasDiseaseSeamGeometryFix();
+	if (argc == 2 && std::strcmp(argv[1], "--check-disease-repair-build") == 0)
+	{
+		return diseaseGeometryFixed ? 0 : 2;
+	}
 	hnEnablePerMonitorDpiAwareness();
 	QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
 	//开启qt的高
@@ -106,6 +119,12 @@ int main(int argc, char *argv[])
 
 	try {
     QApplication a(argc, argv);
+	if (!diseaseGeometryFixed)
+	{
+		QMessageBox::critical(nullptr, QStringLiteral("更新不完整"),
+			QStringLiteral("当前加载的 hnApplication.dll 不包含病害计量修复。请关闭软件，并使用同一个更新包同时替换 EXE 和 DLL。"));
+		return 2;
+	}
 	#ifdef _DEBUG
 	qDebug().noquote() << "[HN_PERF][AppStart]" << "time=" << QDateTime::currentDateTime().toString("yyyy-MM-dd hh:mm:ss.zzz");
 	#endif

@@ -31,6 +31,7 @@
 static ofstream filef("E://dota00.txt");
 
 hnOutDiseaseDxfProvinceRoad::hnOutDiseaseDxfProvinceRoad(void)
+	: m_currentDiseaseRow(0)
 {
 	// 单位长度
 	m_nPixelWidth = 1;
@@ -62,7 +63,7 @@ bool hnOutDiseaseDxfProvinceRoad::outDiseaseDxf(const char* outPath, hnGridDisea
 	DL_WriterA* dw = dxf->out(outPath, exportVersion);
 	if(dw == NULL)
 	{
-		MessageBox(NULL,L"dxf无法打开",NULL,MB_OK);
+		delete dxf;
 		return false;
 	}
 	m_gridDisease = gridDisease;
@@ -100,11 +101,12 @@ bool hnOutDiseaseDxfProvinceRoad::outDiseaseDxf(const char* outPath, hnGridDisea
 
 	dw->dxfEOF();
 	dw->close();
+	const bool writeSucceeded = !dw->openFailed();
 	delete dw;
 	dw = NULL;
 	delete dxf;
 	dxf = NULL;
-	return true;
+	return writeSucceeded;
 }
 
 // 设置中心线类型
@@ -942,6 +944,13 @@ void hnOutDiseaseDxfProvinceRoad::drawRoad(DL_Dxf* dxf, DL_WriterA* dw, double d
 void hnOutDiseaseDxfProvinceRoad::drawDisease(const char* strBlock,
 	hnDiseaseInfoBase* diseaseInfo, DL_Dxf* dxf, DL_WriterA* dw)
 {
+    if (!diseaseInfo || diseaseInfo->vecPt.empty() || m_divideMile <= 0) return;
+    double firstMileage = diseaseInfo->vecPt.front().dx;
+    for (size_t point = 1; point < diseaseInfo->vecPt.size(); ++point)
+        firstMileage = min(firstMileage, diseaseInfo->vecPt[point].dx);
+    const double rowLength = m_divideMile / 5.0;
+    m_currentDiseaseRow = max(0, min(4, static_cast<int>(floor(firstMileage / rowLength))));
+
 	// 块名称
 	string strBlockName = diseaseInfo->getBlockName();
 	if (strBlockName == "")
@@ -1291,34 +1300,12 @@ void hnOutDiseaseDxfProvinceRoad::drawRemark(string strBegMileage, string strEnd
 // 坐标转换--usertoscreen
 void hnOutDiseaseDxfProvinceRoad::convertCoord(double dx, double dy, double& outX, double& outY)
 {
-	double dTemp = dx;
+	// 行段已由 segGroupDisease 拆分。不能根据每个顶点各自取余，否则终点
+	// 恰好落在整百米时会跳到下一行，并与本行起点连成跨行长斜线。
+	const double rowLength = m_divideMile / 5.0;
+	double dTemp = dx - m_currentDiseaseRow * rowLength;
+	const int nRowType = 4 - m_currentDiseaseRow;
 
-	int nRowType = 0;
-	if (dTemp < m_divideMile/5)
-	{
-		nRowType = 4;
-	}
-	else if (dTemp >= m_divideMile/5 && dTemp < m_divideMile/5*2)
-	{
-		nRowType = 3;
-		dTemp = dTemp - m_divideMile/5;
-	}
-	else if (dTemp >= m_divideMile/5*2 && dTemp < m_divideMile/5*3)
-	{
-		nRowType = 2;
-		dTemp = dTemp - m_divideMile/5*2;
-	}
-	else if (dTemp >= m_divideMile/5*3 && dTemp < m_divideMile/5*4)
-	{
-		nRowType = 1;
-		dTemp = dTemp - m_divideMile/5*3;
-	}
-	else
-	{
-		nRowType = 0;
-		dTemp = dTemp - m_divideMile/5*4;
-	}
-	
 	// X坐标
 	outX = dTemp / (m_divideMile/5.)*(10*SCALE_ROAD_X) + DRAW_ROAD_X;
 

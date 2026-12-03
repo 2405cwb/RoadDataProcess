@@ -406,6 +406,8 @@ protected:
 	bool selectSdkDiseaseAtViewportPoint(const QPoint& viewportPoint);
 
 	// 合并模式直接使用 SDK scene 命中病害，避免回退到已失效的旧 widget 坐标命中。
+	// F2 模式直接按 SDK 显示图层删除大框及设计病害。
+	bool handleSdkDeleteMousePress(QMouseEvent* mouseEvent);
 	bool handleSdkMergeMousePress(QMouseEvent* mouseEvent);
 	bool mergeSdkAreaDiseases();
 

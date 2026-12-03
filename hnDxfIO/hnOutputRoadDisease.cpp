@@ -646,6 +646,35 @@ bool hnOutputRoadDisease::divideDiseaseGroup(vector<hnGridDiseaseInfo>& vecGrid)
 }
 
 // 分割病害
+// 报表生成的是轴对齐矩形，截取两个横向边界即可保留车道内部分。
+bool hnOutputRoadDisease::clipDiseaseToLane(hnDiseaseInfoBase* disease, int lane, double laneWidth)
+{
+    if (!disease || disease->vecPt.size() != 4 || lane < 0 || laneWidth <= 0.0)
+    {
+        return false;
+    }
+    const double laneBegin = lane * laneWidth;
+    const double laneEnd = laneBegin + laneWidth;
+    double minY = disease->vecPt[0].dy;
+    double maxY = minY;
+    for (size_t point = 1; point < disease->vecPt.size(); ++point)
+    {
+        minY = min(minY, disease->vecPt[point].dy);
+        maxY = max(maxY, disease->vecPt[point].dy);
+    }
+    // 完全位于车道外的病害不生成退化边框或线段。
+    if (maxY <= laneBegin || minY >= laneEnd)
+    {
+        return false;
+    }
+    for (size_t point = 0; point < disease->vecPt.size(); ++point)
+    {
+        disease->vecPt[point].dy = max(laneBegin, min(laneEnd, disease->vecPt[point].dy));
+    }
+    disease->dWidth = min(maxY, laneEnd) - max(minY, laneBegin);
+    return true;
+}
+
 bool hnOutputRoadDisease::segGroupDisease(hnGridDiseaseInfo& gridDisease)
 {
 	// 分割跨500m里程病害
@@ -673,38 +702,21 @@ bool hnOutputRoadDisease::segGroupDisease(hnGridDiseaseInfo& gridDisease)
 
 		for (int j = 0; j < gridDisease.vecDiseaseInfo.size(); j++)
 		{
-			if ((gridDisease.vecDiseaseInfo[j]->dBegMileage > dBegMile &&
-				gridDisease.vecDiseaseInfo[j]->dBegMileage < dEndMile) ||
-				(gridDisease.vecDiseaseInfo[j]->dEndMileage > dBegMile &&
-				gridDisease.vecDiseaseInfo[j]->dEndMileage < dEndMile) )
-			{
-				roadTempInfo = gridDisease.vecDiseaseInfo[j]->clone();
-			
-				// 分割病害
-				if (!segDisease(dBegMile, dEndMile, roadTempInfo))
-				{
-					continue;
-				}
-
-				vecAllDisease.push_back(roadTempInfo);
-				continue;
-			}
-
-			if ((dBegMile > gridDisease.vecDiseaseInfo[j]->dBegMileage &&
-				dBegMile < gridDisease.vecDiseaseInfo[j]->dEndMileage) ||
-				(dEndMile > gridDisease.vecDiseaseInfo[j]->dBegMileage &&
-				dEndMile < gridDisease.vecDiseaseInfo[j]->dEndMileage))
-			{
-				roadTempInfo = gridDisease.vecDiseaseInfo[j]->clone();
-
-				// 分割病害
-				if (!segDisease(dBegMile, dEndMile, roadTempInfo))
-				{
-					continue;
-				}
-
-				vecAllDisease.push_back(roadTempInfo);
-			}
+            const double begin = gridDisease.vecDiseaseInfo[j]->dBegMileage;
+            const double end = gridDisease.vecDiseaseInfo[j]->dEndMileage;
+            // 按行段的半开区间选择：恰好覆盖一整行的病害也必须保留；
+            // 零纵向长度的横向病害归入起点所在行，避免重复出图。
+            if ((begin < dEndMile && end > dBegMile)
+                || (abs(end - begin) <= 0.000001 && begin >= dBegMile && begin < dEndMile))
+            {
+                roadTempInfo = gridDisease.vecDiseaseInfo[j]->clone();
+                if (!segDisease(dBegMile, dEndMile, roadTempInfo))
+                {
+                    delete roadTempInfo;
+                    continue;
+                }
+                vecAllDisease.push_back(roadTempInfo);
+            }
 		}
 	}
 

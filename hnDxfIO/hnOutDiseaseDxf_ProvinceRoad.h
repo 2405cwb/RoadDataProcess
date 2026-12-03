@@ -99,5 +99,7 @@ private:
 	int symbolLine;
 
 	int m_divideMile;
+	// 同一个已分段病害的所有点使用同一绘图行，包含该行的终点边界。
+	int m_currentDiseaseRow;
 };
 

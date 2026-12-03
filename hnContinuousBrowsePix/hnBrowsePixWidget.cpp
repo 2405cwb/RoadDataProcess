@@ -194,6 +194,11 @@ QPoint hnBrowsePixWidget::singleImagePointToBigImagePoint(const QPoint & imagePo
 	//frameIdx = this->m_pixNameMap.key(pixName);
 
 	frameIdx = this->m_reversePixNameMap.value(pixName, -1);
+	// 未找到图片时立即返回失败坐标，不能把 -1 帧继续换算成合法位置。
+	if (frameIdx < 1)
+	{
+		return QPoint(-1, -1);
+	}
 	/*
 		auto end = std::chrono::high_resolution_clock::now();
 
@@ -220,12 +225,12 @@ QPoint hnBrowsePixWidget::singleImagePointToBigImagePoint(const QPoint & imagePo
 	dstPoint.setX(imagePoint.x());
 
 	//当前帧到底部帧的差值
-	qreal difference = (frameIdx * 1.0 - this->m_buttomFrameIdx) * m_pixHeight;
+	const int imageOffset = qRound(currentPaintImageSize().height() + (m_buttomFrameIdx - 1.0) * m_pixHeight);
 
 	//y值做计算  从底部往上面算
 	//int y = (frameIdx * 1.0 - this->m_buttomFrameIdx) * m_pixHeight + imagePoint.y();
-	const int imageHeight = currentPaintImageSize().height();
-	int y = imageHeight - difference - (m_pixHeight - imagePoint.y());
+	// 公共偏移统一取整，避免滚动小数的浮点误差截断掉一行。
+	int y = imageOffset - frameIdx * m_pixHeight + imagePoint.y();
 	//设置y值
 	dstPoint.setY(y);
 
@@ -234,81 +239,18 @@ QPoint hnBrowsePixWidget::singleImagePointToBigImagePoint(const QPoint & imagePo
 
 QPoint hnBrowsePixWidget::bigImagePointToSingleImagePoint(const QPoint & labelImagePoint, QString * pixName)
 {
-	//获取帧序号 
-	int frameIdx = getFrameIdxFromImagePoint(labelImagePoint);
-
-	//找到该序号对应的图片
-	auto iter = m_pixNameMap.find(frameIdx);
-
-	//异常处理
-	if (iter == m_pixNameMap.end())
-	{
-		*pixName = "";
-		return QPoint(-1, -1);
-
-		//QPoint point;
-		//point.setX(labelImagePoint.x());
-		//if (frameIdx < 1)
-		//{		
-
-		//	*pixName = m_pixNameMap.first();
-		//	point.setY(0);
-		//}
-		//else if (frameIdx > m_pixNameMap.size())
-		//{
-
-		//	point.setY(m_pixHeight);
-		//	*pixName = m_pixNameMap.last();
-		//}
-		//else //这种情况基本不会发生，上面两种情况，加正常情况，会涵盖所有情况
-		//{
-		//	*pixName = "";
-		//	point = QPoint(-1, -1);
-		//}
-		//return point;
-
-	}
-	//给图片名字赋值
-	*pixName = iter.value();
-
-	//底部帧序号除以1.0 取余数
-	qreal idxMod = this->getMod(m_buttomFrameIdx, 1.0);
-
-	//计算的坐标结果
-	QPoint dstPoint;
-
-	//如果底部帧序号为一整张
-	if (idxMod < 0.3)
-	{
-		//当前帧与底部帧的差值
-		double difference = (frameIdx*1.0 - m_buttomFrameIdx)*m_pixHeight;
-		int h = currentPaintImageSize().height();
-		int y = (h - difference) - labelImagePoint.y();
-
-		y = m_pixHeight - y;
-
-		dstPoint.setX(labelImagePoint.x());
-
-		dstPoint.setY(y);
-	}
-	//如果底部帧序号 为半张
-	else
-	{
-		//TODO cwb 这个地方有问题导致 半幅二维绘制后三维不显示
-		//弄不清楚就在纸上画一画，算一算他是怎么动的
-		int h = currentPaintImageSize().height();
-		int y = (frameIdx + 1 - m_buttomFrameIdx)*this->m_pixHeight - (h- labelImagePoint.y());
-	 
-		dstPoint.setX(labelImagePoint.x());
-
-		dstPoint.setY(y);
-
-	}
-
-
-
-
-	return dstPoint;
+    int frameIdx = getFrameIdxFromImagePoint(labelImagePoint);
+    auto iter = m_pixNameMap.constFind(frameIdx);
+    if (iter == m_pixNameMap.constEnd())
+    {
+        *pixName = "";
+        return QPoint(-1, -1);
+    }
+    *pixName = iter.value();
+    // 精确反解单图转大图的公式，避免任意滚动位置被当作半帧处理。
+    const int imageHeight = currentPaintImageSize().height();
+    const int imageOffset = qRound(imageHeight + (m_buttomFrameIdx - 1.0) * m_pixHeight);
+    return QPoint(labelImagePoint.x(), labelImagePoint.y() - imageOffset + frameIdx * m_pixHeight);
 }
 
 QPoint hnBrowsePixWidget::screenPointToBigImagePoint(const QPoint & point)
@@ -940,57 +882,21 @@ QPoint hnBrowsePixWidget::transformPos(const QPoint & point)
 
 int hnBrowsePixWidget::getFrameIdxFromImagePoint(const QPoint & point)
 {
-	//帧序号
-	int frameIdx;
-	//先判断底部坐标的帧数是整张 还是半张
-	qreal mod = this->getMod(m_buttomFrameIdx, 1.0);
-
-	//我们这里认为  余数大于0.3  他就是半张  如果小于0.3  他就是整张
-	auto tempHh = this->height();
-	auto tempHHH = this->m_tmpPixImageWithoutDisease.height();
-	//当前高度
-	int h = this->m_tmpPixImageWithoutDisease.height() -  point.y();
-
-	//图片在底部上面的张数
-	int num = 0;
-
-	//算出单张图片映射到大图片上的图片高度
-	//int pixMapHeight = (this->width() * m_pixHeight) / m_pixWidth;
-	int pixMapHeight = m_pixHeight;
-	//整张的时候
-	if (mod < 0.3) 
-	{
-		//图片在底部上面的张数
-		num = h / pixMapHeight;
-		//算帧数
-		frameIdx = m_buttomFrameIdx + num;
-	}
-	//半张的时候
-	else			
-	{
-		//如果高度不足半张
-		if (h <= 0.5*pixMapHeight)
-		{
-				 num = h / pixMapHeight;
-				frameIdx  =  m_buttomFrameIdx - 0.5+num;
-				
-				return frameIdx;
-
-		    //frameIdx = m_buttomFrameIdx - 0.5;
-			//return frameIdx;
-		}
-		num = (h - pixMapHeight*0.5) / pixMapHeight;
-		//算帧数
-		frameIdx = m_buttomFrameIdx + 0.5 + num;
-
-	}
-	//如果h小于零，帧序号就减一
-	if (h < 0)
-	{
-		frameIdx--;
-	}
-
-	return frameIdx;
+    if (m_pixHeight <= 0 || m_pixNameMap.isEmpty())
+    {
+        return -1;
+    }
+    // 与单图转大图使用相同的逻辑高度；SDK 模式下旧缓存图像可能为空或尺寸滞后。
+    // 直接反解正向公式，支持任意滚动小数，不再只区分整帧和半帧。
+    const int imageOffset = qRound(currentPaintImageSize().height() + (m_buttomFrameIdx - 1.0) * m_pixHeight);
+    const qreal framePosition = (imageOffset - point.y()) * 1.0 / m_pixHeight;
+    int frameIdx = qCeil(framePosition);
+    // 接缝归属上方图像的 y=0；工程最底边单独归属首图的 y=图高。
+    if (frameIdx == 0 && qAbs(framePosition) < 1e-9)
+    {
+        frameIdx = 1;
+    }
+    return frameIdx;
 }
 
 qreal hnBrowsePixWidget::getMod(qreal a, qreal b)

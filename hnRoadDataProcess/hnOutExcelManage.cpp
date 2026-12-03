@@ -257,13 +257,13 @@ namespace
 		{
 			return 0.0;
 		}
-		if (project->isLineCameraProject())
-		{
-			return project->getLineCameraInfo().distanceFromRight(centerPixel);
-		}
 		const double width = reportRoadWidth(project);
-		const double centerMeter = centerPixel * project->getCurProSetInfo().dRadioX;
-		return qBound(0.0, width - centerMeter, width);
+		const double sourceDistance = project->isLineCameraProject()
+			? project->getLineCameraInfo().distanceFromRight(centerPixel)
+			: qBound(0.0, width - centerPixel * project->getCurProSetInfo().dRadioX, width);
+		// 病害坐标保存于原图，表格位置按水平镜像后的显示右侧计算。
+		const bool mirrored = project->get2DProject() && project->get2DProject()->getIsHMirrored();
+		return mirrored ? qBound(0.0, width - sourceDistance, width) : sourceDistance;
 	}
 
 	void updateExportProgress(QProgressDialog* process, int progressValue, const QString& taskText)

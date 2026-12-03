@@ -200,7 +200,14 @@ bool hnOutputRoadDiseaseXR_CityRoad::calDiseaseAttr(vector<Disease_C>& vecDiseas
 			info->vecPt.push_back(hn2dPt((double)vecDisease[i].beginTrueMile + vecDisease[i].rectHeight, dist2Edge + vecDisease[i].rectWidth));
 			info->vecPt.push_back(hn2dPt((double)vecDisease[i].beginTrueMile, dist2Edge + vecDisease[i].rectWidth));
 			info->nType = vecDisease[i].beginTrueMile / 20 % 5;
-			m_vecDiseaseInfo.push_back(info);
+			if (clipDiseaseToLane(info, roadNum, m_roadWidthXR))
+			{
+				m_vecDiseaseInfo.push_back(info);
+			}
+			else
+			{
+				delete info;
+			}
 		}
 		else if (disType == SHUINI_ROAD_TYPE)//Ë®Äà²¡º¦
 		{
@@ -218,7 +225,14 @@ bool hnOutputRoadDiseaseXR_CityRoad::calDiseaseAttr(vector<Disease_C>& vecDiseas
 			info->vecPt.push_back(hn2dPt((double)vecDisease[i].beginTrueMile + vecDisease[i].rectHeight, dist2Edge + vecDisease[i].rectWidth));
 			info->vecPt.push_back(hn2dPt((double)vecDisease[i].beginTrueMile, dist2Edge + vecDisease[i].rectWidth));
 			info->nType = vecDisease[i].beginTrueMile / 20 % 5;
-			m_vecDiseaseInfo.push_back(info);
+			if (clipDiseaseToLane(info, roadNum, m_roadWidthXR))
+			{
+				m_vecDiseaseInfo.push_back(info);
+			}
+			else
+			{
+				delete info;
+			}
 		}
 	}
 	return true;

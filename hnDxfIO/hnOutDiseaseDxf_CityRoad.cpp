@@ -31,6 +31,7 @@
 ofstream filef("E://dota00.txt");
 
 hnOutDiseaseDxf_CityRoad::hnOutDiseaseDxf_CityRoad(void)
+    : m_currentDiseaseRow(0)
 {
 	// 单位长度
 	m_nPixelWidth = 1;
@@ -903,6 +904,13 @@ void hnOutDiseaseDxf_CityRoad::drawRoad(DL_Dxf* dxf, DL_WriterA* dw, double dx, 
 void hnOutDiseaseDxf_CityRoad::drawDisease(const char* strBlock,
 	hnDiseaseInfoBase* diseaseInfo, DL_Dxf* dxf, DL_WriterA* dw)
 {
+    if (!diseaseInfo || diseaseInfo->vecPt.empty() || m_divideMile <= 0) return;
+    double firstMileage = diseaseInfo->vecPt.front().dx;
+    for (size_t point = 1; point < diseaseInfo->vecPt.size(); ++point)
+        firstMileage = min(firstMileage, diseaseInfo->vecPt[point].dx);
+    const double rowLength = m_divideMile / 5.0;
+    m_currentDiseaseRow = max(0, min(4, static_cast<int>(floor(firstMileage / rowLength))));
+
 	// 块名称
 	string strBlockName = diseaseInfo->getBlockName();
 	if (strBlockName == "")
@@ -1091,33 +1099,10 @@ void hnOutDiseaseDxf_CityRoad::drawRemark(string strBegMileage, string strEndMil
 // 坐标转换--usertoscreen
 void hnOutDiseaseDxf_CityRoad::convertCoord(double dx, double dy, double& outX, double& outY)
 {
-	double dTemp = dx;
-
-	int nRowType = 0;
-	if (dTemp < m_divideMile / 5)
-	{
-		nRowType = 4;
-	}
-	else if (dTemp >= m_divideMile / 5 && dTemp < m_divideMile / 5 * 2)
-	{
-		nRowType = 3;
-		dTemp = dTemp - m_divideMile / 5;
-	}
-	else if (dTemp >= m_divideMile / 5 * 2 && dTemp < m_divideMile / 5 * 3)
-	{
-		nRowType = 2;
-		dTemp = dTemp - m_divideMile / 5 * 2;
-	}
-	else if (dTemp >= m_divideMile / 5 * 3 && dTemp < m_divideMile / 5 * 4)
-	{
-		nRowType = 1;
-		dTemp = dTemp - m_divideMile / 5 * 3;
-	}
-	else
-	{
-		nRowType = 0;
-		dTemp = dTemp - m_divideMile / 5 * 4;
-	}
+    // 每个已拆分病害固定使用起点所在行，整百米终点保留在该行右端。
+    const double rowLength = m_divideMile / 5.0;
+    double dTemp = dx - m_currentDiseaseRow * rowLength;
+    const int nRowType = 4 - m_currentDiseaseRow;
 
 	// X坐标
 	outX = dTemp / (m_divideMile / 5.)*(10 * SCALE_ROAD_X) + DRAW_ROAD_X;

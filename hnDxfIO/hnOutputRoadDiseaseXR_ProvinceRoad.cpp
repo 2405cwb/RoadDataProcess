@@ -43,8 +43,9 @@ static void LogTest(vector<hnGridDiseaseInfo> vecGroupDisease)
 	f<<endl<<endl<<endl<<endl;
 	
 }
-bool hnOutputRoadDiseaseXRProvinceRoad::outDisease(const char*outDir,vector<Disease_C>& vecDisease,hnGridDiseaseInfo grid,int direction, int roadType, void (*processCallback)(float, const char*))
+bool hnOutputRoadDiseaseXRProvinceRoad::outDisease(const char*outDir,vector<Disease_C>& vecDisease,hnGridDiseaseInfo grid,int direction, int roadType, void (*processCallback)(float, const char*), int* writtenFiles, bool skipEmptyPages)
 {
+	if (writtenFiles) *writtenFiles = 0;
 	// 导出dxf
 	hnOutDiseaseDxfProvinceRoad outDxf;
 	m_nCenterType = 2; //CenterType: 计算Y坐标--第一车道左侧
@@ -105,10 +106,16 @@ bool hnOutputRoadDiseaseXRProvinceRoad::outDisease(const char*outDir,vector<Dise
 		checkDisease(vecGroupDisease[i]);
 		//过滤重叠病害
 		filterDisease(vecGroupDisease[i]);
+		// 材质分组导出时，不生成该材质没有病害的空图。
+		if (skipEmptyPages && vecGroupDisease[i].vecDiseaseInfo.empty()) continue;
 		LogTest(vecGroupDisease);
 		// 输出病害
 		strOutPath = strDir + "\\" + vecGroupDisease[i].strName + ".dxf";
-		outDxf.outDiseaseDxf(strOutPath.c_str() ,vecGroupDisease[i]);
+		if (!outDxf.outDiseaseDxf(strOutPath.c_str(), vecGroupDisease[i]))
+		{
+			return false;
+		}
+		if (writtenFiles) ++(*writtenFiles);
 	}
 
 	if (processCallback)
@@ -127,21 +134,10 @@ bool hnOutputRoadDiseaseXRProvinceRoad::calDiseaseAttr(vector<Disease_C>& vecDis
 	//Excel数据Disease_C转换dxf数据hnRoadDiseaseInfo
 	clearVec();
 
-	int disType = getDiseaseType(vecDisease);
-	if(disType == -1)
+	int disType = roadType == -1 ? getDiseaseType(vecDisease) : roadType;
+	if (disType != LIQING_ROAD_TYPE && disType != SHUINI_ROAD_TYPE)
 	{
-		//MessageBox(NULL,L"道路类型无法分类",NULL,MB_OK);
-		int  userUesult = MessageBox(NULL, L"无法仅通过病害区分道路类型，请选择是否为沥青路面?", L"道路类型选择", MB_YESNO | MB_TOPMOST);
-		if (userUesult == 6)
-		{
-			disType = LIQING_ROAD_TYPE;
-		}
-		else if (userUesult == 7)
-		{
-			disType = SHUINI_ROAD_TYPE;
-		}
-
-	//	return false;
+		return false;
 	}
 	for(int i=0;i<diseaseNum;i++)
 	{
@@ -179,7 +175,6 @@ bool hnOutputRoadDiseaseXRProvinceRoad::calDiseaseAttr(vector<Disease_C>& vecDis
 		int nDiseaseType = getDiseaseIndex(vecDisease[i].diseaseType,disType,getDegree(vecDisease[i].diseaseDegree));
 		if(nDiseaseType == -1)
 		{
-			MessageBox(NULL,L"病害类型无法分类",NULL,MB_OK);
 			return false;
 
 		}
@@ -199,7 +194,14 @@ bool hnOutputRoadDiseaseXRProvinceRoad::calDiseaseAttr(vector<Disease_C>& vecDis
 			info->vecPt.push_back(hn2dPt((double)vecDisease[i].beginTrueMile+vecDisease[i].rectHeight,dist2Edge+ vecDisease[i].rectWidth));
 			info->vecPt.push_back(hn2dPt((double)vecDisease[i].beginTrueMile,dist2Edge+ vecDisease[i].rectWidth));
 			info->nType = vecDisease[i].beginTrueMile / 20 % 5;	
-			m_vecDiseaseInfo.push_back(info);
+			if (clipDiseaseToLane(info, roadNum, m_roadWidthXR))
+			{
+				m_vecDiseaseInfo.push_back(info);
+			}
+			else
+			{
+				delete info;
+			}
 		}
 		else if(disType == SHUINI_ROAD_TYPE)//水泥病害
 		{
@@ -217,7 +219,14 @@ bool hnOutputRoadDiseaseXRProvinceRoad::calDiseaseAttr(vector<Disease_C>& vecDis
 			info->vecPt.push_back(hn2dPt((double)vecDisease[i].beginTrueMile+vecDisease[i].rectHeight,dist2Edge+ vecDisease[i].rectWidth));
 			info->vecPt.push_back(hn2dPt((double)vecDisease[i].beginTrueMile,dist2Edge+ vecDisease[i].rectWidth));
 			info->nType = vecDisease[i].beginTrueMile / 20 % 5;
-			m_vecDiseaseInfo.push_back(info);
+			if (clipDiseaseToLane(info, roadNum, m_roadWidthXR))
+			{
+				m_vecDiseaseInfo.push_back(info);
+			}
+			else
+			{
+				delete info;
+			}
 		}
 	}
 	return true;

@@ -1,0 +1,9 @@
+QT += core gui widgets sql
+CONFIG += console c++11 release
+CONFIG -= debug app_bundle
+TARGET = hnLineCameraImportIntegration
+INCLUDEPATH += ../../hnRoadDataProcess ../../hnQtCommon ../../hnCommon ../../hnDataTable ../../3rd/SQLite/include ../../hnConfigService
+SOURCES += hnLineCameraImportIntegration.cpp ../../hnRoadDataProcess/hnImportAidcDiseases.cpp ../../hnRoadDataProcess/mergeAidcDiseases.cpp ../../hnRoadDataProcess/IsMergeableDisease.cpp ../../hnRoadDataProcess/mergeTwoDiseases.cpp ../../hnRoadDataProcess/VMirror2dRectI.cpp
+HEADERS += ../../hnRoadDataProcess/hnImportAidcDiseases.h ../../hnRoadDataProcess/mergeAidcDiseases.h ../../hnRoadDataProcess/IsMergeableDisease.h ../../hnRoadDataProcess/mergeTwoDiseases.h ../../hnRoadDataProcess/VMirror2dRectI.h
+LIBS += -L$$PWD/../../bin/Release-x64 -lhnApplication -lhnProject -lhnDataTable -lhnCommon -lhnConfigService -lhnQtCommon
+DESTDIR = ../../../bin/LineCameraImportPreview

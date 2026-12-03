@@ -26,8 +26,7 @@ bool __stdcall OutputXRDxf(const char* filePath, std::vector<Disease_C> diseases
 	gridDiseaseInfo.nRoadTotalNum = gridDisease.nRoadTotalNum;
 
 	hnOutputRoadDiseaseXR outputRoadDiseaseXR(500);
-	outputRoadDiseaseXR.outDisease(filePath, diseases, gridDiseaseInfo, direction, roadType);
-	return true;
+	return outputRoadDiseaseXR.outDisease(filePath, diseases, gridDiseaseInfo, direction, roadType);
 }
 
  

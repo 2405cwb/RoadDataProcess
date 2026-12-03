@@ -47,8 +47,9 @@ static void LogTest(vector<hnGridDiseaseInfo> vecGroupDisease)
 	f<<endl<<endl<<endl<<endl;
 	
 }
-bool hnOutputRoadDiseaseXR::outDisease(const char*outDir,vector<Disease_C>& vecDisease,hnGridDiseaseInfo grid,int direction,int roadType,void (*processCallback)(float, const char*))
+bool hnOutputRoadDiseaseXR::outDisease(const char*outDir,vector<Disease_C>& vecDisease,hnGridDiseaseInfo grid,int direction,int roadType,void (*processCallback)(float, const char*), int* writtenFiles, bool skipEmptyPages)
 {
+	if (writtenFiles) *writtenFiles = 0;
 	// 导出dxf
 	hnOutDiseaseDxf outDxf;
 	m_nCenterType = 2; //CenterType: 计算Y坐标--第一车道左侧
@@ -112,12 +113,18 @@ bool hnOutputRoadDiseaseXR::outDisease(const char*outDir,vector<Disease_C>& vecD
 		checkDisease(vecGroupDisease[i]); 
 		//过滤重叠病害
 		filterDisease(vecGroupDisease[i]);
+		// 材质分组导出时，不生成该材质没有病害的空图。
+		if (skipEmptyPages && vecGroupDisease[i].vecDiseaseInfo.empty()) continue;
 		LogTest(vecGroupDisease);
 		// 输出病害
 		strOutPath = strDir + "\\" + vecGroupDisease[i].strName + ".dxf";
 	
 	
-		outDxf.outDiseaseDxf(strOutPath.c_str() ,vecGroupDisease[i]);
+		if (!outDxf.outDiseaseDxf(strOutPath.c_str(), vecGroupDisease[i]))
+		{
+			return false;
+		}
+		if (writtenFiles) ++(*writtenFiles);
 	}
 
 	if (processCallback)
@@ -138,71 +145,32 @@ bool hnOutputRoadDiseaseXR::calDiseaseAttr(vector<Disease_C>& vecDisease, int ro
 
 	//int disType = getDiseaseType(vecDisease);
 	int disType = roadType;
-	if(disType == -1)
+	if (disType != LIQING_ROAD_TYPE && disType != SHUINI_ROAD_TYPE)
 	{
-	//	MessageBox(NULL,L"道路类型无法分类",NULL,MB_OK);
-		int  userUesult = MessageBox(NULL, L"无法仅通过病害区分道路类型，请选择是否为沥青路面?", L"道路类型选择", MB_YESNO|MB_TOPMOST);
-		if (userUesult == 6)
-		{
-			disType = LIQING_ROAD_TYPE;
-		}
-		else if (userUesult==7)
-		{
-			disType = SHUINI_ROAD_TYPE;
-		}
-		
-		
+		return false;
 	}
-	 
 	for(int i=0;i<diseaseNum;i++)
 	{
-		double dist2Edge = vecDisease[i].distToCenter-vecDisease[i].rectWidth/2; //距离边缘算法
-	
-		int roadNum;
-	
-
-		try
+		const int nDiseaseType = getDiseaseIndex(vecDisease[i].diseaseType, disType, getDegree(vecDisease[i].diseaseDegree));
+		if (nDiseaseType == -1)
 		{
-			//roadNum = string2Num(vecDisease[i].roadNum) - 1;
-			roadNum = vecDisease[i].roadNum - 1;
-		}
-		catch (...)
-		{
-			roadNum = 0;
-		}
-		dist2Edge += roadNum*m_roadWidthXR;
-		//if(m_roadDirectionXR>0)
-		//{
-		//	try
-		//	{
-		//		roadNum = string2Num(vecDisease[i].roadNum)-1;
-		//	}
-		//	catch(...)
-		//	{
-		//		roadNum = 0;
-		//	}
-		//	dist2Edge+=roadNum*m_roadWidthXR;
-		//}
-		//else if(m_roadDirectionXR<0)//大里程到小里程，则到车道边的距离反向
-		//{
-		//	try
-		//	{
-		//		roadNum = m_roadTotal-string2Num(vecDisease[i].roadNum);
-		//	}
-		//	catch(...)
-		//	{
-		//		roadNum = 0;
-		//	}
-		//	dist2Edge = m_roadWidthXR - dist2Edge - vecDisease[i].rectWidth;
-		//	dist2Edge+=roadNum*m_roadWidthXR;
-		//}
-
-		int nDiseaseType = getDiseaseIndex(vecDisease[i].diseaseType,disType,getDegree(vecDisease[i].diseaseDegree));
-		if(nDiseaseType == -1)
-		{
-			MessageBox(NULL,L"病害类型无法分类",NULL,MB_OK);
 			return false;
 		}
+		const bool transverse = disType == LIQING_ROAD_TYPE
+			? (nDiseaseType == hnLiqingDiseaseInfo::LF_HX_DISEASE_TYPE || nDiseaseType == hnLiqingDiseaseInfo::LF_HX_YZ_DISEASE_TYPE)
+			: (nDiseaseType == hnShuiNiDiseaseInfo::LF_HX_DISEASE_TYPE || nDiseaseType == hnShuiNiDiseaseInfo::LF_HX_YZ_DISEASE_TYPE);
+		const double drawingWidth = transverse ? vecDisease[i].calcHeight : vecDisease[i].calcWidth;
+
+		// 与国省道、城市道路一致：递增里程使用左侧基准，递减里程翻转位置和车道顺序。
+		int roadNum = vecDisease[i].roadNum - 1;
+		double laneCenter = vecDisease[i].distToCenter;
+		if (m_roadDirectionXR < 0)
+		{
+			roadNum = m_roadTotal - vecDisease[i].roadNum;
+			laneCenter = m_roadWidthXR - laneCenter;
+		}
+		const double dist2Edge = laneCenter - drawingWidth / 2.0 + roadNum * m_roadWidthXR;
+
 		if(disType == LIQING_ROAD_TYPE)//沥青病害
 		{
 			hnLiqingDiseaseInfo *info = new hnLiqingDiseaseInfo;
@@ -211,7 +179,7 @@ bool hnOutputRoadDiseaseXR::calDiseaseAttr(vector<Disease_C>& vecDisease, int ro
 			//double calcWidth;
 			
 			//cwb  20231024 将病害长宽使用计算长度来代替
-			if (nDiseaseType == hnLiqingDiseaseInfo::LF_HX_DISEASE_TYPE || nDiseaseType== hnLiqingDiseaseInfo::LF_HX_YZ_DISEASE_TYPE)
+			if (transverse)
 			 {
 				info->dLength = vecDisease[i].calcWidth;
 				info->dWidth = vecDisease[i].calcHeight;
@@ -227,7 +195,14 @@ bool hnOutputRoadDiseaseXR::calDiseaseAttr(vector<Disease_C>& vecDisease, int ro
 				info->vecPt.push_back(hn2dPt((double)vecDisease[i].beginTrueMile + vecDisease[i].calcWidth, dist2Edge + vecDisease[i].calcHeight));
 				info->vecPt.push_back(hn2dPt((double)vecDisease[i].beginTrueMile, dist2Edge + vecDisease[i].calcHeight));
 				info->nType = vecDisease[i].beginTrueMile / 20 % 5;
-				m_vecDiseaseInfo.push_back(info);
+				if (clipDiseaseToLane(info, roadNum, m_roadWidthXR))
+				{
+					m_vecDiseaseInfo.push_back(info);
+				}
+				else
+				{
+					delete info;
+				}
 			 }
 			else
 			{
@@ -245,14 +220,21 @@ bool hnOutputRoadDiseaseXR::calDiseaseAttr(vector<Disease_C>& vecDisease, int ro
 				info->vecPt.push_back(hn2dPt((double)vecDisease[i].beginTrueMile + vecDisease[i].calcHeight, dist2Edge + vecDisease[i].calcWidth));
 				info->vecPt.push_back(hn2dPt((double)vecDisease[i].beginTrueMile, dist2Edge + vecDisease[i].calcWidth));
 				info->nType = vecDisease[i].beginTrueMile / 20 % 5;
-				m_vecDiseaseInfo.push_back(info);
+				if (clipDiseaseToLane(info, roadNum, m_roadWidthXR))
+				{
+					m_vecDiseaseInfo.push_back(info);
+				}
+				else
+				{
+					delete info;
+				}
 			}
 			
 		}
 		else if (disType == SHUINI_ROAD_TYPE)//水泥病害
 		{	//cwb  20231024 将病害长宽使用计算长度来代替
 
-			if (nDiseaseType == hnShuiNiDiseaseInfo::LF_HX_DISEASE_TYPE || nDiseaseType == hnShuiNiDiseaseInfo::LF_HX_YZ_DISEASE_TYPE)
+			if (transverse)
 			{
 				hnShuiNiDiseaseInfo *info = new hnShuiNiDiseaseInfo;
 				info->nDiseaseType = nDiseaseType;
@@ -268,7 +250,14 @@ bool hnOutputRoadDiseaseXR::calDiseaseAttr(vector<Disease_C>& vecDisease, int ro
 				info->vecPt.push_back(hn2dPt((double)vecDisease[i].beginTrueMile + vecDisease[i].calcWidth, dist2Edge + vecDisease[i].calcHeight));
 				info->vecPt.push_back(hn2dPt((double)vecDisease[i].beginTrueMile, dist2Edge + vecDisease[i].calcHeight));
 				info->nType = vecDisease[i].beginTrueMile / 20 % 5;
-				m_vecDiseaseInfo.push_back(info);
+				if (clipDiseaseToLane(info, roadNum, m_roadWidthXR))
+				{
+					m_vecDiseaseInfo.push_back(info);
+				}
+				else
+				{
+					delete info;
+				}
 			}
 			else
 			{
@@ -286,7 +275,14 @@ bool hnOutputRoadDiseaseXR::calDiseaseAttr(vector<Disease_C>& vecDisease, int ro
 				info->vecPt.push_back(hn2dPt((double)vecDisease[i].beginTrueMile + vecDisease[i].calcHeight, dist2Edge + vecDisease[i].calcWidth));
 				info->vecPt.push_back(hn2dPt((double)vecDisease[i].beginTrueMile, dist2Edge + vecDisease[i].calcWidth));
 				info->nType = vecDisease[i].beginTrueMile / 20 % 5;
-				m_vecDiseaseInfo.push_back(info);
+				if (clipDiseaseToLane(info, roadNum, m_roadWidthXR))
+				{
+					m_vecDiseaseInfo.push_back(info);
+				}
+				else
+				{
+					delete info;
+				}
 
 			}
 		
@@ -426,22 +422,22 @@ int hnOutputRoadDiseaseXR::getDiseaseIndex(string strDiseaseName,int disType,int
 		{
 			if (degree == 0)
 			{
-				return		hnLiqingDiseaseInfo::TZXB_DISEASE_TYPE;
+				return hnShuiNiDiseaseInfo::TZXB_SN_DISEASE_TYPE;
 			}
 			else
 			{
-				return		hnLiqingDiseaseInfo::KZXB_DISEASE_TYPE;
+				return hnShuiNiDiseaseInfo::KZXB_SN_DISEASE_TYPE;
 
 			}
 
 		}
 		if (strDiseaseName == "条状修补")
 		{
-			return		hnLiqingDiseaseInfo::TZXB_DISEASE_TYPE; 
+			return hnShuiNiDiseaseInfo::TZXB_SN_DISEASE_TYPE;
 		}
 		if (strDiseaseName == "块状修补")
 		{ 
-			return		hnLiqingDiseaseInfo::KZXB_DISEASE_TYPE; 
+			return hnShuiNiDiseaseInfo::KZXB_SN_DISEASE_TYPE;
 		}
 	}
 	return -1;

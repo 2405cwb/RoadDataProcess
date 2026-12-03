@@ -1,6 +1,7 @@
 #include "hn2dPixWidget.h"
 #include "hnImagePainter.h"
 #include "addDiseaseDialog.h"
+#include "../hnCommon/hnLittleFrameMileRange.h"
 #include "../hnDataTable/hnDBSqliteRoadInfo.h"
 #include "../hnDataTable/hnDBSqlite.h" 
 #include "hnDataManager.h"
@@ -1700,6 +1701,7 @@ QVector<QRect> hn2dPixWidget::sdkDiseaseBigImageRects(const hnRoadDiseaseInfo& d
 }
 QPainterPath hn2dPixWidget::sdkDiseaseScenePath(const hnRoadDiseaseInfo& disease)
 {
+	// 小框横向顶点为矩形边界，显示时按图宽镜像，不能按像素索引减一。
 	if (disease.vec2dRect.empty())
 	{
 		return QPainterPath();
@@ -1739,19 +1741,19 @@ QPainterPath hn2dPixWidget::sdkDiseaseScenePath(const hnRoadDiseaseInfo& disease
 		return false;
 	};
 
-	auto displayedPoint = [this](const hn2dPointWithMileI& point)->QPoint
+	auto displayedPoint = [this, isLittleFrame](const hn2dPointWithMileI& point)->QPoint
 	{
 		int x = point.x;
 		int y = point.y;
 		if (m_isHMirrored)
 		{
-			x = m_pixWidth - 1 - point.x;
+			x = (isLittleFrame ? m_pixWidth : m_pixWidth - 1) - point.x;
 		}
 		if (m_isVMirrored)
 		{
 			y = m_pixHeight - 1 - point.y;
 		}
-		return QPoint(qBound(0, x, qMax(0, m_pixWidth - 1)),
+		return QPoint(qBound(0, x, qMax(0, isLittleFrame ? m_pixWidth : m_pixWidth - 1)),
 			qBound(0, y, qMax(0, m_pixHeight - 1)));
 	};
 
@@ -1800,6 +1802,24 @@ QPainterPath hn2dPixWidget::sdkDiseaseScenePath(const hnRoadDiseaseInfo& disease
 	{
 		if (isLittleFrame)
 		{
+            const bool spansImages = rect.p0.m_dmi != rect.p1.m_dmi
+                || rect.p0.m_dmi != rect.p2.m_dmi || rect.p0.m_dmi != rect.p3.m_dmi;
+            if (spansImages)
+            {
+                QPointF p0, p1, p2, p3;
+                if (pointToScene(rect.p0, p0) && pointToScene(rect.p1, p1)
+                    && pointToScene(rect.p2, p2) && pointToScene(rect.p3, p3))
+                {
+                    // 原图局部 y 可跨接缝回绕；只能在统一场景坐标中求包围框。
+                    const qreal left = qMin(qMin(p0.x(), p1.x()), qMin(p2.x(), p3.x()));
+                    const qreal right = qMax(qMax(p0.x(), p1.x()), qMax(p2.x(), p3.x()));
+                    const qreal top = qMin(qMin(p0.y(), p1.y()), qMin(p2.y(), p3.y()));
+                    const qreal bottom = qMax(qMax(p0.y(), p1.y()), qMax(p2.y(), p3.y()));
+                    path.addRect(QRectF(QPointF(left, top), QPointF(right, bottom)));
+                }
+                continue;
+            }
+
 			QString imageName;
 			if (!imageNameFor2dPoint(rect.p0, imageName))
 			{
@@ -1863,13 +1883,15 @@ QPainterPath hn2dPixWidget::sdkDiseaseScenePath(const hnRoadDiseaseInfo& disease
 	}
 
 	const LittleFrameRenderResult renderResult = LittleFrameRenderPathBuilder::build(littleFrameCells);
-	if (!renderResult.path.isEmpty())
+	QPainterPath littleFramePath = renderResult.path;
+	littleFramePath.addPath(path);
+	if (!littleFramePath.isEmpty())
 	{
-		const SdkLittleFrameRenderMode cacheMode = renderResult.mode == LittleFrameRenderExactCells
+		const SdkLittleFrameRenderMode cacheMode = !path.isEmpty() || renderResult.mode == LittleFrameRenderExactCells
 			? SdkLittleFrameRenderSparseCells
 			: SdkLittleFrameRenderDenseRect;
-		cacheSdkLittleFrameScenePath(disease, renderResult.path, cacheMode);
-		return renderResult.path;
+		cacheSdkLittleFrameScenePath(disease, littleFramePath, cacheMode);
+		return littleFramePath;
 	}
 
 	const QPainterPath fallbackPath = hn2d3dPixBaseWidget::sdkDiseaseScenePath(disease);
@@ -1881,139 +1903,48 @@ QPainterPath hn2dPixWidget::sdkDiseaseScenePath(const hnRoadDiseaseInfo& disease
 }
 int hn2dPixWidget::sdkLittleFrameHitIndex(const hnRoadDiseaseInfo& disease, const pixImagePoint& point)
 {
-	if (disease.vec2dRect.empty() || point.pixName.isEmpty())
-	{
-		return -1;
-	}
-
-	QString hitImageName;
-	if (!resolveSdkImageName(point.pixName, hitImageName))
-	{
-		hitImageName = point.pixName;
-	}
-	const QString hitFileName = QFileInfo(hitImageName).fileName();
-
-	auto displayedPoint = [this](const hn2dPointWithMileI& src)->QPoint
-	{
-		int x = src.x;
-		int y = src.y;
-		if (m_isHMirrored)
-		{
-			x = m_pixWidth - 1 - src.x;
-		}
-		if (m_isVMirrored)
-		{
-			y = m_pixHeight - 1 - src.y;
-		}
-		return QPoint(qBound(0, x, qMax(0, m_pixWidth - 1)), qBound(0, y, qMax(0, m_pixHeight - 1)));
-	};
-
-	for (int i = 0; i < disease.vec2dRect.size(); ++i)
-	{
-		const hn2dRectI& rect = disease.vec2dRect[i];
-		QString sourceImageName;
-		if (!resolve2dDiseaseImageNameByMile(rect.p0.m_dmi, sourceImageName))
-		{
-			continue;
-		}
-
-		QString rectImageName;
-		if (!resolveSdkImageName(sourceImageName, rectImageName))
-		{
-			rectImageName = sourceImageName;
-		}
-		if (QFileInfo(rectImageName).fileName() != hitFileName)
-		{
-			continue;
-		}
-
-		const QPoint p0 = displayedPoint(rect.p0);
-		const QPoint p1 = displayedPoint(rect.p1);
-		const QPoint p2 = displayedPoint(rect.p2);
-		const QPoint p3 = displayedPoint(rect.p3);
-		const int left = qMin(qMin(p0.x(), p1.x()), qMin(p2.x(), p3.x()));
-		const int right = qMax(qMax(p0.x(), p1.x()), qMax(p2.x(), p3.x()));
-		const int top = qMin(qMin(p0.y(), p1.y()), qMin(p2.y(), p3.y()));
-		const int bottom = qMax(qMax(p0.y(), p1.y()), qMax(p2.y(), p3.y()));
-		const QRect singleRect(QPoint(left, top), QPoint(right, bottom));
-		if (singleRect.normalized().adjusted(-2, -2, 2, 2).contains(point.pixPoint))
-		{
-			return i;
-		}
-	}
-	return -1;
+    if (disease.vec2dRect.empty() || point.pixName.isEmpty()) return -1;
+    // 命中与绘制使用相同场景几何，跨接缝格子的两部分均可选中、删除。
+    const QPointF hitScenePoint = sdkPixPointToScenePoint(point);
+    for (int i = 0; i < disease.vec2dRect.size(); i++)
+    {
+        QRectF sceneRect;
+        if (sdkLittleFrameCellSceneRect(disease, i, sceneRect)
+            && sceneRect.adjusted(-2.0, -2.0, 2.0, 2.0).contains(hitScenePoint))
+        {
+            return i;
+        }
+    }
+    return -1;
 }
 
 bool hn2dPixWidget::sdkLittleFrameCellSceneRect(const hnRoadDiseaseInfo& disease, int hitIndex, QRectF& sceneRect)
 {
-	if (hitIndex < 0 || hitIndex >= disease.vec2dRect.size())
-	{
-		return false;
-	}
-
-	auto imageNameFor2dPoint = [this, &disease](const hn2dPointWithMileI& point, QString& imageName)->bool
-	{
-		QVector<double> mileCandidates;
-		auto appendMile = [&mileCandidates](double mile)
-		{
-			if (mile >= 0.0 && !mileCandidates.contains(mile))
-			{
-				mileCandidates.append(mile);
-			}
-		};
-
-		appendMile(point.m_dmi);
-		appendMile(disease.dDmi);
-		appendMile(disease.dDmiStart);
-		appendMile(disease.dMileage);
-		appendMile(disease.dDmiEnd);
-
-		for (double mile : qAsConst(mileCandidates))
-		{
-			if (resolve2dDiseaseImageNameByMile(mile, imageName))
-			{
-				return true;
-			}
-		}
-		return false;
-	};
-
-	auto displayedPoint = [this](const hn2dPointWithMileI& point)->QPoint
-	{
-		int x = point.x;
-		int y = point.y;
-		if (m_isHMirrored)
-		{
-			x = m_pixWidth - 1 - point.x;
-		}
-		if (m_isVMirrored)
-		{
-			y = m_pixHeight - 1 - point.y;
-		}
-		return QPoint(qBound(0, x, qMax(0, m_pixWidth - 1)),
-			qBound(0, y, qMax(0, m_pixHeight - 1)));
-	};
-
-	const hn2dRectI& rect = disease.vec2dRect[hitIndex];
-	QString imageName;
-	if (!imageNameFor2dPoint(rect.p0, imageName))
-	{
-		return false;
-	}
-	const QPoint sourceP0 = displayedPoint(rect.p0);
-	const QPoint sourceP1 = displayedPoint(rect.p1);
-	const QPoint sourceP2 = displayedPoint(rect.p2);
-	const QPoint sourceP3 = displayedPoint(rect.p3);
-	QRect sourceRect(sourceP0, sourceP0);
-	sourceRect = sourceRect.united(QRect(sourceP1, sourceP1));
-	sourceRect = sourceRect.united(QRect(sourceP2, sourceP2));
-	sourceRect = sourceRect.united(QRect(sourceP3, sourceP3)).normalized();
-	const QPointF sceneAnchor = sdkPixPointToScenePoint(
-		pixImagePoint{ imageName, sourceRect.topLeft() });
-	sceneRect = QRectF(sceneAnchor,
-		sceneAnchor + QPointF(sourceRect.right() - sourceRect.left(),
-			sourceRect.bottom() - sourceRect.top())).normalized();
-	return sceneRect.isValid() && !sceneRect.isNull();
+	// 小框显示与命中共用横向边界镜像，保持与保存坐标一致。
+    if (hitIndex < 0 || hitIndex >= disease.vec2dRect.size())
+    {
+        return false;
+    }
+    const hn2dRectI& rect = disease.vec2dRect[hitIndex];
+    const hn2dPointWithMileI* points[] = { &rect.p0, &rect.p1, &rect.p2, &rect.p3 };
+    QPointF mapped[4];
+    for (int i = 0; i < 4; i++)
+    {
+        // 跨图小框按各角点的图像映射到同一个场景，不能仅使用 p0 的图名。
+        QString imageName;
+        if (!resolve2dDiseaseImageNameByMile(points[i]->m_dmi, imageName)) return false;
+        int x = points[i]->x;
+        int y = points[i]->y;
+        if (m_isHMirrored) x = m_pixWidth - x;
+        if (m_isVMirrored) y = m_pixHeight - 1 - y;
+        mapped[i] = sdkPixPointToScenePoint(pixImagePoint{ imageName, QPoint(x, y) });
+    }
+    const qreal left = qMin(qMin(mapped[0].x(), mapped[1].x()), qMin(mapped[2].x(), mapped[3].x()));
+    const qreal right = qMax(qMax(mapped[0].x(), mapped[1].x()), qMax(mapped[2].x(), mapped[3].x()));
+    const qreal top = qMin(qMin(mapped[0].y(), mapped[1].y()), qMin(mapped[2].y(), mapped[3].y()));
+    const qreal bottom = qMax(qMax(mapped[0].y(), mapped[1].y()), qMax(mapped[2].y(), mapped[3].y()));
+    sceneRect = QRectF(QPointF(left, top), QPointF(right, bottom));
+    return sceneRect.isValid() && !sceneRect.isNull();
 }
 void hn2dPixWidget::updateSdkLittleFrameDiseaseAfterCellDelete(hnRoadDiseaseInfo& disease)
 {
@@ -2478,62 +2409,101 @@ bool hn2dPixWidget::updateSdkAreaDiseaseGeometry(hnRoadDiseaseInfo& disease, boo
 	return !saveToDatabase || hnDataManager::getDataManager()->getDiseaseService()->updateDisease(disease);
 }
 
+bool hn2dPixWidget::translateLittleFramePoint(const hn2dPointWithMileI& source,
+    const QPoint& offset, hn2dPointWithMileI& target, hn3dPointWithMileI* target3d)
+{
+	// 横向矩形顶点允许等于图宽，移动前后均按边界坐标镜像。
+    QString sourceName;
+    if (!resolve2dDiseaseImageNameByMile(source.m_dmi, sourceName))
+    {
+        return false;
+    }
+    // 数据库保存原图坐标；移动先转为显示坐标，且镜像公式与绘制保持一致。
+    int x = source.x;
+    int y = source.y;
+    if (m_isHMirrored) x = m_pixWidth - x;
+    if (m_isVMirrored) y = m_pixHeight - 1 - y;
+    const QPoint movedPoint = singleImagePointToBigImagePoint(QPoint(x, y), sourceName) + offset;
+    QString targetName;
+    const QPoint singlePoint = bigImagePointToSingleImagePoint(movedPoint, &targetName);
+    if (targetName.isEmpty() || singlePoint.x() < 0 || singlePoint.x() > m_pixWidth
+        || singlePoint.y() < 0 || singlePoint.y() >= m_pixHeight)
+    {
+        return false;
+    }
+    const auto mile = m_pixNameHnMileMap.constFind(targetName);
+    if (mile == m_pixNameHnMileMap.constEnd())
+    {
+        return false;
+    }
+    if (target3d && !mapSdkPointTo3d(targetName, singlePoint, *target3d))
+    {
+        return false;
+    }
+    // 每个角点独立保存所属图像里程。跨接缝格子仍是一格，不能把两张图的局部坐标拼成一张图。
+    target = source;
+    target.x = singlePoint.x();
+    target.y = singlePoint.y();
+    if (m_isHMirrored) target.x = m_pixWidth - target.x;
+    if (m_isVMirrored) target.y = m_pixHeight - 1 - target.y;
+    target.m_dmi = mile.value().dEnclMile;
+    return true;
+}
+
 bool hn2dPixWidget::moveSdkLittleFrameDisease(hnRoadDiseaseInfo& disease, const QPoint& bigImageOffset)
 {
-	if (disease.nDrawType != 1)
-	{
-		return false;
-	}
-	if (bigImageOffset.isNull())
-	{
-		return true;
-	}
-	QVector<QRect> movedRects = sdkDiseaseBigImageRects(disease);
-	if (movedRects.isEmpty())
-	{
-		return false;
-	}
-	for (QRect& rect : movedRects)
-	{
-		rect.translate(bigImageOffset);
-	}
-
-	m_committedLittleFrameDiseaseRects.clear();
-	rebuildCurrentLittleFrameSingleSelections(movedRects);
-	if (m_currentLittleFrameSingleSelections.size() != movedRects.size())
-	{
-		return false;
-	}
-	const vector<hn2dRectI> moved2d = generateLittleFrameHn2dRectVector(movedRects);
-	if (moved2d.size() != static_cast<size_t>(movedRects.size()))
-	{
-		return false;
-	}
-	disease.vec2dRect = moved2d;
-
-	auto project = hnDataManager::getDataManager()->getCurrentProject();
-	if (project && project->get3DProject())
-	{
-		const vector<hn3dRectI> moved3d = generateLittleFrameHn3dRectVector(movedRects);
-		if (moved3d.empty())
-		{
-			return false;
-		}
-		disease.vec3dRect = moved3d;
-	}
-
-	disease.dMileage = caculateLittleFrameMiddleMile(movedRects);
-	disease.dDmiStart = calculateLittleFrameBeginMile(movedRects);
-	disease.dDmiEnd = calculateLittleFrameEndMile(movedRects);
-	disease.dDmi = disease.vec2dRect.front().p0.m_dmi;
-	CalculateDiseaseSize(movedRects, disease);
-	hnDataManager::getDataManager()->setDiseaseCalcuteSize(disease);
-	if (!validateDiseaseGeometryWithinValidArea(disease)
-		|| !validateLineCameraDiseaseGeometry(disease, this))
-	{
-		return false;
-	}
-	return hnDataManager::getDataManager()->getDiseaseService()->updateDisease(disease);
+    if (disease.nDrawType != 1 || disease.vec2dRect.empty())
+    {
+        return false;
+    }
+    if (bigImageOffset.isNull())
+    {
+        return true;
+    }
+    auto project = hnDataManager::getDataManager()->getCurrentProject();
+    if (!project)
+    {
+        return false;
+    }
+    hnRoadDiseaseInfo movedDisease = disease;
+    movedDisease.vec3dRect.clear();
+    // 逐角点平移，保持格子数量、面积和形状；跨图时允许四角具有不同的图像里程。
+    for (size_t i = 0; i < disease.vec2dRect.size(); i++)
+    {
+        const hn2dRectI& source = disease.vec2dRect[i];
+        hn2dRectI& target = movedDisease.vec2dRect[i];
+        const hn2dPointWithMileI* sources[] = { &source.p0, &source.p1, &source.p2, &source.p3 };
+        hn2dPointWithMileI* targets[] = { &target.p0, &target.p1, &target.p2, &target.p3 };
+        hn3dRectI rect3d;
+        hn3dPointWithMileI* targets3d[] = { &rect3d.p0, &rect3d.p1, &rect3d.p2, &rect3d.p3 };
+        for (int corner = 0; corner < 4; corner++)
+        {
+            hn3dPointWithMileI* point3d = nullptr;
+            if (project->get3DProject()) point3d = targets3d[corner];
+            if (!translateLittleFramePoint(*sources[corner], bigImageOffset, *targets[corner], point3d))
+            {
+                return false;
+            }
+        }
+        if (project->get3DProject()) movedDisease.vec3dRect.push_back(rect3d);
+    }
+    if (!hnCommon::hnLittleFrameMileRange().update(movedDisease, m_pixHeight, m_heightScale))
+    {
+        return false;
+    }
+    movedDisease.dDmi = movedDisease.vec2dRect.front().p0.m_dmi;
+    // 刚性平移不改变计量尺寸；只有位置和里程更新。
+    if (!validateDiseaseGeometryWithinValidArea(movedDisease)
+        || !validateLineCameraDiseaseGeometry(movedDisease, this))
+    {
+        return false;
+    }
+    if (!hnDataManager::getDataManager()->getDiseaseService()->updateDisease(movedDisease))
+    {
+        return false;
+    }
+    disease = movedDisease;
+    return true;
 }
 void hn2dPixWidget::updateLittleFrameDisease(hnRoadDiseaseInfo & disease)
 {
@@ -4112,9 +4082,10 @@ void hn2dPixWidget::littleFrameMergeDiseases(const QPoint & screenPoint)
 					&mergedCell.p2, &mergedCell.p3 };
 				for (int corner = 0; corner < 4; ++corner)
 				{
-					int x = qBound(0, corners[corner].x() - imageOrigin.x(), m_pixWidth - 1);
+					// 合并后重新生成的横向顶点仍为矩形边界。
+					int x = qBound(0, corners[corner].x() - imageOrigin.x(), m_pixWidth);
 					int y = qBound(0, corners[corner].y() - imageOrigin.y(), m_pixHeight - 1);
-					points[corner]->x = m_isHMirrored ? m_pixWidth - 1 - x : x;
+					points[corner]->x = m_isHMirrored ? m_pixWidth - x : x;
 					points[corner]->y = m_isVMirrored ? m_pixHeight - 1 - y : y;
 					points[corner]->m_dmi = sourceCell.p0.m_dmi;
 				}
@@ -4190,6 +4161,8 @@ void hn2dPixWidget::littleFrameMergeDiseases(const QPoint & screenPoint)
 		newDisease.dDmiStart = this->calculateLittleFrameBeginMile(newDiseaseRects);
 		//结束里程
 		newDisease.dDmiEnd = this->calculateLittleFrameEndMile(newDiseaseRects);
+		// 使用已保存的原图几何，覆盖首帧兼容坐标计算失败得到的零里程。
+		hnCommon::hnLittleFrameMileRange().update(newDisease, m_pixHeight, m_heightScale);
 
 		//计算病害的计算面积 
 		hnApp::hnDataManager::getDataManager()->setDiseaseCalcuteSize(newDisease);
@@ -4357,6 +4330,8 @@ hnRoadDiseaseInfo hn2dPixWidget::caculateLittleFrameDiseaseAttribute(const QVect
 	disease.dDmiStart = this->calculateLittleFrameBeginMile(diseaseRects);
 	//结束里程
 	disease.dDmiEnd = this->calculateLittleFrameEndMile(diseaseRects);
+	// 使用已保存的原图几何，覆盖首帧兼容坐标计算失败得到的零里程。
+	hnCommon::hnLittleFrameMileRange().update(disease, m_pixHeight, m_heightScale);
 
 	strcpy(disease.strDiseaseTableName, diseaseSetInfo.strDBTableName);
 	strcpy(disease.strDisName, diseaseSetInfo.strDiseaseTypeName);
@@ -4379,6 +4354,7 @@ hnRoadDiseaseInfo hn2dPixWidget::caculateLittleFrameDiseaseAttribute(const QVect
 
 vector<hn2dRectI> hn2dPixWidget::generateLittleFrameHn2dRectVector(const QVector<QRect>& rects)
 {
+	// 网格和有效区域使用矩形边界，右边界可等于图宽，镜像时不减一。
 	std::vector<hn2dRectI> dstVec;
 	dstVec.reserve(qMax(rects.size(), m_currentLittleFrameSingleSelections.size()));
 
@@ -4415,11 +4391,11 @@ vector<hn2dRectI> hn2dPixWidget::generateLittleFrameHn2dRectVector(const QVector
 			const double dmi = mileIter.value().dEnclMile;
 			auto toHnPoint = [&](const QPoint& singlePoint)->hn2dPointWithMileI
 			{
-				int x = qBound(0, singlePoint.x(), m_pixWidth - 1);
+				int x = qBound(0, singlePoint.x(), m_pixWidth);
 				int y = qBound(0, singlePoint.y(), m_pixHeight - 1);
 				if (m_isHMirrored)
 				{
-					x = m_pixWidth - 1 - x;
+					x = m_pixWidth - x;
 				}
 				if (m_isVMirrored)
 				{
@@ -5790,6 +5766,7 @@ widgetPoint = QPoint(
 
 bool hn2dPixWidget::makeLittleFrameHn2dRect(const QRect&bigImageRect, hn2dRectI& hnRect)
 {
+	// 旧小框入口与 SDK 入口统一横向边界镜像规则。
 	QRect rect = bigImageRect.normalized();
 
 	//用中心点确定小框属于哪个图
@@ -5823,11 +5800,11 @@ bool hn2dPixWidget::makeLittleFrameHn2dRect(const QRect&bigImageRect, hn2dRectI&
 		int x = bigPoint.x() - imageTopLeft.x();
 		int y = bigPoint.y() - imageTopLeft.y();
 
-		x = qBound(0, x, m_pixWidth -1);
+		x = qBound(0, x, m_pixWidth);
 		y = qBound(0, y, m_pixHeight-1);
 		if (m_isHMirrored)
 		{
-			x = m_pixWidth - 1 - x;
+			x = m_pixWidth - x;
 
 		}
 		if (m_isVMirrored)

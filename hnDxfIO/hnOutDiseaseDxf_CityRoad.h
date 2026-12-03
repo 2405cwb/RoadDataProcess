@@ -97,6 +97,7 @@ private:
 	int symbolLine;
 
 	int m_divideMile;
+	int m_currentDiseaseRow;
 	//²¡º¦×ÜÊıÁ¿
 	
 };

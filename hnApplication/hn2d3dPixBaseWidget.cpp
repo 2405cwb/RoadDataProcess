@@ -20,6 +20,7 @@
 #include <QDataStream>
 #include <QCryptographicHash>
 #include <QtMath>
+#include <algorithm>
 #include "hnDiseaseService.h"
 #include "hn2d3dCoordinates.h"
 #include "../TunnelViewerSDK/src/TiledGraphicsView.h"
@@ -483,13 +484,16 @@ double hn2d3dPixBaseWidget::sdkPixPointToEncoderMile(const pixImagePoint& point)
 	return imageBeginMile + offsetInImage;
 }
 
+// 供主程序检查实际加载的 DLL 是否包含跨帧计量修复。
+extern "C" __declspec(dllexport) void hnDiseaseSeamGeometryV2()
+{
+}
+
 double hn2d3dPixBaseWidget::sdkDiseasePointToEncoderMile(const pixImagePoint& point) const
 {
-	if (m_pixHeight <= 0) return 0.0;
-	pixImagePoint source = point;
-	const int y = qBound(0, point.pixPoint.y(), m_pixHeight - 1);
-	source.pixPoint.setY(m_isVMirrored ? m_pixHeight - 1 - y : y);
-	return sdkPixPointToEncoderMile(source);
+	// 病害绘制点使用拼接画布的显示坐标。镜像只改变图块内容，
+	// 只翻转单帧内部的 Y 会把跨缝的两个点换到各自帧的远端。
+	return sdkPixPointToEncoderMile(point);
 }
 
 double hn2d3dPixBaseWidget::sdkAnchorToEncoderMile(const TiledViewAnchor& anchor) const
@@ -2228,6 +2232,11 @@ bool hn2d3dPixBaseWidget::eventFilter(QObject* watched, QEvent* event)
 		setFocus();
 		m_sdkImageView->setFocus();
 		QMouseEvent* mouseEvent = static_cast<QMouseEvent*>(event);
+		if (handleSdkDeleteMousePress(mouseEvent))
+		{
+			mouseEvent->accept();
+			return true;
+		}
 		if (handleSdkMergeMousePress(mouseEvent))
 		{
 			mouseEvent->accept();
@@ -3229,6 +3238,46 @@ bool hn2d3dPixBaseWidget::mergeSdkAreaDiseases()
 	return firstDeleted && secondDeleted;
 }
 
+bool hn2d3dPixBaseWidget::handleSdkDeleteMousePress(QMouseEvent* mouseEvent)
+{
+	if (!mouseEvent || !m_sdkImageView || m_workMode != WorkMode::DELETE_MODE
+		|| m_frameMode == FrameMode::LITTLE_FRAME || mouseEvent->button() != Qt::LeftButton)
+	{
+		return false;
+	}
+
+	// 使用当前显示图层命中病害，避免 SDK 视图与旧控件坐标转换造成偏移。
+	const QString diseaseKey = m_sdkDiseaseGraphicsLayer.diseaseKeyAt(
+		m_sdkImageView->mapToScene(mouseEvent->pos()));
+	for (const hnRoadDiseaseInfo& candidate : m_currentWidgetDiseases)
+	{
+		if (!isSameSdkDisease(candidate, diseaseKey)
+			|| candidate.nDrawType != static_cast<int>(m_frameMode))
+		{
+			continue;
+		}
+
+		// 删除信号会同步刷新病害列表，先复制对象，防止引用失效。
+		hnRoadDiseaseInfo disease = candidate;
+		if (!hnApp::hnDataManager::getDataManager()->getDiseaseService()->deleteOneDisease(disease))
+		{
+			QMessageBox::warning(this, QStringLiteral("删除病害"),
+				QStringLiteral("病害删除失败，请检查结果数据库是否可写后重试。"));
+			return true;
+		}
+		m_seclectedDiseases.clear();
+		m_selectedSdkDiseaseKey.clear();
+		hnBrowsePixWidget::setSelectedDiseaseId(-1);
+		m_sdkDiseaseGraphicsLayer.setSelectedDiseaseKey(QString());
+		m_sdkDiseaseGraphicsLayer.clearTemporary();
+		m_isAllowDrawPix = true;
+		refreshSdkDiseaseLayer();
+		return true;
+	}
+	showSdkNoDiseaseModeHint(mouseEvent->pos());
+	return true;
+}
+
 bool hn2d3dPixBaseWidget::handleSdkMergeMousePress(QMouseEvent* mouseEvent)
 {
 	if (!mouseEvent || mouseEvent->button() != Qt::LeftButton ||
@@ -4207,48 +4256,36 @@ void hn2d3dPixBaseWidget::drawTempDashLine(QImage &image)
 
 double hn2d3dPixBaseWidget::calculateLineDiseaseCenterMile(QVector<pixImagePoint> lineDiseasePoints)
 {
-	double result = 0.0;
-
-	if (true == lineDiseasePoints.isEmpty())
-	{
-		return result;
-	}
-
-	auto mileMap = this->createLineDiseaseMileMap(lineDiseasePoints);
-
-	result = 0.5*(mileMap.first() + mileMap.last());
-
-	return result;
+    // 折返线和反向绘制必须按全部顶点的里程极值确定范围，不能只用首尾点。
+    const QMap<int, double> mileMap = createLineDiseaseMileMap(lineDiseasePoints);
+    if (mileMap.isEmpty())
+    {
+        return 0.0;
+    }
+    return (*std::min_element(mileMap.cbegin(), mileMap.cend())
+        + *std::max_element(mileMap.cbegin(), mileMap.cend())) * 0.5;
 }
 
 double hn2d3dPixBaseWidget::calculateLineDiseaseBeginMile(QVector<pixImagePoint> lineDiseasePoints)
 {
-	double result = 0.0;
-	if (true == lineDiseasePoints.isEmpty())
-	{
-		return result;
-	}
-
-	auto mileMap = this->createLineDiseaseMileMap(lineDiseasePoints);
-
-	result = mileMap.first();
-
-	return result;
+    // 折返线和反向绘制必须按全部顶点的里程极值确定范围，不能只用首尾点。
+    const QMap<int, double> mileMap = createLineDiseaseMileMap(lineDiseasePoints);
+    if (mileMap.isEmpty())
+    {
+        return 0.0;
+    }
+    return *std::min_element(mileMap.cbegin(), mileMap.cend());
 }
 
 double hn2d3dPixBaseWidget::calculateLineDiseaseEndMile(QVector<pixImagePoint> lineDiseasePoints)
 {
-	double result = 0.0;
-	if (true == lineDiseasePoints.isEmpty())
-	{
-		return result;
-	}
-
-	auto mileMap = this->createLineDiseaseMileMap(lineDiseasePoints);
-
-	result = mileMap.last();
-
-	return result;
+    // 折返线和反向绘制必须按全部顶点的里程极值确定范围，不能只用首尾点。
+    const QMap<int, double> mileMap = createLineDiseaseMileMap(lineDiseasePoints);
+    if (mileMap.isEmpty())
+    {
+        return 0.0;
+    }
+    return *std::max_element(mileMap.cbegin(), mileMap.cend());
 }
 
 QMap<int, double> hn2d3dPixBaseWidget::createLineDiseaseMileMap(const QVector<pixImagePoint>& lineDiseasePoints)
@@ -4268,7 +4305,8 @@ QMap<int, double> hn2d3dPixBaseWidget::createLineDiseaseMileMap(const QVector<pi
 
 	for (const pixImagePoint& lineDiseasePoint : qAsConst(lineDiseasePoints))
 	{
-		const double mile = sdkPixPointToEncoderMile(lineDiseasePoint);
+		// 绘制点处于显示坐标，先消除上下镜像再计算原图里程。
+		const double mile = sdkDiseasePointToEncoderMile(lineDiseasePoint);
 		result.insert(count, mile);
 		count++;
 	}
@@ -4511,7 +4549,8 @@ double hn2d3dPixBaseWidget::caculateLineDiseaseLenth(QVector<pixImagePoint> line
 		const pixImagePoint& first = lineDiseasePoints.at(i);
 		const pixImagePoint& second = lineDiseasePoints.at(i + 1);
 		const double width = (second.pixPoint.x() - first.pixPoint.x()) * widthScale;
-		const double height = sdkPixPointToEncoderMile(second) - sdkPixPointToEncoderMile(first);
+		// 与大框使用同一套连续显示里程，不能单独翻转帧内纵坐标。
+		const double height = sdkDiseasePointToEncoderMile(second) - sdkDiseasePointToEncoderMile(first);
 		result += qSqrt(width * width + height * height);
 	}
 
