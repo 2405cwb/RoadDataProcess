@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "hnRoadDiseaseTable.h"
+#include "../hnCommon/hnLittleFrameMileRange.h"
 #include "time.h"
 #include <QDebug>
 #include <QProgressDialog>
@@ -218,8 +219,13 @@ bool hnRoadDiseaseTable::readRoadDiseaseData_Service(const hnProjectSetInfo& set
         }
         else
         {
-            for (const hnRoadDiseaseInfo& disease : allDatas)
+            for (hnRoadDiseaseInfo disease : allDatas)
             {
+                // 兼容首帧旧记录：仅在起止里程缺失时按原图几何恢复，不改写数据库。
+                if (disease.dDmiStart == disease.dDmiEnd)
+                {
+                    hnCommon::hnLittleFrameMileRange().update(disease, setInfo.picPixelY, setInfo.dRadioY);
+                }
                 if (disease.dDmiStart != disease.dDmiEnd) vecData.append(disease);
             }
             std::sort(vecData.begin(), vecData.end());
@@ -433,11 +439,12 @@ bool hnRoadDiseaseTable::read3dRoadDiseaseData_Service(const QString& standard, 
 		{
 			//病害上界 DmiUp (大里程) ， DmiDown 病害下界  (小里程)
 			// 查询表语句
+			// 删除状态和工程标准必须约束所有重叠分支，避免 OR 绕过后面的 AND 条件。
 			QString   strQuery = QString("select * from %3 where"
-				"(DmiDown<=%1 AND DmiUp>=%2) OR"
+				"((DmiDown<=%1 AND DmiUp>=%2) OR"
 				"(DmiDown<=%1 AND DmiUp>=%1) OR"
 				"(DmiDown>=%1 AND DmiUp<=%2) OR"
-				"(DmiDown<=%2 AND DmiUp>=%2) AND RoadStandard ='%4' AND AddFile4!='2' AND AddFile4!='3'")
+				"(DmiDown<=%2 AND DmiUp>=%2)) AND RoadStandard ='%4' AND AddFile4!='2' AND AddFile4!='3'")
 				.arg(dmiStart).
 				arg(dmiEnd).
 				arg(QString::fromStdString(m_vecDiseaseTableName.at(j)))
@@ -981,80 +988,40 @@ bool hnRoadDiseaseTable::deleteDisease_Service( hnRoadDiseaseInfo &inData)
 
 bool hnRoadDiseaseTable::deleteAllDisease_Service()
 {
-	////进度条
-	QProgressDialog progressDialog;
-	progressDialog.setFixedSize(QSize(300, 50));
-	progressDialog.setWindowTitle(QString::fromLocal8Bit("正在进行清空病害等操作!"));
-	progressDialog.setAutoClose(true);
-	progressDialog.setCancelButton(nullptr);
-	int progressValue = 0;
-	progressDialog.setValue(progressValue);
-	progressDialog.setModal(true);
-	progressDialog.setMaximum(m_vecDiseaseTableName.size());
-	progressDialog.show();
-
-	char strQuery[SQL_QUERY_LEN];
-	memset(strQuery, 0, SQL_QUERY_LEN);
-
-	for (auto nameStr:m_vecDiseaseTableName)
-	{
-		const char * name = nameStr.c_str();
-		sprintf(strQuery, "delete from %s", name);
-
-		// 执行sql语句
-		executeDB(strQuery);
-
-		//更新进度条
-		progressValue++;
-
-		progressDialog.setValue(progressValue);
-		QApplication::processEvents();
-	}
-	 
-	 
-	QMessageBox::information(nullptr, QString::fromLocal8Bit("提示"), QString::fromLocal8Bit("清空病害完成!"),
-		QString::fromLocal8Bit("确定"));
-
-	return true;
+    return deleteAllDisease_Service(m_vecDiseaseTableName);
 }
 
 bool hnRoadDiseaseTable::deleteAllDisease_Service(vector<string> allDiseaseTables)
 {
-	////进度条
-	QProgressDialog progressDialog;
-	progressDialog.setFixedSize(QSize(300, 50));
-	progressDialog.setWindowTitle(QString::fromLocal8Bit("正在清空病害"));
-	progressDialog.setAutoClose(true);
-	progressDialog.setCancelButton(nullptr);
-	int progressValue = 0;
-	progressDialog.setValue(progressValue);
-	progressDialog.setModal(true);
-	progressDialog.setMaximum(allDiseaseTables.size());
-	progressDialog.show();
-
-	char strQuery[SQL_QUERY_LEN];
-	memset(strQuery, 0, SQL_QUERY_LEN);
-
-	for (auto nameStr : allDiseaseTables)
-	{
-		const char * name = nameStr.c_str();
-		sprintf(strQuery, "delete from %s", name);
-
-		// 执行sql语句
-		executeDB(strQuery);
-
-		//更新进度条
-		progressValue++;
-
-		progressDialog.setValue(progressValue);
-		QApplication::processEvents();
-	}
-
-
-	QMessageBox::information(nullptr, QString::fromLocal8Bit("提示"), QString::fromLocal8Bit("清空病害完成!"),
-		QString::fromLocal8Bit("确定"));
-
-	return true;
+    if (!m_sqliteDB.IsOpen() || !m_sqliteDB.BeginTransaction()) return false;
+    try
+    {
+        for (const string& table : allDiseaseTables)
+        {
+            if (std::find(m_vecDiseaseTableName.begin(), m_vecDiseaseTableName.end(), table) == m_vecDiseaseTableName.end()
+                || table.find('"') != string::npos
+                || !executeDB(("DELETE FROM \"" + table + "\"").c_str()))
+            {
+                m_sqliteDB.RollbackTransaction();
+                return false;
+            }
+            const string query = "SELECT COUNT(*) FROM \"" + table + "\"";
+            hnSQLiteDataReader count = m_sqliteDB.ExcuteQuery(query.c_str());
+            if (!count.Read() || count.GetIntValue(0) != 0)
+            {
+                count.Close();
+                m_sqliteDB.RollbackTransaction();
+                return false;
+            }
+            count.Close();
+        }
+        if (m_sqliteDB.CommitTransaction()) return true;
+    }
+    catch (...)
+    {
+    }
+    m_sqliteDB.RollbackTransaction();
+    return false;
 }
 
 bool hnRoadDiseaseTable::readAllDiseases_Service(const hnProjectSetInfo& setInfo, QVector<hnRoadDiseaseInfo>&vecData, const QVector<hnMarkInfo>& markinfo)
@@ -1953,26 +1920,50 @@ bool hnRoadDiseaseTable::updaetSingleDataInfo_Service(hnRoadDiseaseInfo& inData)
 	return true;
 }
 
-bool hnRoadDiseaseTable::mergeDatas_Service(const hnProjectSetInfo& projectConfig, QVector<hnRoadDiseaseInfo>& newDiseases, QVector<hnRoadDiseaseInfo>& oldDiseases)
+bool hnRoadDiseaseTable::mergeDatas_Service(const hnProjectSetInfo& projectConfig, QVector<hnRoadDiseaseInfo>& newDiseases,
+    QVector<hnRoadDiseaseInfo>& oldDiseases, int* added, int* skipped, QString* error)
 {
-	//获取新增病害
-	QVector<hnRoadDiseaseInfo> realNewDiseases;
- 
-	bool ok = true;
-	for (  auto& item : newDiseases)
-	{
-		if (std::find(oldDiseases.constBegin(),oldDiseases.constEnd(),item) == oldDiseases.constEnd())
-		{
-			item.nID = getMaxID(item.strDiseaseTableName); 
-			ok =  writeSingleDatas_Service(projectConfig,item);
-		}
-
-	}
-
-	return	ok;
-
-	
-
+    if (added) *added = 0;
+    if (skipped) *skipped = 0;
+    int inserted = 0, ignored = 0;
+    if (!m_sqliteDB.IsOpen() || !m_sqliteDB.ExcuteNonQuery("BEGIN IMMEDIATE"))
+    {
+        if (error) *error = QStringLiteral("无法取得目标库写入权限或目标库被占用");
+        return false;
+    }
+    try
+    {
+        for (const hnRoadDiseaseInfo& source : newDiseases)
+        {
+            // 保留原有去重比较规则，原始来源记录不作修改。
+            if (std::find(oldDiseases.constBegin(), oldDiseases.constEnd(), source) != oldDiseases.constEnd())
+            {
+                ++ignored;
+                continue;
+            }
+            hnRoadDiseaseInfo item = source;
+            item.nID = getMaxID(item.strDiseaseTableName);
+            if (!writeSingleDatas_Service(projectConfig, item) || sqlite3_changes(m_sqliteDB.getDb()) != 1)
+            {
+                if (error) *error = QStringLiteral("第 %1 条新增病害写入失败，已回滚合并").arg(inserted + 1);
+                m_sqliteDB.RollbackTransaction();
+                return false;
+            }
+            ++inserted;
+        }
+        if (m_sqliteDB.CommitTransaction())
+        {
+            if (added) *added = inserted;
+            if (skipped) *skipped = ignored;
+            return true;
+        }
+    }
+    catch (...)
+    {
+    }
+    m_sqliteDB.RollbackTransaction();
+    if (error) *error = QStringLiteral("合并或提交失败，已回滚目标库");
+    return false;
 }
 
 //删除表数据
@@ -2101,7 +2092,12 @@ void hnRoadDiseaseTable::FilterOutDisrase(const vector<hnRoadDiseaseInfo>& allDi
 	auto& mark = markinfo;
 	for (int i = 0; i < allDisease.size(); ++i)
 	{
-		auto & dis = allDisease.at(i);
+		hnRoadDiseaseInfo dis = allDisease.at(i);
+		// 先恢复旧小框的里程，再执行路面类型和无效记录过滤。
+		if (dis.dDmiStart == dis.dDmiEnd)
+		{
+			hnCommon::hnLittleFrameMileRange().update(dis, setInfo.picPixelY, setInfo.dRadioY);
+		}
 
 		bool isValid = true;
 		//根据markinfo进行过滤

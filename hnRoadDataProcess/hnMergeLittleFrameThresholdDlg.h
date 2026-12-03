@@ -17,7 +17,25 @@ public:
 
 	int importMergeFlag();
 
-	int importMapFlag();
+    int importMapFlag();
+    // 每次打开读取上次接受的设置；自动化模式输入厘米，返回算法使用的像素间距。
+    void configure(int frameType, double scaleX, double scaleY, bool has3d, bool lineCamera, const QString& projectSummary);
+    bool mergeAllTypes() const;
+    bool mergeSameImage() const;
+    void setPreviewBusy(bool busy);
+    void setPreviewResult(int sourceCount, int validCount, int mergedCount);
+    void setPreviewError(const QString& error);
+
+signals:
+    void previewRequested();
+
+private slots:
+    void updateOptions();
+    void applyStrictPreset();
+    void applyNormalPreset();
+    void applyLoosePreset();
+    void saveAndAccept();
+
 
 private:
 
@@ -32,6 +50,10 @@ private:
 
 	// 导入病害时是否映射病害
 	bool m_isMap;
+	int m_frameType;
+	double m_scaleX;
+	double m_scaleY;
+	bool m_previewBusy;
 
 public:
 	Ui::hnMergeLittleFrameThresholdDlg ui;

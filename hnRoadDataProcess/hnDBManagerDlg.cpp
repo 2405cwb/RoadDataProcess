@@ -1,317 +1,288 @@
-#include "hnDBManagerDlg.h" 
-#include <QHostInfo>
-#include "..\hnQtCommon\MyCommonMethods.h"
-#include "..\hnCommon\hnRoadStruct.h"
-hnDBManagerDlg::hnDBManagerDlg(QWidget *parent)
-	: QDialog(parent)
-{
-	ui.setupUi(this);
-	this->setWindowTitle(QString::fromLocal8Bit("数据库操作"));
-	initialDlg();
+#include "hnDBManagerDlg.h"
+#include "hnProgressStyle.h"
+#include "..\hnApplication\hnDataManager.h"
+#include "..\hnDataTable\hnDBSqlite.h"
+#include <algorithm>
+using namespace hnApp;
 
-	initialConnect();
+hnDBManagerDlg::hnDBManagerDlg(QWidget* parent)
+    : QDialog(parent), m_busy(false), m_refreshing(false)
+{
+    m_ui.setupUi(this);
+    // 下拉列表按库名选择，编辑框显示可复制的完整路径，不允许手工改成外部库。
+    const QList<QComboBox*> selectors = QList<QComboBox*>() << m_ui.sourceDb << m_ui.targetDb;
+    for (QComboBox* selector : selectors)
+    {
+        selector->setEditable(true); selector->lineEdit()->setReadOnly(true);
+        selector->setMinimumContentsLength(16);
+        selector->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    }
+    QAction* copy = new QAction(QStringLiteral("复制所选库完整路径"), m_ui.databases);
+    m_ui.databases->addAction(copy); m_ui.databases->setContextMenuPolicy(Qt::ActionsContextMenu);
+    connect(copy, &QAction::triggered, this, &hnDBManagerDlg::copySelectedDatabase);
+    setWindowTitle(QStringLiteral("数据库管理"));
+    setStyleSheet(hnProgressStyle::taskDialogStyleSheet());
+    setMinimumSize(720, 420); resize(940, 630);
+    m_ui.databases->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
+    m_ui.tabs->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
+    m_ui.tabs->setMinimumHeight(140);
+    m_ui.result->setMinimumHeight(54); m_ui.result->setMaximumHeight(86);
+    m_ui.databases->verticalHeader()->hide();
+    m_ui.databases->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    m_ui.databases->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_ui.result->setPlaceholderText(QStringLiteral("操作结果将在这里显示。设置指定库后，需要重新打开工程。"));
+    m_ui.footerLayout->setStretch(0, 1);
+    connect(m_ui.tabs, SIGNAL(currentChanged(int)), this, SLOT(updateAction()));
+    connect(m_ui.sourceDb, SIGNAL(currentIndexChanged(int)), this, SLOT(updateAction()));
+    connect(m_ui.targetDb, SIGNAL(currentIndexChanged(int)), this, SLOT(updateAction()));
+    connect(m_ui.newName, &QLineEdit::textChanged, this, &hnDBManagerDlg::updateAction);
+    connect(m_ui.databases, &QTableWidget::itemSelectionChanged, this, &hnDBManagerDlg::updateAction);
+    connect(m_ui.action, &QPushButton::clicked, this, &hnDBManagerDlg::runAction);
+    connect(m_ui.close, &QPushButton::clicked, this, &hnDBManagerDlg::reject);
 }
 
-hnDBManagerDlg::~hnDBManagerDlg()
+void hnDBManagerDlg::showEvent(QShowEvent* event)
 {
+    QDialog::showEvent(event);
+    if (!m_busy) refreshProject();
+    const QRect available = QApplication::desktop()->availableGeometry(this);
+    resize(size().boundedTo(QSize(qMax(minimumWidth(), available.width() - 32), qMax(minimumHeight(), available.height() - 56))));
+    move(qBound(available.left(), x(), qMax(available.left(), available.right() - width() - 16)),
+        qBound(available.top(), y(), qMax(available.top(), available.bottom() - height() - 40)));
 }
 
-void hnDBManagerDlg::initialDlg()
+void hnDBManagerDlg::setPath(QLineEdit* edit, const QString& path)
 {
-	if (  hnDataManager::getDataManager()->isHasProject())
-	{
-		auto curProject = hnDataManager::getDataManager()->getCurrentProject();
-		QString   projectPath =  curProject->getDbResultDirPath();
-
-	ui.lineEdit->setText(projectPath);
-	ui.lineEdit_source_2->setText(curProject->getDbResultFilePath().replace("\\","/"));
-	}
-
-	getProjectAllDB();
+    edit->setText(QDir::toNativeSeparators(path)); edit->setToolTip(edit->text()); edit->setCursorPosition(0);
 }
 
-void hnDBManagerDlg::initialConnect()
+void hnDBManagerDlg::refreshProject()
 {
-	//选择工程
-//	connect(ui.toolButton, &QToolButton::clicked, this, &hnDBManagerDlg::selectProject);
-
-	//db备份
-	connect(ui.pushButton_copy, &QPushButton::clicked, this, &hnDBManagerDlg::dbCopy);
-
-	//db设置
-	connect(ui.pushButton_db, &QPushButton::clicked, this, &hnDBManagerDlg::dbsetting);
-
-	//合并db
-	connect(ui.pushButton_copy_2, &QPushButton::clicked, this, &hnDBManagerDlg::mergeDb);
-
-	
+    m_directory.clear(); m_current.clear();
+    hnDataManager* manager = hnDataManager::getDataManager();
+    if (manager->isHasProject() && manager->getCurrentProject() && manager->getCurrentProject()->getCurDB())
+    {
+        auto project = manager->getCurrentProject();
+        m_directory = m_operations.normalizedPath(project->getDbResultDirPath());
+        // 当前库取实际打开连接，不能取尚未生效的 dbSetting.txt。
+        m_current = m_operations.normalizedPath(QString::fromLocal8Bit(project->getCurDB()->getDBPath()));
+        setPath(m_ui.projectPath, m_directory);
+        setPath(m_ui.currentPath, m_current);
+        setPath(m_ui.mergeSource, m_current);
+    }
+    else
+    {
+        setPath(m_ui.projectPath, QString()); setPath(m_ui.currentPath, QString()); setPath(m_ui.mergeSource, QString());
+    }
+    refreshDatabases();
 }
 
-void hnDBManagerDlg::getProjectAllDB()
+void hnDBManagerDlg::refreshDatabases()
 {
-	QString projectPath = ui.lineEdit->text();
-	QDir dir(projectPath);
-	if (!dir.exists())
-	{
-		return;
-	}
-
-	//dir.setFilter(QDir::Files | QDir::NoSymLinks| QDir::AllDirs);
-	QStringList filters;
-	filters << "*.db";
-	//dir.setNameFilters(filters);
-	QStringList projectList ;
-
-	  MyCommonMethods::findFilesWithPattern(projectPath,"*.db","*db",projectList);
-
-	ui.comboBox_db->clear();
-	for (int i = 0; i < projectList.size(); i++)
-	{
-		QFileInfo curFile(projectList[i]);
-		QString curName = curFile.fileName();
-		if (curName.contains(QString::fromLocal8Bit("成果")))
-		{
-			ui.comboBox_db->addItem(projectList[i]);
-		}
-		if (curName == QString::fromLocal8Bit("成果.db"))
-		{
-			ui.lineEdit_dest_2->setText(projectList[i]);
-		}
-	}
-
-	//获取软件所在电脑名称
-	QString PCName = QHostInfo::localHostName();
-
-	QString strpath = ui.lineEdit->text() + "/dbSetting.txt";
-	QDir dir1;
-	//如果没有那么创建
-	if (dir1.exists(strpath))
-	{
-		QSettings settings(strpath, QSettings::IniFormat);
-		settings.setIniCodec(QTextCodec::codecForName("GBK"));
-
-		//根据电脑名称找对应
-		QString strValue = settings.value(QString::fromLocal8Bit("Project/DB_%1").arg(PCName)).toString();	
-		if (strValue.isEmpty())//|| !dir1.exists(projectPath + "/" + strValue)
-		{
-			ui.comboBox_db->setCurrentText(QString::fromLocal8Bit("成果.db"));
-
-			return;
-		}
-
-		ui.comboBox_db->setCurrentText(strValue.replace("\\", "/"));
-	}
-
+    m_refreshing = true;
+    const QString previousSource = m_ui.sourceDb->currentData().toString();
+    const QString previousTarget = m_ui.targetDb->currentData().toString();
+    const QString previousSelection = selectedDatabase();
+    m_ui.databases->setRowCount(0); m_ui.sourceDb->clear(); m_ui.targetDb->clear();
+    if (!m_directory.isEmpty())
+    {
+        const QString next = m_operations.nextDatabase(m_directory); setPath(m_ui.nextPath, next);
+        const QFileInfoList files = QDir(m_directory).entryInfoList(QStringList() << "*.db", QDir::Files, QDir::Name);
+        for (const QFileInfo& file : files)
+        {
+            // 临时快照不出现在成果库选择中；当前库即使名称特殊也保留。
+            if (!file.fileName().contains(QStringLiteral("成果")) && !m_operations.samePath(file.filePath(), m_current)) continue;
+            const QString path = m_operations.normalizedPath(file.filePath());
+            const int row = m_ui.databases->rowCount(); m_ui.databases->insertRow(row);
+            QStringList state;
+            if (m_operations.samePath(path, m_current)) state << QStringLiteral("当前使用");
+            if (m_operations.samePath(path, next)) state << QStringLiteral("下次打开");
+            const QStringList texts = QStringList() << file.fileName() << state.join(QStringLiteral(" / "))
+                << QStringLiteral("%1 MB").arg(file.size() / 1048576.0, 0, 'f', 2) << file.lastModified().toString("yyyy-MM-dd HH:mm:ss");
+            for (int col = 0; col < 4; ++col)
+            {
+                QTableWidgetItem* item = new QTableWidgetItem(texts[col]); item->setToolTip(path); m_ui.databases->setItem(row, col, item);
+            }
+            m_ui.databases->item(row, 0)->setData(Qt::UserRole, path);
+            m_ui.sourceDb->addItem(file.fileName(), path);
+            if (!m_operations.samePath(path, m_current)) m_ui.targetDb->addItem(file.fileName(), path);
+            if (m_operations.samePath(path, previousSelection.isEmpty() ? next : previousSelection)) m_ui.databases->selectRow(row);
+        }
+        int source = m_ui.sourceDb->findData(previousSource.isEmpty() ? m_current : previousSource);
+        m_ui.sourceDb->setCurrentIndex(source < 0 ? m_ui.sourceDb->findData(m_current) : source);
+        const int target = m_ui.targetDb->findData(previousTarget); if (target >= 0) m_ui.targetDb->setCurrentIndex(target);
+        if (m_ui.databases->currentRow() < 0 && m_ui.databases->rowCount()) m_ui.databases->selectRow(0);
+    }
+    else setPath(m_ui.nextPath, QString());
+    m_refreshing = false; updateAction();
 }
 
-void hnDBManagerDlg::selectProject()
+QString hnDBManagerDlg::selectedDatabase() const
 {
-	//选择db文件
-	QString strDirName = QFileDialog::getOpenFileName(NULL, QStringLiteral("请选择工程db"), "",
-		QStringLiteral("成果db (*.db)"));
-	strDirName.replace("\\", "/");
-	strDirName.replace("//", "/");
-
-	//获取上一级路径
-	QString strProjectPath = "";
-	QDir dir(strDirName);
-	if (!dir.cdUp())
-	{
-		return;
-	}
-
-	strProjectPath = dir.absolutePath();
-	ui.lineEdit->setText(strProjectPath);
-
-	getProjectAllDB();
-
-
+    const int row = m_ui.databases->currentRow();
+    return row < 0 || !m_ui.databases->item(row, 0) ? QString() : m_ui.databases->item(row, 0)->data(Qt::UserRole).toString();
 }
 
-void hnDBManagerDlg::dbCopy()
+void hnDBManagerDlg::copySelectedDatabase()
 {
-	//源db
-	QString strSource = ui.lineEdit->text() + "/" + ui.lineEdit_source->text();
-
-	strSource = QDir::toNativeSeparators(strSource);
-	QDir dirSource;
-	if (!dirSource.exists(strSource))
-	{
-		QMessageBox::information(NULL, QString::fromLocal8Bit("提示"), QString::fromLocal8Bit("请确认'源db'名称是否正确！"));
-		return;
-	}
-
-	//目标db路径
-	QString strDest = ui.lineEdit->text() + "/" + ui.lineEdit_dest->text();
-	strDest = QDir::toNativeSeparators(strDest);
-
-	//检查后缀是否正确
-	QFileInfo fileInfo(strDest);
-	QString suffix = fileInfo.suffix();
-	if (suffix.compare("db") != 0)
-	{
-		QMessageBox::information(NULL, QString::fromLocal8Bit("提示"), QString::fromLocal8Bit("请确认‘目标db’名称是否正确！"));
-		return;
-	}
-
-	//文件已存在，是否覆盖
-	QDir dirDest;
-	if (dirDest.exists(strDest))
-	{
-		QMessageBox box(QMessageBox::Warning, QStringLiteral("警告"), QString::fromLocal8Bit("已存在该db,是否覆盖？"));
-		box.setStandardButtons(QMessageBox::Ok | QMessageBox::Cancel);
-		box.setButtonText(QMessageBox::Ok, QString::fromLocal8Bit("是"));
-		box.setButtonText(QMessageBox::Cancel, QString::fromLocal8Bit("否"));
-		if (box.exec() == QMessageBox::Cancel)
-		{
-			return;
-		}
-		else
-		{
-			dirDest.remove(strDest);
-		}
-	}
-	auto curProject = hnDataManager::getDataManager()->getCurrentProject();
-	auto diseaseTableNames =  curProject->getCurDB()->getDiseaseTable()->GetAllDiseaseTableNames();
-	if (QFile::copy(strSource, strDest))
-	{
-		string str = strDest.toLocal8Bit();
-		//读取备份数据库 清空病害
-		hnDBSqlite * dbSqlite = new hnDBSqlite(str.c_str());
-		 
-		if (!dbSqlite->connectDB(diseaseTableNames))
-		{
-			delete dbSqlite;
-			dbSqlite = NULL;
-			 
-		}
-		else
-		{
-			dbSqlite->getDiseaseTable()->deleteAllDisease_Service();
-			delete dbSqlite;
-			dbSqlite = NULL;
-		}
-
-		
-	}
-	settingDbFile(strDest);
-	getProjectAllDB();
-
-	QMessageBox::information(NULL, QString::fromLocal8Bit("提示"), QString::fromLocal8Bit("备份成功！请重新导入工程！"));
+    QApplication::clipboard()->setText(selectedDatabase());
 }
 
-void hnDBManagerDlg::dbsetting()
+void hnDBManagerDlg::updateAction()
 {
-	QString dbPath =  ui.comboBox_db->currentText();
-	settingDbFile(dbPath);
-
-	if (hnDataManager::getDataManager()->isOpenProject())
-	{ 
-		QMessageBox::information(NULL, QString::fromLocal8Bit("提示"), QString::fromLocal8Bit("请重新导入工程！"));
-		return;
-	}
-	else
-	{
-		QMessageBox::information(NULL, QString::fromLocal8Bit("提示"), QString::fromLocal8Bit("未检测到任何已打开的工程！"));
-		return;
-	}
-
-//	QMessageBox::information(NULL, QString::fromLocal8Bit("提示"), QString::fromLocal8Bit("设置成功！"));
-
+    if (m_refreshing || m_busy) return;
+    const int page = m_ui.tabs->currentIndex();
+    const QString source = m_ui.sourceDb->currentData().toString();
+    const QString target = m_ui.targetDb->currentData().toString();
+    m_ui.sourceDb->setToolTip(source); m_ui.targetDb->setToolTip(target);
+    m_ui.sourceDb->setEditText(QDir::toNativeSeparators(source));
+    m_ui.targetDb->setEditText(QDir::toNativeSeparators(target));
+    const QString name = m_ui.newName->text().trimmed();
+    const bool validName = !name.isEmpty() && name.contains(QStringLiteral("成果"))
+        && QFileInfo(name).fileName() == name && name.endsWith(".db", Qt::CaseInsensitive)
+        && !name.contains(QRegExp("[<>:\"/\\\\|?*]")) && !name.endsWith(' ') && !name.endsWith('.');
+    const QString destination = validName && !m_directory.isEmpty() ? QDir(m_directory).filePath(name) : QString();
+    setPath(m_ui.destinationPath, destination);
+    m_ui.mergeArrow->setText(QStringLiteral("%1 → %2").arg(QFileInfo(m_current).fileName()).arg(QFileInfo(target).fileName()));
+    m_ui.mergeArrow->setToolTip(m_current + " → " + target);
+    const QStringList actions = QStringList() << QStringLiteral("设为下次打开的成果库") << QStringLiteral("新建空白成果库") << QStringLiteral("合并病害到目标库");
+    m_ui.action->setText(actions[page]);
+    bool enabled = !m_current.isEmpty();
+    if (page == 0) enabled = enabled && !selectedDatabase().isEmpty();
+    else if (page == 1) enabled = enabled && validName && !source.isEmpty()
+        && !m_operations.samePath(source, destination) && !m_operations.samePath(m_current, destination);
+    else enabled = enabled && !target.isEmpty() && !m_operations.samePath(m_current, target);
+    m_ui.action->setEnabled(enabled);
+    m_ui.status->setText(m_current.isEmpty() ? QStringLiteral("请先打开工程") : page == 1 && !enabled
+        ? QStringLiteral("请输入含“成果”的 .db 名称，目标不能是当前库或来源库") : QStringLiteral("指定库需重新打开工程后生效"));
 }
 
-void hnDBManagerDlg::settingDbFile(QString dbPath)
+void hnDBManagerDlg::setBusy(bool busy, const QString& stage)
 {
-	//获取软件所在电脑名称
-	QString PCName = QHostInfo::localHostName();
-
-	//获取要设置的db名称
-	QString dbName = dbPath;
-
-	if (ui.lineEdit->text().isEmpty())
-	{
-		QMessageBox::information(NULL, QString::fromLocal8Bit("提示"), QString::fromLocal8Bit("请选择工程！"));
-	}
-
-	QString strpath = ui.lineEdit->text() + "/dbSetting.txt";
-	QFile file(strpath);
-	//如果没有那么创建
-	if (!file.isOpen())
-	{
-		file.open(QIODevice::Append);
-		file.close();
-	}
-
-	//写入参数
-	QSettings settings(strpath, QSettings::IniFormat);
-	settings.setIniCodec(QTextCodec::codecForName("GBK"));
-
-	QString strKey = QString("Project/DB_%1").arg(PCName);
-
-	//记录参数到配置文件中
-	char buffer[256];
-
-	sprintf(buffer, strKey.toLocal8Bit().data());
-	settings.setValue(buffer, dbName);
+    m_busy = busy; m_ui.tabs->setEnabled(!busy); m_ui.action->setEnabled(!busy); m_ui.close->setEnabled(!busy);
+    if (busy)
+    {
+        m_ui.status->setText(stage); QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+    }
+    else updateAction();
 }
 
-void hnDBManagerDlg::mergeDb()
+void hnDBManagerDlg::updateStage(const QString& stage)
 {
-	//源db
-	QString strSource = ui.lineEdit_source_2->text();
+    m_ui.status->setText(stage);
+    QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+}
 
-	QString strTarget = ui.lineEdit_dest_2->text() ;
+void hnDBManagerDlg::setResult(const QString& result, bool success)
+{
+    m_ui.result->setPlainText(result); m_ui.status->setText(success ? QStringLiteral("操作完成") : QStringLiteral("操作未完成，请查看原因"));
+}
 
-	if (strSource == strTarget)
-	{
-		QMessageBox::information(NULL, QString::fromLocal8Bit("提示"), QString::fromLocal8Bit("不允许合并同一个db文件！"));
-		return;
-	} 
-	
-	
-	auto curProject = hnDataManager::getDataManager()->getCurrentProject();
-	auto diseaseTableNames = curProject->getCurDB()->getDiseaseTable()->GetAllDiseaseTableNames();
+void hnDBManagerDlg::runAction()
+{
+    if (m_busy || !m_ui.action->isEnabled()) return;
+    if (m_ui.tabs->currentIndex() == 0) selectDatabase();
+    else if (m_ui.tabs->currentIndex() == 1) createDatabase();
+    else mergeDatabase();
+}
 
-	string str = strTarget.toLocal8Bit();
-	hnDBSqlite * targetDbSqlite = new hnDBSqlite(str.c_str());
+void hnDBManagerDlg::selectDatabase()
+{
+    const QString path = selectedDatabase(); QString error;
+    auto project = hnDataManager::getDataManager()->getCurrentProject();
+    setBusy(true, QStringLiteral("正在检查成果库并写入下次打开配置"));
+    const bool ok = m_operations.validate(path, project->getCurDB()->getDiseaseTable()->GetAllDiseaseTableNames(), false, error)
+        && m_operations.setNextDatabase(m_directory, path, error);
+    setBusy(false); if (ok) refreshDatabases();
+    setResult(ok ? QStringLiteral("已指定下次打开的成果库：%1\n重新打开工程后生效。当前使用库：%2").arg(path).arg(m_current) : error, ok);
+}
 
-	 
-	if ( !targetDbSqlite->connectDB(diseaseTableNames))
-	{
-		
-		delete targetDbSqlite;
-		targetDbSqlite = NULL;
-		QMessageBox::information(NULL, QString::fromLocal8Bit("提示"), QString::fromLocal8Bit("操作失败\n"));
+void hnDBManagerDlg::createDatabase()
+{
+    const QString source = m_ui.sourceDb->currentData().toString();
+    const QString target = QDir(m_directory).filePath(m_ui.newName->text().trimmed());
+    if (m_operations.samePath(source, target) || m_operations.samePath(m_current, target))
+    {
+        setResult(QStringLiteral("目标不能是来源库或当前使用库"), false); return;
+    }
+    if (QFileInfo::exists(target) && QMessageBox::question(this, QStringLiteral("覆盖已有成果库"),
+        QStringLiteral("目标：%1\n将保留带时间戳的备份，再用空白成果库替换目标。\n是否继续？").arg(target),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
+    auto project = hnDataManager::getDataManager()->getCurrentProject();
+    QString backup, error;
+    setBusy(true, QStringLiteral("正在生成一致性快照、清空并验证新库，随后发布"));
+    bool ok = m_operations.createBlank(source, target, project->getCurDB()->getDiseaseTable()->GetAllDiseaseTableNames(), backup, error,
+        std::bind(&hnDBManagerDlg::updateStage, this, std::placeholders::_1));
+    QString result;
+    if (ok)
+    {
+        result = QStringLiteral("空白成果库已创建：%1\n保留工程信息，已清空新库病害。").arg(target);
+        if (!backup.isEmpty()) result += QStringLiteral("\n原目标备份：%1").arg(backup);
+        if (m_ui.createNext->isChecked())
+        {
+            if (m_operations.setNextDatabase(m_directory, target, error)) result += QStringLiteral("\n已设为下次打开的成果库，重新打开工程后生效。");
+            else { result += QStringLiteral("\n新库创建成功，但配置未更新：%1").arg(error); ok = false; }
+        }
+        refreshDatabases();
+    }
+    else
+    {
+        result = error;
+        if (!backup.isEmpty()) result += QStringLiteral("\n原目标保持不变；备份：%1").arg(backup);
+    }
+    setBusy(false); setResult(result, ok);
+}
 
-		return;
-	}
-	else
-	{ 
-		//获取当前数据库的所有病害 
-		QVector<	hnCommon::hnRoadDiseaseInfo> newDiss;
-		curProject->getDB()->getDiseaseTable()->readAllDiseases_Service(curProject->getCurProSetInfo(), newDiss,curProject->getCurrentMarkVector());
+void hnDBManagerDlg::mergeDatabase()
+{
+    const QString target = m_ui.targetDb->currentData().toString(); QString error;
+    if (m_operations.samePath(m_current, target)) { setResult(QStringLiteral("不允许合并同一个成果库"), false); return; }
+    auto project = hnDataManager::getDataManager()->getCurrentProject();
+    const auto tables = project->getCurDB()->getDiseaseTable()->GetAllDiseaseTableNames();
+    setBusy(true, QStringLiteral("正在检查成果库并读取待合并病害"));
+    bool ok = m_operations.validate(m_current, tables, false, error) && m_operations.validate(target, tables, true, error);
+    int added = 0, skipped = 0;
+    if (ok)
+    {
+        try
+        {
+            const QByteArray filename = target.toLocal8Bit(); hnDBSqlite database(filename.constData());
+            ok = database.connectDB(tables);
+            QVector<hnCommon::hnRoadDiseaseInfo> incoming, existing;
+            if (ok) ok = project->getCurDB()->getDiseaseTable()->readAllDiseases_Service(project->getCurProSetInfo(), incoming, project->getCurrentMarkVector());
+            if (ok) ok = database.getDiseaseTable()->readAllDiseases_Service(project->getCurProSetInfo(), existing, project->getCurrentMarkVector());
+            if (!ok) error = QStringLiteral("成果库打开或病害读取失败，未执行合并");
+            else
+            {
+                int pending = 0;
+                for (const hnCommon::hnRoadDiseaseInfo& item : incoming)
+                    if (std::find(existing.constBegin(), existing.constEnd(), item) == existing.constEnd()) ++pending;
+                // 确认框期间仍保持忙碌，避免窗口重入或关闭。
+                const int choice = QMessageBox::question(this, QStringLiteral("确认合并病害"),
+                    QStringLiteral("来源：%1\n目标：%2\n来源 %3 条，预计新增 %4 条、跳过 %5 条。\n确认写入目标库？")
+                        .arg(m_current).arg(target).arg(incoming.size()).arg(pending).arg(incoming.size() - pending),
+                    QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+                if (choice != QMessageBox::Yes) { setBusy(false); setResult(QStringLiteral("已取消合并，目标库保持不变"), false); return; }
+                setBusy(true, QStringLiteral("正在合并病害；遇到写入失败将回滚整批操作"));
+                ok = database.getDiseaseTable()->mergeDatas_Service(project->getCurProSetInfo(), incoming, existing, &added, &skipped, &error);
+            }
+        }
+        catch (...) { ok = false; error = QStringLiteral("数据库操作异常，合并未完成"); }
+    }
+    QString result = ok ? QStringLiteral("合并完成：新增 %1 条，跳过 %2 条。\n目标：%3").arg(added).arg(skipped).arg(target) : error;
+    if (ok && m_ui.mergeNext->isChecked())
+    {
+        if (m_operations.setNextDatabase(m_directory, target, error)) result += QStringLiteral("\n已设为下次打开的成果库，重新打开工程后生效。");
+        else { result += QStringLiteral("\n合并成功，但配置未更新：%1").arg(error); ok = false; }
+    }
+    refreshDatabases(); setBusy(false); setResult(result, ok);
+}
 
-		//获取目标数据库的所有病害
-		QVector<	hnCommon::hnRoadDiseaseInfo> oldDiss;
-		targetDbSqlite->getDiseaseTable()->readAllDiseases_Service(curProject->getCurProSetInfo(), oldDiss, curProject->getCurrentMarkVector());
-		 
-		//写入到目标数据库
-		targetDbSqlite->getDiseaseTable()->mergeDatas_Service(curProject->getCurProSetInfo(), newDiss,oldDiss);
-		delete targetDbSqlite;
-		targetDbSqlite = NULL;
-	} 
-	if (hnDataManager::getDataManager()->isOpenProject())
-	{
-		ui.comboBox_db->setCurrentText(strTarget);
-		settingDbFile(strTarget);
-		
-		QMessageBox::information(NULL, QString::fromLocal8Bit("提示"), QString::fromLocal8Bit("已自动将当前db设置为[成果.db]\n请重新导入工程！"));
-		return;
-	}
-	else
-	{
-		QMessageBox::information(NULL, QString::fromLocal8Bit("提示"), QString::fromLocal8Bit("未检测到任何已打开的工程！"));
-		return;
-	}
-
+void hnDBManagerDlg::reject()
+{
+    if (!m_busy) QDialog::reject();
+}
+void hnDBManagerDlg::closeEvent(QCloseEvent* event)
+{
+    if (m_busy) event->ignore(); else QDialog::closeEvent(event);
 }

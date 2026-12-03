@@ -2,177 +2,59 @@
 <ui version="4.0">
  <class>hnMergeLittleFrameThresholdDlg</class>
  <widget class="QDialog" name="hnMergeLittleFrameThresholdDlg">
-  <property name="geometry">
-   <rect>
-    <x>0</x>
-    <y>0</y>
-    <width>415</width>
-    <height>190</height>
-   </rect>
-  </property>
-  <property name="sizePolicy">
-   <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
-    <horstretch>0</horstretch>
-    <verstretch>0</verstretch>
-   </sizepolicy>
-  </property>
-  <property name="font">
-   <font>
-    <family>微软雅黑</family>
-    <pointsize>12</pointsize>
-   </font>
-  </property>
-  <property name="windowTitle">
-   <string>hnMergeLittleFrameThresholdDlg</string>
-  </property>
-  <layout class="QGridLayout" name="gridLayout_2">
-   <item row="0" column="0">
-    <widget class="QGroupBox" name="groupBox">
-     <property name="font">
-      <font>
-       <family>SimSun-ExtB</family>
-       <pointsize>9</pointsize>
-      </font>
-     </property>
-     <property name="title">
-      <string>病害合并阈值设置</string>
-     </property>
-     <layout class="QGridLayout" name="gridLayout">
-      <item row="2" column="0" colspan="2">
-       <widget class="QLabel" name="label_2">
-        <property name="font">
-         <font>
-          <family>SimSun-ExtB</family>
-          <pointsize>9</pointsize>
-         </font>
-        </property>
-        <property name="text">
-         <string>     垂直方向距离阈值</string>
-        </property>
-       </widget>
-      </item>
-      <item row="1" column="0" colspan="2">
-       <widget class="QLabel" name="label">
-        <property name="font">
-         <font>
-          <family>SimSun-ExtB</family>
-          <pointsize>9</pointsize>
-         </font>
-        </property>
-        <property name="text">
-         <string>      水平方向距离阈值</string>
-        </property>
-       </widget>
-      </item>
-      <item row="0" column="0" colspan="6">
-       <widget class="QLabel" name="label_3">
-        <property name="maximumSize">
-         <size>
-          <width>16777215</width>
-          <height>40</height>
-         </size>
-        </property>
-        <property name="font">
-         <font>
-          <family>SimSun-ExtB</family>
-          <pointsize>9</pointsize>
-         </font>
-        </property>
-        <property name="text">
-         <string>注意：导入自动识别病害需要先设置正确的图像翻转参数和里程校正</string>
-        </property>
-       </widget>
-      </item>
-      <item row="1" column="2" colspan="2">
-       <widget class="QSpinBox" name="hThreshold">
-        <property name="font">
-         <font>
-          <family>SimSun-ExtB</family>
-          <pointsize>9</pointsize>
-         </font>
-        </property>
-       </widget>
-      </item>
-      <item row="2" column="2" colspan="2">
-       <widget class="QSpinBox" name="vThreshold">
-        <property name="font">
-         <font>
-          <family>SimSun-ExtB</family>
-          <pointsize>9</pointsize>
-         </font>
-        </property>
-       </widget>
-      </item>
-      <item row="1" column="4">
-       <widget class="QCheckBox" name="autoMerge">
-        <property name="font">
-         <font>
-          <family>SimSun-ExtB</family>
-          <pointsize>9</pointsize>
-         </font>
-        </property>
-        <property name="statusTip">
-         <string extracomment="导入病害时合并距离小于阈值的病害"/>
-        </property>
-        <property name="layoutDirection">
-         <enum>Qt::RightToLeft</enum>
-        </property>
-        <property name="text">
-         <string>合并病害</string>
-        </property>
-       </widget>
-      </item>
-      <item row="2" column="4">
-       <widget class="QCheckBox" name="autoMap">
-        <property name="font">
-         <font>
-          <family>SimSun-ExtB</family>
-          <pointsize>9</pointsize>
-         </font>
-        </property>
-        <property name="statusTip">
-         <string extracomment="2d图上的病害映射到3d图像上"/>
-        </property>
-        <property name="layoutDirection">
-         <enum>Qt::RightToLeft</enum>
-        </property>
-        <property name="text">
-         <string>映射病害</string>
-        </property>
-       </widget>
-      </item>
-      <item row="3" column="1">
-       <widget class="QPushButton" name="pushButtonOK">
-        <property name="font">
-         <font>
-          <family>SimSun-ExtB</family>
-          <pointsize>9</pointsize>
-         </font>
-        </property>
-        <property name="text">
-         <string>确定</string>
-        </property>
-       </widget>
-      </item>
-      <item row="3" column="4">
-       <widget class="QPushButton" name="pushButtonCancel">
-        <property name="font">
-         <font>
-          <family>SimSun-ExtB</family>
-          <pointsize>9</pointsize>
-         </font>
-        </property>
-        <property name="text">
-         <string>取消</string>
-        </property>
-       </widget>
-      </item>
-     </layout>
-    </widget>
-   </item>
+  <property name="geometry"><rect><x>0</x><y>0</y><width>720</width><height>760</height></rect></property>
+  <property name="minimumSize"><size><width>640</width><height>0</height></size></property>
+  <property name="windowTitle"><string>导入自动识别病害</string></property>
+  <layout class="QVBoxLayout" name="rootLayout">
+   <property name="spacing"><number>14</number></property>
+   <property name="leftMargin"><number>24</number></property><property name="topMargin"><number>22</number></property><property name="rightMargin"><number>24</number></property><property name="bottomMargin"><number>20</number></property>
+   <item><widget class="QLabel" name="heading"><property name="text"><string>导入自动识别病害</string></property></widget></item>
+   <item><widget class="QLabel" name="contextLabel"><property name="text"><string>设置合并方式，写入前先查看预估结果。</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+   <item><widget class="QScrollArea" name="bodyScroll"><property name="frameShape"><enum>QFrame::NoFrame</enum></property><property name="widgetResizable"><bool>true</bool></property><property name="horizontalScrollBarPolicy"><enum>Qt::ScrollBarAlwaysOff</enum></property><widget class="QWidget" name="bodyContents"><layout class="QVBoxLayout" name="bodyLayout"><property name="leftMargin"><number>0</number></property><property name="topMargin"><number>0</number></property><property name="rightMargin"><number>8</number></property><property name="bottomMargin"><number>0</number></property><property name="spacing"><number>14</number></property>
+   <item><widget class="QFrame" name="projectCard"><layout class="QVBoxLayout" name="projectLayout">
+    <item><widget class="QLabel" name="projectSummary"><property name="text"><string>自动化模式</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+    <item><widget class="QLabel" name="processingLabel"><property name="text"><string>识别结果 → 有效区域裁剪 → 尺寸重算 → 同类病害合并</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+   </layout></widget></item>
+   <item><widget class="QGroupBox" name="mergeGroup"><property name="title"><string>病害合并</string></property><layout class="QVBoxLayout" name="mergeLayout">
+    <property name="spacing"><number>12</number></property>
+    <item><widget class="QCheckBox" name="autoMerge"><property name="text"><string>按距离合并同类病害</string></property><property name="checked"><bool>true</bool></property></widget></item>
+    <item><widget class="QFrame" name="mergeSettings"><layout class="QVBoxLayout" name="settingsLayout">
+     <property name="leftMargin"><number>0</number></property><property name="topMargin"><number>0</number></property><property name="rightMargin"><number>0</number></property><property name="bottomMargin"><number>0</number></property><property name="spacing"><number>10</number></property>
+     <item><layout class="QHBoxLayout" name="presetLayout">
+      <item><widget class="QLabel" name="presetLabel"><property name="text"><string>快速设置</string></property></widget></item>
+      <item><widget class="QPushButton" name="strictPreset"><property name="text"><string>严格</string></property><property name="autoDefault"><bool>false</bool></property></widget></item>
+      <item><widget class="QPushButton" name="normalPreset"><property name="text"><string>常规</string></property><property name="autoDefault"><bool>false</bool></property></widget></item>
+      <item><widget class="QPushButton" name="loosePreset"><property name="text"><string>宽松</string></property><property name="autoDefault"><bool>false</bool></property></widget></item>
+      <item><spacer name="presetSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
+     </layout></item>
+     <item><layout class="QGridLayout" name="thresholdLayout">
+      <property name="horizontalSpacing"><number>18</number></property><property name="verticalSpacing"><number>6</number></property>
+      <item row="0" column="0"><widget class="QLabel" name="horizontalLabel"><property name="text"><string>横向允许间距 · 道路左右</string></property></widget></item>
+      <item row="0" column="1"><widget class="QLabel" name="verticalLabel"><property name="text"><string>纵向允许间距 · 沿路线方向</string></property></widget></item>
+      <item row="1" column="0"><widget class="QDoubleSpinBox" name="hThreshold"><property name="decimals"><number>1</number></property><property name="maximum"><double>200.000000000000000</double></property><property name="value"><double>20.000000000000000</double></property><property name="suffix"><string> cm</string></property></widget></item>
+      <item row="1" column="1"><widget class="QDoubleSpinBox" name="vThreshold"><property name="decimals"><number>1</number></property><property name="maximum"><double>500.000000000000000</double></property><property name="value"><double>30.000000000000000</double></property><property name="suffix"><string> cm</string></property></widget></item>
+      <item row="2" column="0" colspan="2"><widget class="QLabel" name="pixelHint"><property name="text"><string>按小框边缘间距判断；0 表示仅接触或重叠时合并。</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+     </layout></item>
+     <item><layout class="QHBoxLayout" name="scopeLayout"><item><widget class="QLabel" name="scopeLabel"><property name="text"><string>参与合并的类型</string></property></widget></item><item><widget class="QComboBox" name="typeScope"><item><property name="text"><string>纵向裂缝和修补</string></property></item><item><property name="text"><string>全部同类病害</string></property></item></widget></item></layout></item>
+     <item><widget class="QCheckBox" name="sameImage"><property name="text"><string>同时合并同一张图片内的病害</string></property></widget></item>
+     <item><widget class="QLabel" name="ruleHint"><property name="text"><string>默认连接相邻图片中的连续病害。仅合并同类型、同程度、同路面材质及同备注的记录；保留原小框，不补画连接格。</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+    </layout></widget></item>
+   </layout></widget></item>
+   <item><widget class="QFrame" name="previewCard"><layout class="QVBoxLayout" name="previewLayout"><property name="spacing"><number>10</number></property>
+    <item><layout class="QHBoxLayout" name="previewHeadingLayout"><item><widget class="QLabel" name="previewHeading"><property name="text"><string>合并预估</string></property></widget></item><item><spacer name="previewSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item><item><widget class="QPushButton" name="previewButton"><property name="text"><string>预估合并</string></property><property name="autoDefault"><bool>false</bool></property></widget></item></layout></item>
+    <item><layout class="QGridLayout" name="countsLayout">
+     <item row="0" column="0"><widget class="QLabel" name="sourceCount"><property name="text"><string>—</string></property></widget></item><item row="0" column="1"><widget class="QLabel" name="validCount"><property name="text"><string>—</string></property></widget></item><item row="0" column="2"><widget class="QLabel" name="mergedCount"><property name="text"><string>—</string></property></widget></item>
+     <item row="1" column="0"><widget class="QLabel" name="sourceCaption"><property name="text"><string>识别记录</string></property></widget></item><item row="1" column="1"><widget class="QLabel" name="validCaption"><property name="text"><string>有效区域内</string></property></widget></item><item row="1" column="2"><widget class="QLabel" name="mergedCaption"><property name="text"><string>合并后记录</string></property></widget></item>
+    </layout></item>
+    <item><widget class="QLabel" name="previewStatus"><property name="text"><string>预估只读取数据，不写成果库。修改参数后请重新预估。</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+   </layout></widget></item>
+   <item><widget class="QCheckBox" name="autoMap"><property name="text"><string>生成三维映射</string></property></widget></item>
+   <item><widget class="QLabel" name="mappingHint"><property name="text"><string>当前导入二维病害。</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+   <item><widget class="QLabel" name="writeHint"><property name="text"><string>线阵工程写入前自动备份，保留手绘记录；再次导入替换本版导入记录。</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+   </layout></widget></widget></item>
+   <item><layout class="QHBoxLayout" name="footerLayout"><item><spacer name="footerSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item><item><widget class="QPushButton" name="pushButtonCancel"><property name="text"><string>取消</string></property><property name="minimumSize"><size><width>88</width><height>36</height></size></property></widget></item><item><widget class="QPushButton" name="pushButtonOK"><property name="text"><string>开始导入</string></property><property name="minimumSize"><size><width>120</width><height>36</height></size></property><property name="default"><bool>true</bool></property></widget></item></layout></item>
   </layout>
  </widget>
- <layoutdefault spacing="6" margin="11"/>
  <resources/>
  <connections/>
 </ui>

@@ -76,7 +76,7 @@ public:
 		const hnRoadDiseaseInfo& source, const hnRoadDiseaseInfo& mapped);
 
 	//合并病害   将新病害添加到旧病害库，过滤掉相同病害
-	bool mergeDatas_Service(const hnProjectSetInfo& projectConfig, QVector<hnRoadDiseaseInfo>& newDiseases, QVector<hnRoadDiseaseInfo>& oldDiseases);
+	bool mergeDatas_Service(const hnProjectSetInfo& projectConfig, QVector<hnRoadDiseaseInfo>& newDiseases, QVector<hnRoadDiseaseInfo>& oldDiseases, int* added = NULL, int* skipped = NULL, QString* error = NULL);
 
 	//删除表数据
 	bool deleteFormData_Service(const char* strTableName);

@@ -991,6 +991,10 @@ void mergeAidcDiseases::merge2dRectWithoutOverlap(QVector<hnCommon::hnRoadDiseas
 		return;
 	}
 
+    // 线阵识别小框已按原始网格解码并裁剪，不能再吸附到旧的整图均分网格。
+    // 重叠部分由统一几何计量按并集处理，显示层也绘制实际矩形并集。
+    if (QString::fromLocal8Bit(addSingleDiseaseSets[0].strAddFile4) == QStringLiteral("aidc_line_v1")) return;
+
 	// 自动化模式尺寸的整数值
 	int frameSizeWidthI = qAbs(addSingleDiseaseSets[0].vec2dRect[0].p0.x - addSingleDiseaseSets[0].vec2dRect[0].p1.x);
 	int frameSizeHeightI = qAbs(addSingleDiseaseSets[0].vec2dRect[0].p0.y - addSingleDiseaseSets[0].vec2dRect[0].p2.y);

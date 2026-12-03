@@ -43,6 +43,7 @@ class QDockWidget;
 class QAction;
 class hnGL3dView;
 class hnRibbonCategory;
+class hnRibbonPannel;
 class hnRibbonContextCategory;
 class hnGeoDimShowWidget;
 class hnITSKJShowWidget;
@@ -124,6 +125,10 @@ private:
 
 	// 创建工具栏
 	void createAction();
+	// 启动时按配置选择完整或截图用功能区。
+	bool m_screenshotMode;
+	hnRibbonPannel* createPresentationPannel(hnRibbonCategory* page, const QString& title);
+	void addPresentationAction(hnRibbonPannel* pannel, QAction* action);
 
 	//初始化快捷键
 	void initShortCuts();
@@ -296,6 +301,8 @@ private slots:
 
 	//导入自动识别病害
 	void slot_importAidcDiseases();
+	// 根据当前参数预估自动识别病害的合并数量，不写入数据库。
+	void slot_previewAidcImport();
 
 	//槽函数 切换灰度图浏览模式
 	void slot_changeGray3dMode();
@@ -417,7 +424,7 @@ private:
 	bool GetGPSMileMapping(hnPro::hnProject* project, QString gpsFilePath, hnGpsMatchContext* context = nullptr);
 
 
-	void writeStreetDiseaseMsgToExcel(int disType, hnPro::hnProject* project, Document& xlsx);
+	void writeStreetDiseaseMsgToExcel(int disType, hnPro::hnProject* project, QXlsx::Document& xlsx);
 signals:
 
 	void signal_loadBaiduMap();

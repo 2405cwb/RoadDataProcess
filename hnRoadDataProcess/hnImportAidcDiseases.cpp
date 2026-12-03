@@ -1,6 +1,11 @@
 #include "hnImportAidcDiseases.h"
 #include <QTime>
+#include "../hnCommon/hnAutomaticDiseaseMerge.h"
+#include <QDateTime>
+#include <QRegularExpression>
+#include "../hnCommon/hnLineCameraDiseaseGeometry.h"
 #include <limits>
+#include <algorithm>
 #include <QDebug>
 #include <QVector>
 #include "mergeAidcDiseases.h"
@@ -8,21 +13,17 @@
 #include "../hnQtCommon/MyCommonMethods.h"
 #include "../hnApplication/hnDiseaseService.h"
 hnImportAidcDiseases::hnImportAidcDiseases(const int frameType, QWidget *parent)
-	: QObject(parent)
+    : QObject(parent), m_allAidcDiseases(), m_diseaseNameMap(), m_diseaseInfoMap(),
+      m_frameType(frameType), m_isDiseaseMap(false), m_isMerge(false), m_parent(parent), m_horizontalMergePixels(-1), m_verticalMergePixels(-1),
+      m_mergeAllTypes(false), m_mergeSameImage(false)
 {
-	m_frameType = frameType;
-	m_isDiseaseMap = false;
-	m_parent = parent;
-	m_isMerge = false;
 }
 
-hnImportAidcDiseases::hnImportAidcDiseases(const int frameType, bool isMerge, bool isMap, QWidget * parent)
+hnImportAidcDiseases::hnImportAidcDiseases(const int frameType, bool isMerge, bool isMap, QWidget *parent)
+    : QObject(parent), m_allAidcDiseases(), m_diseaseNameMap(), m_diseaseInfoMap(),
+      m_frameType(frameType), m_isDiseaseMap(isMap), m_isMerge(isMerge), m_parent(parent), m_horizontalMergePixels(-1), m_verticalMergePixels(-1),
+      m_mergeAllTypes(false), m_mergeSameImage(false)
 {
-	m_frameType = frameType;
-	m_isDiseaseMap = false;
-	m_parent = parent;
-	m_isMerge = isMerge;
-	m_isDiseaseMap = isMap;
 }
 
 hnImportAidcDiseases::~hnImportAidcDiseases()
@@ -32,6 +33,14 @@ hnImportAidcDiseases::~hnImportAidcDiseases()
 
 void hnImportAidcDiseases::import()
 {
+    auto project = hnDataManager::getDataManager()->getCurrentProject();
+    bool lineImport = project && project->isLineCameraProject() && m_frameType == 1;
+    if (lineImport && !project->getLineCameraInfo().validAreaConfigured)
+    {
+        QMessageBox::warning(m_parent, QStringLiteral("导入失败"), QStringLiteral("请先设置线阵相机有效区域。"));
+        return;
+    }
+
 #define DEBUG_DISEASE_MERGE 0		// 手动绘制病害进行合并的测试流程
 
 #if !DEBUG_DISEASE_MERGE
@@ -78,7 +87,7 @@ void hnImportAidcDiseases::import()
 #else
 	//	//将自动识别的病害转换成本程序的病害类型
 	QMap<QString, std::vector<hnCommon::hnRoadDiseaseInfo>> diseases = this->transformDiseases();
-	if (diseases.isEmpty())
+	if (diseases.isEmpty() && !lineImport)
 	{
 		return;
 	}
@@ -86,11 +95,16 @@ void hnImportAidcDiseases::import()
 
 	//TODO 考虑设计弹出窗口
 #if 1		
-	const double roadWidth = hnDataManager::getDataManager()->getCurrentProject()->getCurProSetInfo().dRoadLength;
+	double roadWidth = project->getCurProSetInfo().dRoadLength;
+	// 旧人工模式合并器的该参数表示图像间隔，始终传采集长度。
 	const int pixHeight = hnDataManager::getDataManager()->getCurrentProject()->getCurProSetInfo().picPixelY;
 	bool isVMirror = hnDataManager::getDataManager()->getCurrentProject()->get2DProject()->getIsVMirrored();
 	// 是否合并病害
-	if (this->m_isMerge)
+	if (this->m_isMerge && m_frameType == 1)
+	{
+		diseases = mergeAutomaticDiseases(diseases);
+	}
+	else if (this->m_isMerge)
 	{
 		// 二维软件不会跨严重程度、路面类型或备注拼接，同一数据库表还要继续细分。
 		QMap<QString, std::vector<hnCommon::hnRoadDiseaseInfo>> mergedDiseases;
@@ -124,7 +138,20 @@ void hnImportAidcDiseases::import()
 		auto &oneTypeDisease = iter.value();
 		for (hnCommon::hnRoadDiseaseInfo &newDisease : oneTypeDisease)
 		{
-			newDisease.nRectCnt = newDisease.vec2dRect.size();
+			// 合并可能改变几何；重新计算并集面积，不能沿用格数乘固定面积。
+            if (lineImport)
+            {
+                const hnPro::hnLineCameraInfo& info = project->getLineCameraInfo();
+                hnCommon::hnLineCameraDiseaseGeometry geometry;
+                if (!geometry.update(newDisease, info.imageHeight, info.meterPerPixelWidth(),
+                    info.meterPerPixelHeight(), project->getCurProSetInfo().dRoadWidth))
+                {
+                    QMessageBox::warning(m_parent, QStringLiteral("导入失败"), QStringLiteral("合并后病害几何无效，未写入成果库。"));
+                    return;
+                }
+                strcpy(newDisease.strAddFile4, "aidc_line_v1");
+            }
+            newDisease.nRectCnt = newDisease.vec2dRect.size();
 			if (this->m_isDiseaseMap&&hnDataManager::getDataManager()->getCurrentProject()->get3DProject())
 			{
 				// 修改人工模式框数量
@@ -169,15 +196,35 @@ void hnImportAidcDiseases::import()
 	// 替换一下，将数据写入其他表格
 	QMap<QString, std::vector<hnCommon::hnRoadDiseaseInfo>> Dmove;
 	Dmove.insert(QString::fromLocal8Bit("DisYB"), diseases.value("DisZXLF"));
-	this->writeDb(Dmove);
+	const bool writeSuccess = this->writeDb(Dmove);
 #else
 	// 添加自动识别的病害应先删除原本病害，这样才不会出现 ID冲突问题
 	//批量写入数据库
-	this->writeDb(diseases);
+	bool writeSuccess = false;
+	if (lineImport) writeSuccess = writeLineCameraDb(diseases);
+	else writeSuccess = this->writeDb(diseases);
 #endif
 
+	// 写入失败时明确提示，避免把失败结果显示为导入完成。
+	if (!writeSuccess)
+	{
+		QMessageBox::warning(m_parent, QStringLiteral("导入失败"), QStringLiteral("自动识别病害写入成果数据库失败，请检查成果库是否可写。"));
+		return;
+	}
+
 	//提示用户完成
-	QMessageBox::information(m_parent, QString::fromLocal8Bit("提示"), QString::fromLocal8Bit("导入数据库完成"));
+	if (lineImport)
+    {
+        int imported = 0;
+        for (auto it = diseases.constBegin(); it != diseases.constEnd(); it++) imported += static_cast<int>(it.value().size());
+        QMessageBox::information(m_parent, QStringLiteral("导入完成"),
+            QStringLiteral("读取识别病害 %1 条，按有效区域处理并合并后写入 %2 条。\n区域外小框已剔除，边界小框已裁剪，尺寸按当前工程比例重算。\n已自动备份成果库；手绘病害保留。")
+                .arg(caculateDiseasesCount(m_allAidcDiseases)).arg(imported));
+    }
+    else
+    {
+        QMessageBox::information(m_parent, QStringLiteral("提示"), QStringLiteral("导入数据库完成"));
+    }
 
 }
 
@@ -320,6 +367,7 @@ bool hnImportAidcDiseases::loadDb()
 
 	//创建数据库连接
 	QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE");
+	db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY"));
 
 	QString dbName;
 	if (m_frameType == 0)
@@ -402,12 +450,24 @@ bool hnImportAidcDiseases::loadDb()
 			disease.width = query.value(11).toInt();
 			disease.coord = query.value(14).toString();				// 自动识别标记的是自动化模式的索引
 			disease.tableName = query.value(21).toString();
+			// 保留识别备注，避免不同备注的病害被错误合并。
+			disease.disMark = query.value(20).toString();
 			disease.dmi = query.value(27).toDouble();
 			//自动识别数据库是从2开始的
 			//路面高度 2米，每隔两米拍一张图片
 			const double roadHeight = 2;
 			disease.dmi = disease.dmi - roadHeight;
-			disease.roadWidth = query.value(28).toDouble();
+			// 入库宽度必须与当前工程的显示查询条件一致，不能沿用识别库中的采集宽度。
+			disease.roadWidth = hnDataManager::getDataManager()->getCurrentProject()->getCurProSetInfo().dRoadWidth;
+			disease.sourceRoadWidth = query.value(28).toDouble();
+            auto project = hnDataManager::getDataManager()->getCurrentProject();
+            if (project->isLineCameraProject() && m_frameType == 1
+                && (!std::isfinite(disease.sourceRoadWidth) || disease.sourceRoadWidth < 0.1))
+            {
+                QMessageBox::warning(m_parent, QStringLiteral("导入失败"), QStringLiteral("识别库缺少有效的整图路宽，无法还原小框编号。"));
+                return false;
+            }
+
 
 			singleTableDiseases.push_back(disease);
 
@@ -726,6 +786,123 @@ bool hnImportAidcDiseases::load2dDb()
 	return true;
 }
 
+// 显式参数避免预估时修改全局阈值；正式导入与预估使用完全相同的选项。
+void hnImportAidcDiseases::setAutomaticMergeOptions(int horizontalPixels, int verticalPixels, bool allTypes, bool sameImage)
+{
+    m_horizontalMergePixels = qMax(0, horizontalPixels);
+    m_verticalMergePixels = qMax(0, verticalPixels);
+    m_mergeAllTypes = allTypes;
+    m_mergeSameImage = sameImage;
+}
+
+QMap<QString, std::vector<hnCommon::hnRoadDiseaseInfo>> hnImportAidcDiseases::mergeAutomaticDiseases(
+    const QMap<QString, std::vector<hnCommon::hnRoadDiseaseInfo>>& diseases)
+{
+    // 道路宽度只影响比例和有效区域，邻图连接始终按图像采集间隔判断。
+    auto project = hnDataManager::getDataManager()->getCurrentProject();
+    QMap<QString, std::vector<hnCommon::hnRoadDiseaseInfo>> result = diseases;
+    if (!project) return result;
+    const hnCommon::hnProjectSetInfo settings = project->getCurProSetInfo();
+    int horizontal = m_horizontalMergePixels;
+    int vertical = m_verticalMergePixels;
+    if (horizontal < 0) horizontal = hnDataManager::getDataManager()->hMergeLittleFrameThr;
+    if (vertical < 0) vertical = hnDataManager::getDataManager()->vMergeLittleFrameThr;
+    hnCommon::hnAutomaticDiseaseMerge merge;
+    hnCommon::hnLineCameraDiseaseGeometry geometry;
+    for (auto it = result.begin(); it != result.end(); it++)
+    {
+        if (!m_mergeAllTypes && !it.key().contains(QStringLiteral("ZXLF")) && !it.key().contains(QStringLiteral("XB"))) continue;
+        it.value() = merge.merge(it.value(), settings.picPixelY, settings.dRadioX, settings.dRadioY,
+            settings.dRoadLength, horizontal, vertical, m_mergeSameImage);
+        // 不补画连接格，按保留的小框并集重新计算尺寸和里程。
+        for (hnCommon::hnRoadDiseaseInfo& disease : it.value())
+        {
+            geometry.update(disease, settings.picPixelY, settings.dRadioX, settings.dRadioY, settings.dRoadWidth);
+            // 常规工程保留既有完整 10 厘米小框计量规则，线阵残格按真实面积。
+            if (!project->isLineCameraProject()) disease.dArea = disease.vec2dRect.size() * 0.01;
+        }
+        QApplication::processEvents();
+    }
+    return result;
+}
+
+bool hnImportAidcDiseases::previewAutomaticImport(int& sourceCount, int& validCount, int& mergedCount)
+{
+    // 只读取识别库和目标库的最大 ID，绝不执行备份、删除或写入。
+    sourceCount = validCount = mergedCount = 0;
+    auto project = hnDataManager::getDataManager()->getCurrentProject();
+    if (m_frameType != 1 || !project || (project->isLineCameraProject()
+        && !project->getLineCameraInfo().validAreaConfigured) || !loadDb()) return false;
+    sourceCount = caculateDiseasesCount(m_allAidcDiseases);
+    auto diseases = transformDiseases();
+    for (auto it = diseases.constBegin(); it != diseases.constEnd(); it++) validCount += static_cast<int>(it.value().size());
+    if (m_isMerge) diseases = mergeAutomaticDiseases(diseases);
+    for (auto it = diseases.constBegin(); it != diseases.constEnd(); it++) mergedCount += static_cast<int>(it.value().size());
+    return true;
+}
+
+// 本轮线阵导入只替换带来源标记的记录；任何写入失败都回滚整批数据。
+bool hnImportAidcDiseases::writeLineCameraDb(QMap<QString, std::vector<hnCommon::hnRoadDiseaseInfo>>& diseases)
+{
+    auto project = hnDataManager::getDataManager()->getCurrentProject();
+    if (!project || !project->isLineCameraProject()) return false;
+    hnDBSqlite* db = project->getCurDB();
+    if (!db || !db->isOpen()) return false;
+    const vector<string> tables = db->getDiseaseTable()->GetAllDiseaseTableNames();
+    if (tables.empty()) return false;
+    QString backupPath = QString::fromLocal8Bit(db->getDBPath()) + QStringLiteral(".before-line-aidc-")
+        + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMddHHmmsszzz")) + QStringLiteral(".db");
+    if (!db->backupDatabase(backupPath) || !db->executeDB("BEGIN IMMEDIATE")) return false;
+    bool success = true;
+    try
+    {
+        for (const string& table : tables)
+        {
+            QString name = QString::fromLocal8Bit(table.c_str());
+            if (!QRegularExpression(QStringLiteral("^[A-Za-z][A-Za-z0-9_]*$")).match(name).hasMatch())
+            {
+                success = false;
+                break;
+            }
+            QString sql = QStringLiteral("DELETE FROM [%1] WHERE AddFile4='aidc_line_v1'").arg(name);
+            if (!db->executeDB(sql.toLocal8Bit().constData()))
+            {
+                success = false;
+                break;
+            }
+        }
+        for (auto it = diseases.begin(); success && it != diseases.end(); it++)
+        {
+            string table = it.key().toLocal8Bit().constData();
+            if (std::find(tables.begin(), tables.end(), table) == tables.end())
+            {
+                success = false;
+                break;
+            }
+            int nextId = db->getDiseaseTable()->getMaxID(table);
+            for (hnCommon::hnRoadDiseaseInfo& disease : it.value())
+            {
+                disease.nID = nextId++;
+                strcpy(disease.strAddFile4, "aidc_line_v1");
+                // 单条写入接口不另开事务，确保删除旧来源记录和写入新结果一并提交。
+                if (!db->getDiseaseTable()->writeSingleDatas_Service(project->getCurProSetInfo(), disease))
+                {
+                    success = false;
+                    break;
+                }
+            }
+        }
+    }
+    catch (...)
+    {
+        success = false;
+    }
+    if (success) success = db->executeDB("COMMIT");
+    if (!success) db->executeDB("ROLLBACK");
+    hnDataManager::getDataManager()->getDiseaseService()->invalidateCache();
+    return success;
+}
+
 bool hnImportAidcDiseases::writeDb(QMap<QString, std::vector<hnCommon::hnRoadDiseaseInfo>> diseases)
 {
 	// 进度条
@@ -969,14 +1146,25 @@ QMap<QString, std::vector<hnCommon::hnRoadDiseaseInfo>>  hnImportAidcDiseases::t
 		{
 			hnRoadDiseaseInfo newDisease;
 
-			//计算自动化模式病害的中心里程
-			newDisease.dMileage = this->caculateLittleFrameDiseaseCenterMile(disease, rects);
-
-			//开始里程
-			newDisease.dDmiStart = this->caculateLittleFrameDiseaseBeginMile(disease, rects);
-
-			//结束里程
-			newDisease.dDmiEnd = this->caculateLittleFrameDiseaseEndMile(disease, rects);
+            // 先按识别时的整图网格还原，再裁剪；禁止用有效路宽重新解释编号。
+            auto project = hnDataManager::getDataManager()->getCurrentProject();
+            bool lineSource = project->isLineCameraProject() && disease.sourceRoadWidth > 0.0;
+            QVector<QRect> littleRects;
+            if (lineSource)
+            {
+                const hnPro::hnLineCameraInfo& info = project->getLineCameraInfo();
+                hnCommon::hnLineCameraDiseaseGeometry geometry;
+                littleRects = geometry.decode(disease.coord, info.imageWidth, info.imageHeight,
+                    disease.sourceRoadWidth, info.leftPixel, info.rightPixel);
+                if (littleRects.isEmpty()) continue;
+            }
+            else
+            {
+                littleRects = createLittleFrameRects(disease, rects);
+                newDisease.dMileage = this->caculateLittleFrameDiseaseCenterMile(disease, rects);
+                newDisease.dDmiStart = this->caculateLittleFrameDiseaseBeginMile(disease, rects);
+                newDisease.dDmiEnd = this->caculateLittleFrameDiseaseEndMile(disease, rects);
+            }
 
 			//道路等级
 			strcpy(newDisease.strRoadStandard, disease.roadStandard.toLocal8Bit().data());
@@ -991,7 +1179,7 @@ QMap<QString, std::vector<hnCommon::hnRoadDiseaseInfo>>  hnImportAidcDiseases::t
 			newDisease.nRSurfaceType = disease.roadSurfaceType;
 
 			//获取该病害的QRect自动化模式数组 
-			QVector<QRect> littleRects = createLittleFrameRects(disease, rects);
+			// littleRects 已按来源解析，线阵数据保持原图坐标。
 
 			// todo 每个格子的面积固定
 			newDisease.dArea = littleRects.size() * 0.1*0.1;
@@ -1006,6 +1194,7 @@ QMap<QString, std::vector<hnCommon::hnRoadDiseaseInfo>>  hnImportAidcDiseases::t
 
 			//病害表名
 			strcpy(newDisease.strDiseaseTableName, disease.tableName.toLocal8Bit().data());
+			qstrncpy(newDisease.strRemark, disease.disMark.toLocal8Bit().constData(), sizeof(newDisease.strRemark));
 
 
 
@@ -1036,6 +1225,16 @@ QMap<QString, std::vector<hnCommon::hnRoadDiseaseInfo>>  hnImportAidcDiseases::t
 
 			//路面宽度
 			newDisease.dRoadWidth = disease.roadWidth;
+            if (lineSource)
+            {
+                const hnPro::hnLineCameraInfo& info = project->getLineCameraInfo();
+                hnCommon::hnLineCameraDiseaseGeometry geometry;
+                if (!geometry.update(newDisease, info.imageHeight, info.meterPerPixelWidth(),
+                    info.meterPerPixelHeight(), project->getCurProSetInfo().dRoadWidth)) continue;
+                // 独立来源标记用于重复导入替换，备注仍保留业务内容。
+                strcpy(newDisease.strAddFile4, "aidc_line_v1");
+            }
+
 
 			//id
 			newDisease.nID = idCount;
@@ -1051,7 +1250,7 @@ QMap<QString, std::vector<hnCommon::hnRoadDiseaseInfo>>  hnImportAidcDiseases::t
 		}
 
 		//把每个表转换的结果添加到结果中
-		result.insert(tableName, singleTableResultDiseases);
+		if (!singleTableResultDiseases.empty()) result.insert(tableName, singleTableResultDiseases);
 	}
 
 	return result;

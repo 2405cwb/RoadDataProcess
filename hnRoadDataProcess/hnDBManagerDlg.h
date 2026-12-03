@@ -1,43 +1,36 @@
-#pragma once 
-#include <QDialog>
-#include <QtCore>
+#pragma once
 #include <QtWidgets>
-#include "..\hnApplication\hnDataManager.h"
 #include "ui_hnDBManagerDlg.h"
-using namespace hnApp;
+#include "hnResultDbOperations.h"
+
 class hnDBManagerDlg : public QDialog
 {
-	Q_OBJECT
-
+    Q_OBJECT
 public:
-	hnDBManagerDlg(QWidget *parent = Q_NULLPTR);
-	~hnDBManagerDlg();
-
+    explicit hnDBManagerDlg(QWidget* parent = NULL);
+protected:
+    void showEvent(QShowEvent* event) override;
+    void closeEvent(QCloseEvent* event) override;
+    void reject() override;
+private slots:
+    void updateAction();
+    void runAction();
+    void copySelectedDatabase();
 private:
-	//初始化界面
-	void initialDlg();
-
-	//初始化信号槽
-	void initialConnect();
-
-	//获取当前工程的所有成果db
-	void getProjectAllDB();
-
-private:
-	//选择工程
-	void selectProject();
-
-	//db备份
-	void dbCopy();
-
-	//设置工程db
-	void dbsetting();
-
-
-	void settingDbFile(QString dbPath);
-
-	//合并db
-	void mergeDb();
-private:
-	Ui::hnDBManagerDlg ui;
+    void refreshProject();
+    void refreshDatabases();
+    void setBusy(bool busy, const QString& stage = QString());
+    void updateStage(const QString& stage);
+    void setResult(const QString& result, bool success);
+    void selectDatabase();
+    void createDatabase();
+    void mergeDatabase();
+    QString selectedDatabase() const;
+    void setPath(QLineEdit* edit, const QString& path);
+    Ui::hnDBManagerDlg m_ui;
+    hnResultDbOperations m_operations;
+    QString m_directory;
+    QString m_current;
+    bool m_busy;
+    bool m_refreshing;
 };

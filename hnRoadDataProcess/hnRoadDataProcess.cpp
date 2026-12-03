@@ -336,7 +336,7 @@ static bool validateProjectsBeforeOpen(
 }
 
 hnRoadDataProcess::hnRoadDataProcess(QWidget* parent)
-	: hnRibbonMainWindow(parent), m_pairAreaIssue(), m_pRel3dView(NULL), m_pHn3dView(NULL), m_DockManager(NULL), m_2dPixScrollWidget(NULL),
+	: hnRibbonMainWindow(parent), m_screenshotMode(false), m_pairAreaIssue(), m_pRel3dView(NULL), m_pHn3dView(NULL), m_DockManager(NULL), m_2dPixScrollWidget(NULL),
 	m_3dPixScrollWidget(NULL), m_diseaseListWidgetDockWidget(NULL), m_diseaseListWidget(NULL), m_pStreetViewWidget(NULL)
 	, m_projects(NULL), m_outExcelDialog(nullptr), m_projectConfgDialog(nullptr), m_projectDockWidget(NULL), m_projectWidget(NULL), m_IrmShowWidget(NULL), m_mapWidget(NULL)
 	, m_stitchImageAct(nullptr), m_exportGJDatasAction(NULL), m_updateAllDiseasesAct(nullptr)
@@ -821,6 +821,8 @@ void hnRoadDataProcess::initDlg()
 	m_projectConfgDialog = new hnProjectConfig(this);
 	m_dxfExportDialog = new hnDxfCaculateDialog(this);
 	m_mergeLittleFrameDlg = new hnMergeLittleFrameThresholdDlg(this);
+	connect(m_mergeLittleFrameDlg, &hnMergeLittleFrameThresholdDlg::previewRequested,
+		this, &hnRoadDataProcess::slot_previewAidcImport);
 }
 
 
@@ -833,6 +835,9 @@ void hnRoadDataProcess::createAction()
 	setWindowTitle(QStringLiteral("公路二三维一体化数据处理平台"));
 	//setWindowTitle(QStringLiteral("路况检测数据处理和分析评定系统"));
 	//创建一个hnRibbonBar框架
+	QSettings presentation(QDir(QCoreApplication::applicationDirPath()).filePath(
+		QStringLiteral("config/Presentation.ini")), QSettings::IniFormat);
+	m_screenshotMode = presentation.value(QStringLiteral("Presentation/ScreenshotMode"), false).toBool();
 	hnRibbonBar* ribbon = ribbonBar();
 	//设置字体属性
 	QFont f = ribbon->font();
@@ -859,16 +864,19 @@ void hnRoadDataProcess::createAction()
 	createOutputCategory(categoryView); 
 
 
-    hnRibbonCategory* commonPage = ribbon->addCategoryPage(QStringLiteral("公共功能"));
-    hnRibbonPannel* recognition = commonPage->addPannel(QStringLiteral("自动识别工具"));
-    QAction* manualSamples = new QAction(QIcon(QStringLiteral(":/icons/iconsNew/添加病害.png")), QStringLiteral("导出路面人工病害"), this);
-    manualSamples->setToolTip(QStringLiteral("完整导出当前工程数据库，病害仅保留人工路面病害，保存到工程根目录。"));
-    recognition->addLargeAction(manualSamples);
-    connect(manualSamples, &QAction::triggered, this, &hnRoadDataProcess::slot_exportManualRoadDiseases);
-    QAction* negativeSamples = new QAction(QIcon(QStringLiteral(":/icons/iconsNew/删除病害.png")), QStringLiteral("导出路面负样本"), this);
-    negativeSamples->setToolTip(QStringLiteral("完整导出当前工程数据库，病害仅保留用户删除的路面病害，保存到工程根目录。"));
-    recognition->addLargeAction(negativeSamples);
-    connect(negativeSamples, &QAction::triggered, this, &hnRoadDataProcess::slot_exportRoadNegativeSamples);
+	if (!m_screenshotMode)
+	{
+	    hnRibbonCategory* commonPage = ribbon->addCategoryPage(QStringLiteral("公共功能"));
+	    hnRibbonPannel* recognition = commonPage->addPannel(QStringLiteral("自动识别工具"));
+	    QAction* manualSamples = new QAction(QIcon(QStringLiteral(":/icons/iconsNew/添加病害.png")), QStringLiteral("导出路面人工病害"), this);
+	    manualSamples->setToolTip(QStringLiteral("完整导出当前工程数据库，病害仅保留人工路面病害，保存到工程根目录。"));
+	    recognition->addLargeAction(manualSamples);
+	    connect(manualSamples, &QAction::triggered, this, &hnRoadDataProcess::slot_exportManualRoadDiseases);
+	    QAction* negativeSamples = new QAction(QIcon(QStringLiteral(":/icons/iconsNew/删除病害.png")), QStringLiteral("导出路面负样本"), this);
+	    negativeSamples->setToolTip(QStringLiteral("完整导出当前工程数据库，病害仅保留用户删除的路面病害，保存到工程根目录。"));
+	    recognition->addLargeAction(negativeSamples);
+	    connect(negativeSamples, &QAction::triggered, this, &hnRoadDataProcess::slot_exportRoadNegativeSamples);
+	}
 
 	// 点云处理
 #if 0	//功能暂未实现 暂不显示
@@ -1348,48 +1356,83 @@ void hnRoadDataProcess::createTreeConnect()
 }
 
 // 创建工程管理模块工具栏
+hnRibbonPannel* hnRoadDataProcess::createPresentationPannel(hnRibbonCategory* page, const QString& title)
+{
+	const QStringList visiblePannels = QStringList()
+		<< QStringLiteral("工程管理") << QStringLiteral("数据处理")
+		<< QStringLiteral("病害交互") << QStringLiteral("报表输出")
+		<< QStringLiteral("视图管理") << QStringLiteral("系统");
+	// 隐藏的功能组不加入 Ribbon 布局，避免空白和折叠入口。
+	if (m_screenshotMode && !visiblePannels.contains(title))
+	{
+		return nullptr;
+	}
+	return page->addPannel(title);
+}
+
+void hnRoadDataProcess::addPresentationAction(hnRibbonPannel* pannel, QAction* action)
+{
+	const QStringList visibleActions = QStringList()
+		<< QStringLiteral("导入工程") << QStringLiteral("打开工程文件夹")
+		<< QStringLiteral("最近工程") << QStringLiteral("导出简易工程")
+		<< QStringLiteral("检查数据") << QStringLiteral("GPS桩号匹配")
+		<< QStringLiteral("IRM计算") << QStringLiteral("添加病害(F1)")
+		<< QStringLiteral("删除病害(F2)") << QStringLiteral("编辑病害(F3)")
+		<< QStringLiteral("合并病害(F4)") << QStringLiteral("输出标准报表")
+		<< QStringLiteral("恢复默认布局") << QStringLiteral("结束编辑")
+		<< QStringLiteral("二维标准视图") << QStringLiteral("三维标准视图")
+		<< QStringLiteral("二三维标准视图") << QStringLiteral("软件设置");
+	QString label = action->text();
+	label.remove(QLatin1Char('&'));
+	if (!pannel || (m_screenshotMode && !visibleActions.contains(label)))
+	{
+		return;
+	}
+	pannel->addLargeAction(action);
+}
+
 void hnRoadDataProcess::createProCategory(hnRibbonCategory* page)
 {
 	//
-	hnRibbonPannel* projectPanel = page->addPannel(QStringLiteral("工程管理"));
+	hnRibbonPannel* projectPanel = createPresentationPannel(page, QStringLiteral("工程管理"));
 
 	{// 打开工程
 
 		const QIcon projectIcon = QIcon::fromTheme(QStringLiteral("projectIcon"),
 			QIcon(QStringLiteral(":/icons/iconsNew/导入工程.png")));
 		m_openProjectAct = new QAction(projectIcon, QStringLiteral("&导入工程"), this);
-		projectPanel->addLargeAction(m_openProjectAct);
+		addPresentationAction(projectPanel, m_openProjectAct);
 	}
 
 	{
 		const QIcon openProjectDirIcon = QIcon::fromTheme(QStringLiteral("openProjectDirIcon"),
 			QIcon(QStringLiteral(":/icons/iconsNew/打开工程文件夹.png")));
 		m_openCurrentProjectDirAction = new QAction(openProjectDirIcon, QStringLiteral("&打开工程文件夹"), this);
-		projectPanel->addLargeAction(m_openCurrentProjectDirAction);
+		addPresentationAction(projectPanel, m_openCurrentProjectDirAction);
 	}
 	{
 
 		const QIcon projectIcon = QIcon::fromTheme(QStringLiteral("projectIcon"),
 			QIcon(QStringLiteral(":/icons/iconsNew/最近工程.png")));
 		m_lastProjectAct = new QAction(projectIcon, QStringLiteral("&最近工程"), this);
-		projectPanel->addLargeAction(m_lastProjectAct);
+		addPresentationAction(projectPanel, m_lastProjectAct);
 	}
 	{
 		//导出简易工程
 		const QIcon projectIcon = QIcon::fromTheme(QStringLiteral("projectIcon"),
 			QIcon(QStringLiteral(":/icons/icons/识别CP3.png")));
 		m_outSimpleProjectAction = new QAction(projectIcon, QStringLiteral("&导出简易工程"), this);
-		projectPanel->addLargeAction(m_outSimpleProjectAction);
+		addPresentationAction(projectPanel, m_outSimpleProjectAction);
 	}
 
 
-	hnRibbonPannel* dataHandelPanel = page->addPannel(QStringLiteral("数据处理"));
+	hnRibbonPannel* dataHandelPanel = createPresentationPannel(page, QStringLiteral("数据处理"));
 	{
 		//检查数据
 		QIcon projectIcon = QIcon::fromTheme(QStringLiteral("projectIcon"),
 			QIcon(QStringLiteral(":/icons/icons/识别CP3.png")));
 		m_checkProAct = new QAction(projectIcon, QStringLiteral("&检查数据"), this);
-		dataHandelPanel->addLargeAction(m_checkProAct);
+		addPresentationAction(dataHandelPanel, m_checkProAct);
 
 	}
 	{
@@ -1397,39 +1440,39 @@ void hnRoadDataProcess::createProCategory(hnRibbonCategory* page)
 		QIcon projectIcon = QIcon::fromTheme(QStringLiteral("projectIcon"),
 			QIcon(QStringLiteral(":/icons/icons/识别CP3.png")));
 		m_gpsMatchingAct = new QAction(projectIcon, QStringLiteral("&GPS桩号匹配"), this);
-		dataHandelPanel->addLargeAction(m_gpsMatchingAct);
+		addPresentationAction(dataHandelPanel, m_gpsMatchingAct);
 	}
 	{// irm计算
 
 		QIcon projectIcon = QIcon::fromTheme(QStringLiteral("projectIcon"),
 			QIcon(QStringLiteral(":/icons/iconsNew/IRM计算.png")));
 		m_calculateAct = new QAction(projectIcon, QStringLiteral("&IRM计算"), this);
-		dataHandelPanel->addLargeAction(m_calculateAct);
+		addPresentationAction(dataHandelPanel, m_calculateAct);
 	}
 	{
 		// irm计算 
 		QIcon projectIcon = QIcon::fromTheme(QStringLiteral("projectIcon"),
 			QIcon(QStringLiteral(":/icons/iconsNew/IRM计算.png")));
 		m_ComputeGeoaligAction = new QAction(projectIcon, QStringLiteral("&计算路面几何状况"), this);
-		dataHandelPanel->addLargeAction(m_ComputeGeoaligAction);
+		addPresentationAction(dataHandelPanel, m_ComputeGeoaligAction);
 	}
 	{// irm计算
 
 		QIcon projectIcon = QIcon::fromTheme(QStringLiteral("projectIcon"),
 			QIcon(QStringLiteral(":/icons/iconsNew/清空IRM.png")));
 		m_clearIRMAct = new QAction(projectIcon, QStringLiteral("&清空IRM"), this);
-		dataHandelPanel->addLargeAction(m_clearIRMAct);
+		addPresentationAction(dataHandelPanel, m_clearIRMAct);
 	}
 
 
 
-	hnRibbonPannel* projectChangePanel = page->addPannel(QStringLiteral("工程信息修改"));
+	hnRibbonPannel* projectChangePanel = createPresentationPannel(page, QStringLiteral("工程信息修改"));
 	{
 		//里程校准
 		/*const QIcon projectIcon = QIcon::fromTheme(QStringLiteral("projectIcon"),
 			QIcon(QStringLiteral(":/icons/iconsNew/里程校准.png")));
 		m_mileCorrectAct = new QAction(projectIcon, QStringLiteral("&里程校准"), this);
-		projectChangePanel->addLargeAction(m_mileCorrectAct);*/
+		addPresentationAction(projectChangePanel, m_mileCorrectAct);*/
 
 	}
 	{
@@ -1437,7 +1480,7 @@ void hnRoadDataProcess::createProCategory(hnRibbonCategory* page)
 		QIcon projectIcon = QIcon::fromTheme(QStringLiteral("projectIcon"),
 			QIcon(QStringLiteral(":/icons/iconsNew/采集打标.png")));
 		m_markInfoAct = new QAction(projectIcon, QStringLiteral("&打标信息输出"), this);
-		projectChangePanel->addLargeAction(m_markInfoAct);
+		addPresentationAction(projectChangePanel, m_markInfoAct);
 	}
 	{
 		//二三维里程矫正
@@ -1445,7 +1488,7 @@ void hnRoadDataProcess::createProCategory(hnRibbonCategory* page)
 			QIcon(QStringLiteral(":/icons/iconsNew/里程校正.png")));
 		this->m_2d3dMileCorrentAct = new QAction(mileCorrectIcon, QStringLiteral("二三维里程矫正"), this);
 		connect(this->m_2d3dMileCorrentAct, &QAction::triggered, this, &hnRoadDataProcess::slot_changeTo23dMileCorrectMode);
-		projectChangePanel->addLargeAction(m_2d3dMileCorrentAct);
+		addPresentationAction(projectChangePanel, m_2d3dMileCorrentAct);
 	}
 
 	{
@@ -1453,7 +1496,7 @@ void hnRoadDataProcess::createProCategory(hnRibbonCategory* page)
 		QIcon projectIcon = QIcon::fromTheme(QStringLiteral("projectIcon"),
 			QIcon(QStringLiteral(":/icons/icons/识别CP3.png")));
 		m_changeProjectOutMileAct = new QAction(projectIcon, QStringLiteral("&多工程桩号设置"), this);
-		projectChangePanel->addLargeAction(m_changeProjectOutMileAct);
+		addPresentationAction(projectChangePanel, m_changeProjectOutMileAct);
 
 	}
 	{
@@ -1466,13 +1509,13 @@ void hnRoadDataProcess::createProCategory(hnRibbonCategory* page)
 	}
 
 
-	hnRibbonPannel* dataStartHandelPanel = page->addPannel(QStringLiteral("数据预处理工具"));
+	hnRibbonPannel* dataStartHandelPanel = createPresentationPannel(page, QStringLiteral("数据预处理工具"));
 	{
 		// 双相机拼接入口固定排在影像生成前，二维工程也可使用。
 		QIcon stitchIcon(QStringLiteral(":/icons/iconsNew/影像拼接.png"));
 		m_stitchImageAct = new QAction(stitchIcon, QStringLiteral("影像拼接"), this);
 		m_stitchImageAct->setToolTip(QStringLiteral("双相机影像拼接"));
-		dataStartHandelPanel->addLargeAction(m_stitchImageAct);
+		addPresentationAction(dataStartHandelPanel, m_stitchImageAct);
 	}
 	{
 		//影像生成
@@ -1480,7 +1523,7 @@ void hnRoadDataProcess::createProCategory(hnRibbonCategory* page)
 			QIcon(QStringLiteral(":/icons/iconsNew/影像生成.png")));
 		m_createImageAct = new QAction(projectIcon, QStringLiteral("&影像生成"), this);
 		m_createImageAct->setToolTip(QString::fromLocal8Bit("三维影像生成"));
-		dataStartHandelPanel->addLargeAction(m_createImageAct);
+		addPresentationAction(dataStartHandelPanel, m_createImageAct);
 	}
 
 	//裁切图片
@@ -1488,20 +1531,20 @@ void hnRoadDataProcess::createProCategory(hnRibbonCategory* page)
 		QIcon(QStringLiteral(":/icons/iconsNew/影像裁切.png")));
 	m_cutImageAct = new QAction(cutImageIcon, QStringLiteral("&影像裁切"), this);
 	m_cutImageAct->setToolTip(QStringLiteral("影像裁切"));
-	dataStartHandelPanel->addLargeAction(m_cutImageAct);
+	addPresentationAction(dataStartHandelPanel, m_cutImageAct);
 
 
 	{
 		QIcon projectIcon = QIcon::fromTheme(QStringLiteral("projectIcon"), QIcon(QStringLiteral(":/Resources/icons/检查数据.png")));
 		m_clearProjectAct = new QAction(projectIcon, QStringLiteral("&清除工程"), this);
 #if 0	//功能未实现 暂不启用
-		projectPanel->addLargeAction(m_clearProjectAct);
+		addPresentationAction(projectPanel, m_clearProjectAct);
 #endif	
 	}
 	////里程跳转
 	//const QIcon rigionJumpIcon = QIcon::fromTheme(QStringLiteral("rigionJumpIcon"), QIcon(QStringLiteral(":/icons/iconsNew/里程跳转.png")));
 	//m_regionJumpAct = new QAction(rigionJumpIcon, QStringLiteral("&里程跳转"), this);
-	//projectPanel->addLargeAction(m_regionJumpAct); 
+	//addPresentationAction(projectPanel, m_regionJumpAct);
 	//connect(m_regionJumpAct, &QAction::triggered, this, &hnRoadDataProcess::slot_regionJump); 
 }
 
@@ -1509,13 +1552,13 @@ void hnRoadDataProcess::createProCategory(hnRibbonCategory* page)
 void hnRoadDataProcess::createDataProcessCategory(hnRibbonCategory* page)
 {
 
-	hnRibbonPannel* diseaseRibbonPannel = page->addPannel(QStringLiteral("病害管理"));
+	hnRibbonPannel* diseaseRibbonPannel = createPresentationPannel(page, QStringLiteral("病害管理"));
 	//导入二维软件病害
 	QIcon  twoDDiseaseIcon = QIcon::fromTheme(QStringLiteral(""),
 		QIcon(QStringLiteral(":/icons/iconsNew/导入病害.png")));
 	this->m_input2dDiseaseAct = new QAction(twoDDiseaseIcon, QStringLiteral("导入二维软件病害"), this);
 	connect(m_input2dDiseaseAct, &QAction::triggered, this, &hnRoadDataProcess::slot_import2dDiseases);
-	diseaseRibbonPannel->addLargeAction(m_input2dDiseaseAct);
+	addPresentationAction(diseaseRibbonPannel, m_input2dDiseaseAct);
 
 	//导出二维软件病害
 
@@ -1523,7 +1566,7 @@ void hnRoadDataProcess::createDataProcessCategory(hnRibbonCategory* page)
 		QIcon(QStringLiteral(":/icons/iconsNew/导入病害.png")));
 	/*this->m_output2dDiseaseAct = new QAction(twoDDiseaseIcon, QStringLiteral("导出二维软件病害"), this);
 	connect(m_output2dDiseaseAct, &QAction::triggered, this, &hnRoadDataProcess::slot_output2dDiseases);
-	diseaseRibbonPannel->addLargeAction(m_output2dDiseaseAct);*/
+	addPresentationAction(diseaseRibbonPannel, m_output2dDiseaseAct);*/
 
 
 	//导入自动识别病害
@@ -1531,10 +1574,10 @@ void hnRoadDataProcess::createDataProcessCategory(hnRibbonCategory* page)
 		QIcon(QStringLiteral(":/icons/iconsNew/导入病害.png")));
 	this->m_inputSmartDiseaseAct = new QAction(smartDiseaseIcon, QStringLiteral("导入自动识别病害"), this);
 	connect(m_inputSmartDiseaseAct, &QAction::triggered, this, &hnRoadDataProcess::slot_importAidcDiseases);
-	diseaseRibbonPannel->addLargeAction(m_inputSmartDiseaseAct);
+	addPresentationAction(diseaseRibbonPannel, m_inputSmartDiseaseAct);
 
 
-	hnRibbonPannel* diseaseMgrRibbonPannel = page->addPannel(QStringLiteral("病害交互"));
+	hnRibbonPannel* diseaseMgrRibbonPannel = createPresentationPannel(page, QStringLiteral("病害交互"));
 
 	//添加病害
 	QIcon addDiseaseIcon = QIcon::fromTheme(QStringLiteral(""),
@@ -1542,7 +1585,7 @@ void hnRoadDataProcess::createDataProcessCategory(hnRibbonCategory* page)
 	this->m_addDiseaseAct = new QAction(addDiseaseIcon, QStringLiteral("添加病害(F1)"), this);
 	m_addDiseaseAct->setToolTip(QStringLiteral("添加病害（F1）：在影像上绘制病害；使用结束编辑返回浏览。"));
 	connect(m_addDiseaseAct, &QAction::triggered, this, &hnRoadDataProcess::slot_changeToAddDiseaseMode);
-	diseaseMgrRibbonPannel->addLargeAction(m_addDiseaseAct);
+	addPresentationAction(diseaseMgrRibbonPannel, m_addDiseaseAct);
 
 	//删除病害
 	QIcon deleteDiseaseIcon = QIcon::fromTheme(QStringLiteral(""),
@@ -1550,7 +1593,7 @@ void hnRoadDataProcess::createDataProcessCategory(hnRibbonCategory* page)
 	this->m_deleteDiseaseAct = new QAction(deleteDiseaseIcon, QStringLiteral("删除病害(F2)"), this);
 	m_deleteDiseaseAct->setToolTip(QStringLiteral("删除病害（F2）：点击目标病害执行删除；使用结束编辑返回浏览。"));
 	connect(m_deleteDiseaseAct, &QAction::triggered, this, &hnRoadDataProcess::slot_changeToDeleteDiseaseMode);
-	diseaseMgrRibbonPannel->addLargeAction(m_deleteDiseaseAct);
+	addPresentationAction(diseaseMgrRibbonPannel, m_deleteDiseaseAct);
 
 	//编辑病害
 	QIcon editDiseaseIcon = QIcon::fromTheme(QStringLiteral(""),
@@ -1560,7 +1603,7 @@ void hnRoadDataProcess::createDataProcessCategory(hnRibbonCategory* page)
 	m_editDiseaseAct->setToolTip(QStringLiteral("F3：单击修改类型；拖动面状病害主体整体移动；拖动四角调整大小"));
 
 	connect(this->m_editDiseaseAct, &QAction::triggered, this, &hnRoadDataProcess::slot_changeToEditDiseaseMode);
-	diseaseMgrRibbonPannel->addLargeAction(m_editDiseaseAct);
+	addPresentationAction(diseaseMgrRibbonPannel, m_editDiseaseAct);
 
 	//合并病害
 	QIcon combineDiseaseIcon = QIcon::fromTheme(QStringLiteral(""),
@@ -1568,33 +1611,33 @@ void hnRoadDataProcess::createDataProcessCategory(hnRibbonCategory* page)
 	this->m_combineDiseaseAct = new QAction(combineDiseaseIcon, QStringLiteral("合并病害(F4)"), this);
 	m_combineDiseaseAct->setToolTip(QStringLiteral("F4：依次选择两个同绘制类型、同病害表的病害进行合并"));
 	connect(this->m_combineDiseaseAct, &QAction::triggered, this, &hnRoadDataProcess::slot_changeToMergeDiseaseMode);
-	diseaseMgrRibbonPannel->addLargeAction(m_combineDiseaseAct);
+	addPresentationAction(diseaseMgrRibbonPannel, m_combineDiseaseAct);
 
 
 
 
 
 
-	hnRibbonPannel* diseaseSjModeRibbonPannel = page->addPannel(QStringLiteral("设计模式病害处理"));
+	hnRibbonPannel* diseaseSjModeRibbonPannel = createPresentationPannel(page, QStringLiteral("设计模式病害处理"));
 	//添加控制点
 	QIcon addCtrlPointIcon = QIcon::fromTheme(QStringLiteral(""),
 		QIcon(QStringLiteral(":/icons/iconsNew/添加控制点.png")));
 	m_addCtrlPointAct = new QAction(addCtrlPointIcon, QStringLiteral("添加控制点"), this);
 	connect(m_addCtrlPointAct, &QAction::triggered, this, &hnRoadDataProcess::slot_changeAddCtrlPointMode);
-	diseaseSjModeRibbonPannel->addLargeAction(m_addCtrlPointAct);
+	addPresentationAction(diseaseSjModeRibbonPannel, m_addCtrlPointAct);
 
 	// 添加面状病害
 	QIcon addFacetsIcon = QIcon::fromTheme(QStringLiteral(""),
 		QIcon(QStringLiteral(":/icons/iconsNew/添加病害.png")));
 	m_addFacetsDiseaseAct = new QAction(addFacetsIcon, QStringLiteral("添加面状病害"), this);
-	diseaseSjModeRibbonPannel->addLargeAction(m_addFacetsDiseaseAct);
+	addPresentationAction(diseaseSjModeRibbonPannel, m_addFacetsDiseaseAct);
 	connect(m_addFacetsDiseaseAct, &QAction::triggered, this, &hnRoadDataProcess::slot_addFacetsDiseaseMode);
 
 	// 添加线状病害
 	QIcon addLineIcon = QIcon::fromTheme(QStringLiteral(""),
 		QIcon(QStringLiteral(":/icons/iconsNew/添加病害.png")));
 	m_addLineDiseaseAct = new QAction(addFacetsIcon, QStringLiteral("添加线状病害"), this);
-	diseaseSjModeRibbonPannel->addLargeAction(m_addLineDiseaseAct);
+	addPresentationAction(diseaseSjModeRibbonPannel, m_addLineDiseaseAct);
 	connect(m_addLineDiseaseAct, &QAction::triggered, this, &hnRoadDataProcess::slot_addLineDiseaseMode);
 
 	// 导入控制点
@@ -1602,20 +1645,20 @@ void hnRoadDataProcess::createDataProcessCategory(hnRibbonCategory* page)
 		QIcon(QStringLiteral(":/icons/iconsNew/导入控制点.png")));
 	this->m_importCtrlPointsAction = new QAction(importCtrlPointsIcon, QStringLiteral("导入控制点"), this);
 	connect(m_importCtrlPointsAction, &QAction::triggered, this, &hnRoadDataProcess::slot_importCtrlPoints);
-	diseaseSjModeRibbonPannel->addLargeAction(m_importCtrlPointsAction);
+	addPresentationAction(diseaseSjModeRibbonPannel, m_importCtrlPointsAction);
 
 	// 导出控制点
 	QIcon exportCtrlPointsIcon = QIcon::fromTheme(QStringLiteral(""),
 		QIcon(QStringLiteral(":/icons/iconsNew/导出控制点.png")));
 	this->m_exportCtrlPointsAction = new QAction(exportCtrlPointsIcon, QStringLiteral("导出控制点"), this);
 	connect(m_exportCtrlPointsAction, &QAction::triggered, this, &hnRoadDataProcess::slot_exportCtrlPoints);
-	diseaseSjModeRibbonPannel->addLargeAction(m_exportCtrlPointsAction);
+	addPresentationAction(diseaseSjModeRibbonPannel, m_exportCtrlPointsAction);
 	{
 		////检查数据
 		//const QIcon projectIcon = QIcon::fromTheme(QStringLiteral("projectIcon"),
 		//	QIcon(QStringLiteral(":/icons/icons/识别CP3.png")));
 		//m_autoDiseaseMerge = new QAction(projectIcon, QStringLiteral("&自动病害拼接"), this);
-		//diseaseMgrRibbonPannel->addLargeAction(m_autoDiseaseMerge);
+		//addPresentationAction(diseaseMgrRibbonPannel, m_autoDiseaseMerge);
 	}
 
 
@@ -1625,118 +1668,118 @@ void hnRoadDataProcess::createDataProcessCategory(hnRibbonCategory* page)
 
 void hnRoadDataProcess::createDataBaseMgrCategory(hnRibbonCategory* page)
 {
-	hnRibbonPannel* dataBaseMgrPanel = page->addPannel(QStringLiteral("数据库管理"));
+	hnRibbonPannel* dataBaseMgrPanel = createPresentationPannel(page, QStringLiteral("数据库管理"));
 	{
 		QIcon dataBaseMgrIcon = QIcon::fromTheme("projectIcon", QIcon(QStringLiteral(":/icons/iconsNew/打开工程文件夹.png")));
 		this->m_backupsDatabaseAct = new QAction(dataBaseMgrIcon, QStringLiteral("&管理数据库"), this);
 		m_backupsDatabaseAct->setToolTip(QString::fromLocal8Bit("备份数据库，支持多人同时操作!"));
-		dataBaseMgrPanel->addLargeAction(this->m_backupsDatabaseAct);
+		addPresentationAction(dataBaseMgrPanel, this->m_backupsDatabaseAct);
 	}
 	{
 		QIcon viewResultIcon = QIcon::fromTheme("projectIcon", QIcon(QStringLiteral(":/icons/iconsNew/打开工程文件夹.png")));
 		this->m_viewResultDataAct = new QAction(viewResultIcon, QStringLiteral("&查看成果数据"), this);
 		m_viewResultDataAct->setToolTip(QString::fromLocal8Bit("只读查看当前工程成果库中的工程信息、校桩、打标和 DMI 状态"));
-		dataBaseMgrPanel->addLargeAction(this->m_viewResultDataAct);
+		addPresentationAction(dataBaseMgrPanel, this->m_viewResultDataAct);
 	}
 	{
 		QIcon dataBaseMgrIcon = QIcon::fromTheme("projectIcon", QIcon(QStringLiteral(":/icons/iconsNew/清空病害.png")));
 		this->m_clearAllDiseasesAct = new QAction(dataBaseMgrIcon, QStringLiteral("&清空病害"), this);
 		m_clearAllDiseasesAct->setToolTip(QString::fromLocal8Bit("清空数据库中的所有病害，请谨慎操作"));
-		dataBaseMgrPanel->addLargeAction(this->m_clearAllDiseasesAct);
+		addPresentationAction(dataBaseMgrPanel, this->m_clearAllDiseasesAct);
 	}
 
 
 	/*const QIcon updateBaseMgrIcon = QIcon::fromTheme("projectIcon", QIcon(QStringLiteral(":/icons/iconsNew/编辑病害.png")));
 	this->m_clearAllDiseasesAct = new QAction(updateBaseMgrIcon, QStringLiteral("&恢复已删除病害"), this);
 	m_clearAllDiseasesAct->setToolTip(QString::fromLocal8Bit("恢复数据库中所有已删除人工病害，请谨慎操作"));
-	dataBaseMgrPanel->addLargeAction(this->m_clearAllDiseasesAct);*/
+	addPresentationAction(dataBaseMgrPanel, this->m_clearAllDiseasesAct);*/
 
 
 	/*const QIcon  dataBaseMgrIcon1 = QIcon::fromTheme("projectIcon", QIcon(QStringLiteral(":/icons/iconsNew/更新病害.png")));
 	this->m_updateAllDiseasesAct = new QAction(dataBaseMgrIcon1,QStringLiteral("&更新病害"), this);
 	m_updateAllDiseasesAct->setToolTip(QString::fromLocal8Bit("将对数据路中病害几何信息重新计算，请谨慎操作"));
-	dataBaseMgrPanel->addLargeAction(this->m_updateAllDiseasesAct);
+	addPresentationAction(dataBaseMgrPanel, this->m_updateAllDiseasesAct);
 */
 
 	QIcon dataBaseMgrIcon0 = QIcon::fromTheme("projectIcon", QIcon(QStringLiteral(":/icons/icons/移除工程.png")));
 	this->m_updateDatabase = new QAction(dataBaseMgrIcon0, QStringLiteral("&更新数据库"), this);
 #if 0
-	dataBaseMgrPanel->addLargeAction(this->m_updateDatabase);
+	addPresentationAction(dataBaseMgrPanel, this->m_updateDatabase);
 #endif 
 }
 
 // 创建数据输出模块工具栏
 void hnRoadDataProcess::createOutputCategory(hnRibbonCategory* page)
 {
-	hnRibbonPannel* exportResult = page->addPannel(QStringLiteral("报表输出"));
-    hnRibbonPannel* commonOutput = page->addPannel(QStringLiteral("公共输出"));
+	hnRibbonPannel* exportResult = createPresentationPannel(page, QStringLiteral("报表输出"));
+    hnRibbonPannel* commonOutput = createPresentationPannel(page, QStringLiteral("公共输出"));
     QAction* ledger = new QAction(QIcon(QStringLiteral(":/icons/iconsNew/project-ledger.png")), QStringLiteral("生成工程台账"), this);
-    commonOutput->addLargeAction(ledger);
+    addPresentationAction(commonOutput, ledger);
     connect(ledger, &QAction::triggered, this, &hnRoadDataProcess::slot_exportProjectLedger);
 
 
 	QAction* diseaseImages = new QAction(QIcon(QStringLiteral(":/icons/iconsNew/输出报表.png")), QStringLiteral("导出路面病害图像"), this);
 	diseaseImages->setToolTip(QStringLiteral("按病害逐张导出带病害框和名称的图像，并生成病害信息及 GPS 表。"));
-	commonOutput->addLargeAction(diseaseImages);
+	addPresentationAction(commonOutput, diseaseImages);
 	connect(diseaseImages, &QAction::triggered, this, &hnRoadDataProcess::slot_exportRoadDiseaseImages);
 	QAction* streetDiseaseImages = new QAction(QIcon(QStringLiteral(":/icons/iconsNew/输出报表.png")),
 		QStringLiteral("导出景观病害图像"), this);
-	commonOutput->addLargeAction(streetDiseaseImages);
+	addPresentationAction(commonOutput, streetDiseaseImages);
 	connect(streetDiseaseImages, &QAction::triggered, this, &hnRoadDataProcess::slot_exportStreetDiseaseImages);
 #ifdef DEBUG
 	QIcon projectDatasIcon = QIcon::fromTheme("projectIcon", QIcon(QStringLiteral(":/icons/iconsNew/输出报表.png")));
 	m_allResultDatasAction = new QAction(projectDatasIcon, QStringLiteral("&导出定制报表"), this);
-	exportResult->addLargeAction(m_allResultDatasAction);
+	addPresentationAction(exportResult, m_allResultDatasAction);
 #endif // DEBUG
 
 	// 输出报表
 	QIcon projectIcon = QIcon::fromTheme("projectIcon", QIcon(QStringLiteral(":/icons/iconsNew/输出报表.png")));
 	m_outExcel = new QAction(projectIcon, QStringLiteral("&输出标准报表"), this);
-	exportResult->addLargeAction(m_outExcel);
+	addPresentationAction(exportResult, m_outExcel);
 	QAction* routePhotos = new QAction(projectIcon, QStringLiteral("路线实景照片报送"), this);
-	exportResult->addLargeAction(routePhotos);
+	addPresentationAction(exportResult, routePhotos);
 	connect(routePhotos, &QAction::triggered, this, &hnRoadDataProcess::slot_exportRoutePhotos);
 
 
 
 	QAction* customStreetExport = new QAction(projectIcon, QStringLiteral("自定义景观明细"), this);
 	connect(customStreetExport, &QAction::triggered, this, &hnRoadDataProcess::slot_outputCustomStreetDiseases);
-	exportResult->addLargeAction(customStreetExport);
+	addPresentationAction(exportResult, customStreetExport);
 
     // 将合并操作集中到独立分组，避免与报表生成混淆。
-    hnRibbonPannel* mergePanel = page->addPannel(QStringLiteral("报表合并"));
+    hnRibbonPannel* mergePanel = createPresentationPannel(page, QStringLiteral("报表合并"));
     QAction* similarReports = new QAction(QIcon(QStringLiteral(":/icons/iconsNew/merge-reports.png")), QStringLiteral("同类报表合并"), this);
     similarReports->setToolTip(QStringLiteral("按文件名关键词查找 Excel，合并指定工作表，可插入道路编号。"));
-    mergePanel->addLargeAction(similarReports);
+    addPresentationAction(mergePanel, similarReports);
     connect(similarReports, &QAction::triggered, this, &hnRoadDataProcess::slot_mergeSimilarReports);
 
 	// 多工程报表合并
 	QIcon mergeProjectIcon = QIcon::fromTheme("projectIcon", QIcon(QStringLiteral(":/icons/iconsNew/输出报表.png")));
 	m_mergeProjectExcelAct = new QAction(mergeProjectIcon, QStringLiteral("&多工程合并工具"), this);
-	mergePanel->addLargeAction(m_mergeProjectExcelAct);
+	addPresentationAction(mergePanel, m_mergeProjectExcelAct);
 
-	hnRibbonPannel* exportDxfResult = page->addPannel(QStringLiteral("DXF输出"));
+	hnRibbonPannel* exportDxfResult = createPresentationPannel(page, QStringLiteral("DXF输出"));
 	//导出dxf
 	QIcon exportDxfIcon = QIcon::fromTheme("exportDxfIcon", QIcon(QStringLiteral(":/icons/iconsNew/导出dxf.png")));
 	m_exportDxfAction = new QAction(exportDxfIcon, QStringLiteral("&导出病害展布图"), this);
-	exportDxfResult->addLargeAction(m_exportDxfAction);
+	addPresentationAction(exportDxfResult, m_exportDxfAction);
 	connect(m_exportDxfAction, &QAction::triggered, this, &hnRoadDataProcess::slot_exportDXf);
 
 	QIcon exportDiseaseDxfIcon = QIcon::fromTheme("exportDxfIcon", QIcon(QStringLiteral(":/icons/iconsNew/导出dxf.png")));
 	m_exportDiseaseDxfAction = new QAction(exportDiseaseDxfIcon, QStringLiteral("&导出病害矢量图"), this);
-	exportDxfResult->addLargeAction(m_exportDiseaseDxfAction);
+	addPresentationAction(exportDxfResult, m_exportDiseaseDxfAction);
 	connect(m_exportDiseaseDxfAction, &QAction::triggered, this, &hnRoadDataProcess::slot_exportDiseaseDXf);
 
 	QIcon exportHighAccuracyDiseaseDxfIcon = QIcon::fromTheme("exportDxfIcon", QIcon(QStringLiteral(":/icons/iconsNew/导出dxf.png")));
 	m_exportHighAccuracyDiseaseDxfAction = new QAction(exportHighAccuracyDiseaseDxfIcon, QStringLiteral("&导出高精度病害矢量图"), this);
-	exportDxfResult->addLargeAction(m_exportHighAccuracyDiseaseDxfAction);
+	addPresentationAction(exportDxfResult, m_exportHighAccuracyDiseaseDxfAction);
 	connect(m_exportHighAccuracyDiseaseDxfAction, &QAction::triggered, this, &hnRoadDataProcess::slot_exportHighAccuracyDiseaseDXf);
 
-	hnRibbonPannel* GJOutResult = page->addPannel(QStringLiteral("国检转换输出"));
+	hnRibbonPannel* GJOutResult = createPresentationPannel(page, QStringLiteral("国检转换输出"));
 	QIcon gjIcon = QIcon::fromTheme("exportDxfIcon", QIcon(QStringLiteral(":/icons/iconsNew/输出报表.png")));
 	m_exportGJDatasAction = new QAction(gjIcon, QStringLiteral("&计算国检转换中间数据"), this);
 	m_exportGJDatasAction->setEnabled(false);
-	GJOutResult->addLargeAction(m_exportGJDatasAction);
+	addPresentationAction(GJOutResult, m_exportGJDatasAction);
 	connect(m_exportGJDatasAction, &QAction::triggered, this, &hnRoadDataProcess::slot_exportGjDatas);
 
 
@@ -1744,7 +1787,7 @@ void hnRoadDataProcess::createOutputCategory(hnRibbonCategory* page)
 	QIcon gjSoftIcon = QIcon::fromTheme("exportDxfIcon", QIcon(QStringLiteral(":/icons/iconsNew/输出报表.png")));
 	m_exportGJSoftwareAction = new QAction(gjSoftIcon, QStringLiteral("&国检转换上报软件"), this);
 	m_exportGJSoftwareAction->setEnabled(true);
-	GJOutResult->addLargeAction(m_exportGJSoftwareAction);
+	addPresentationAction(GJOutResult, m_exportGJSoftwareAction);
 	connect(m_exportGJSoftwareAction, &QAction::triggered, this, &hnRoadDataProcess::slot_openGjSoftware);
 }
 
@@ -1756,19 +1799,19 @@ void hnRoadDataProcess::createCloudCategory(hnRibbonCategory* page)
 
 void hnRoadDataProcess::createViewsCategory(hnRibbonCategory* page)
 {
-	hnRibbonPannel* widgetMgrPanel = page->addPannel(QStringLiteral("视图管理"));
+	hnRibbonPannel* widgetMgrPanel = createPresentationPannel(page, QStringLiteral("视图管理"));
 	{
 		QIcon projectIcon = QIcon::fromTheme(QStringLiteral("projectIcon"), QIcon(QStringLiteral(":/icons/iconsNew/二三维标准视图.png")));
 		QAction* resetLayout = new QAction(projectIcon, QStringLiteral("恢复默认布局"), this);
 		resetLayout->setToolTip(QStringLiteral("恢复当前工程类型的标准面板布局；只调整窗口排列。"));
-		widgetMgrPanel->addLargeAction(resetLayout);
+		addPresentationAction(widgetMgrPanel, resetLayout);
 		connect(resetLayout, &QAction::triggered, this, &hnRoadDataProcess::restoreDefaultWorkspace);
 	}
 	{
 		QIcon projectIcon = QIcon::fromTheme(QStringLiteral("projectIcon"), QIcon(QStringLiteral(":/icons/iconsNew/合并病害.png")));
 		QAction* finish = new QAction(projectIcon, QStringLiteral("结束编辑"), this);
 		finish->setToolTip(QStringLiteral("退出病害绘制、删除、合并和校准工具，返回浏览模式。"));
-		widgetMgrPanel->addLargeAction(finish);
+		addPresentationAction(widgetMgrPanel, finish);
 		connect(finish, &QAction::triggered, this, &hnRoadDataProcess::finishEditing);
 
 	}
@@ -1776,43 +1819,43 @@ void hnRoadDataProcess::createViewsCategory(hnRibbonCategory* page)
 
 		QIcon projectIcon = QIcon::fromTheme(QStringLiteral("projectIcon"), QIcon(QStringLiteral(":/icons/iconsNew/二维标准视图.png")));
 		m_oShapeViewportAct = new QAction(projectIcon, QStringLiteral("&二维标准视图"), this);
-		widgetMgrPanel->addLargeAction(m_oShapeViewportAct);
+		addPresentationAction(widgetMgrPanel, m_oShapeViewportAct);
 	}
 
 	{// 视图
 
 		QIcon projectIcon = QIcon::fromTheme(QStringLiteral("projectIcon"), QIcon(QStringLiteral(":/icons/iconsNew/二三维标准视图.png")));
 		m_o3ShapeViewportAct = new QAction(projectIcon, QStringLiteral("&三维标准视图"), this);
-		widgetMgrPanel->addLargeAction(m_o3ShapeViewportAct);
+		addPresentationAction(widgetMgrPanel, m_o3ShapeViewportAct);
 	}
 	{// 视图
 
 		QIcon projectIcon = QIcon::fromTheme(QStringLiteral("projectIcon"), QIcon(QStringLiteral(":/icons/iconsNew/二三维标准视图.png")));
 		m_oDViewportAct = new QAction(projectIcon, QStringLiteral("&二三维标准视图"), this);
-		widgetMgrPanel->addLargeAction(m_oDViewportAct);
+		addPresentationAction(widgetMgrPanel, m_oDViewportAct);
 	}
 	{
 		QIcon imageAdjustIcon = QIcon::fromTheme(QStringLiteral("imageAdjustIcon"), QIcon(QStringLiteral(":/icons/iconsNew/软件设置.png")));
 		m_imageAdjustAct = new QAction(imageAdjustIcon, QStringLiteral("图像调节"), this);
 		m_imageAdjustAct->setEnabled(false);
 		m_imageAdjustAct->setToolTip(QStringLiteral("调整二维、三维图像的亮度、对比度和锐化"));
-		widgetMgrPanel->addLargeAction(m_imageAdjustAct);
+		addPresentationAction(widgetMgrPanel, m_imageAdjustAct);
 	}
 
 
 
 	//三维视图浏览模式
-	hnRibbonPannel* image3dModePannel = page->addPannel(QStringLiteral("三维视图浏览模式"));
+	hnRibbonPannel* image3dModePannel = createPresentationPannel(page, QStringLiteral("三维视图浏览模式"));
 
 	//灰度图模式Action
 	QIcon grayModeIcon = QIcon::fromTheme(QStringLiteral("grayModeIcon"), QIcon(QStringLiteral(":/icons/iconsNew/灰度图模式.png")));
 	this->m_3dGrayModeAct = new QAction(grayModeIcon, QStringLiteral("&灰度图模式"));
-	image3dModePannel->addLargeAction(m_3dGrayModeAct);
+	addPresentationAction(image3dModePannel, m_3dGrayModeAct);
 
 	//深度图模式Action
 	QIcon rgbModeIcon = QIcon::fromTheme(QStringLiteral("rgbModeIcon"), QIcon(QStringLiteral(":/icons/iconsNew/深度图模式.png")));
 	this->m_3dRgbModeAct = new QAction(rgbModeIcon, QStringLiteral("&深度图模式"));
-	image3dModePannel->addLargeAction(m_3dRgbModeAct);
+	addPresentationAction(image3dModePannel, m_3dRgbModeAct);
 
 
 }
@@ -1820,15 +1863,15 @@ void hnRoadDataProcess::createViewsCategory(hnRibbonCategory* page)
 // 系统
 void hnRoadDataProcess::createSystemCategory(hnRibbonCategory* page)
 {
-	hnRibbonPannel* sysPannel = page->addPannel(QStringLiteral("系统"));
-	hnRibbonPannel* projectRepairPannel = page->addPannel(QStringLiteral("项目修正"));
+	hnRibbonPannel* sysPannel = createPresentationPannel(page, QStringLiteral("系统"));
+	hnRibbonPannel* projectRepairPannel = createPresentationPannel(page, QStringLiteral("项目修正"));
 	QIcon reimportIcon = QIcon::fromTheme(QStringLiteral("projectRepairIcon"),
 		QIcon(QStringLiteral(":/icons/iconsNew/软件设置.png")));
 	m_reimportMileagePilesAndMarksAct = new QAction(reimportIcon,
 		QStringLiteral("重新导入校桩打标"), this);
 	m_reimportMileagePilesAndMarksAct->setToolTip(
 		QStringLiteral("从外业文本重新生成相对里程校桩和打标，并刷新当前工程视图"));
-	projectRepairPannel->addLargeAction(m_reimportMileagePilesAndMarksAct);
+	addPresentationAction(projectRepairPannel, m_reimportMileagePilesAndMarksAct);
 
 	// 菜单项，用于管理面板显示隐藏;
 	QIcon showPaneIcon = QIcon::fromTheme("projectIcon", QIcon(QStringLiteral(":/icons/iconsNew/二三维标准视图.png")));
@@ -1837,30 +1880,30 @@ void hnRoadDataProcess::createSystemCategory(hnRibbonCategory* page)
 	m_pShowPaneMenu->setTitle(QStringLiteral("显隐面板"));
 	m_pShowPaneMenu->setIcon(showPaneIcon);
 	m_pShowPaneMenu->menuAction()->setStatusTip(QStringLiteral("显隐面板"));
-	sysPannel->addLargeAction(m_pShowPaneMenu->menuAction());
+	addPresentationAction(sysPannel, m_pShowPaneMenu->menuAction());
 
 	// 系统设置
 	QIcon configPaneIcon = QIcon::fromTheme("configIcon", QIcon(QStringLiteral(":/icons/iconsNew/软件设置.png")));
 	m_config = new QAction(configPaneIcon, QStringLiteral("软件设置"));
-	sysPannel->addLargeAction(m_config);
+	addPresentationAction(sysPannel, m_config);
 
 	// 打开软件本地用户配置目录
 	QIcon userDirectoryIcon = QIcon::fromTheme("folder-open", QIcon(QStringLiteral(":/icons/iconsNew/软件设置.png")));
 	m_openUserDirectoryAct = new QAction(userDirectoryIcon, QStringLiteral("打开用户目录"), this);
-	sysPannel->addLargeAction(m_openUserDirectoryAct);
+	addPresentationAction(sysPannel, m_openUserDirectoryAct);
 
 	// 系统设置
 	QIcon HelperPaneIcon = QIcon::fromTheme("configIcon", QIcon(QStringLiteral(":/icons/iconsNew/软件设置.png")));
 	m_HelperAct = new QAction(HelperPaneIcon, QStringLiteral("使用说明"));
-	sysPannel->addLargeAction(m_HelperAct);
+	addPresentationAction(sysPannel, m_HelperAct);
 
 	QIcon AuoutInfoPaneIcon = QIcon::fromTheme("configIcon", QIcon(QStringLiteral(":/icons/iconsNew/软件设置.png")));
 	m_AboutInfoAct = new QAction(AuoutInfoPaneIcon, QStringLiteral("关于信息"));
-	sysPannel->addLargeAction(m_AboutInfoAct);
+	addPresentationAction(sysPannel, m_AboutInfoAct);
 
 
 #if 0	//功能未实现，暂不启用
-	sysPannel->addLargeAction(m_config);
+	addPresentationAction(sysPannel, m_config);
 #endif
 }
 
@@ -2933,66 +2976,74 @@ void hnRoadDataProcess::slot_output2dDiseases()
 
 void hnRoadDataProcess::slot_importAidcDiseases()
 {
-	//异常处理
-	if (!hnDataManager::getDataManager()->isOpenProject())
-	{
-		QMessageBox::warning(this, QString::fromLocal8Bit("警告"), QString::fromLocal8Bit("请打开工程"),
-			QString::fromLocal8Bit("确定"));
-		return;
-	}
-
-	//获取框选类型
-	int frameType = hnApp::hnDataManager::getDataManager()->getCurrentProject()->getCurProSetInfo().nDrawType;
-	if (2 == frameType)
-	{
-		QMessageBox::warning(this, QString::fromLocal8Bit("警告"), QString::fromLocal8Bit("设计模式不支持病害导入"), QString::fromLocal8Bit("确定"));
-		return;
-	}
-
-
-
-	//提示用户是否继续
-	QString frameTypeQString = frameType == 0 ? QString::fromLocal8Bit("人工模式") : QString::fromLocal8Bit("自动化模式");
-	auto reply = QMessageBox::question(this, QString::fromLocal8Bit("提示"), QString::fromLocal8Bit("您即将进行%1病害的病害导入，"
-		"此过程不可逆，请做好备份工作，是否继续？").arg(frameTypeQString),
-		QString::fromLocal8Bit("是"), QString::fromLocal8Bit("否"));
-	if (1 == reply)
-	{
-		return;
-	}
-
-	// 设置标题和默认值
-	QString frameTypeTitle = frameType == 0 ? QString::fromLocal8Bit("导入人工模式病害") : QString::fromLocal8Bit("导入自动化模式病害");
-	this->m_mergeLittleFrameDlg->setWindowTitle(frameTypeTitle);
-	if (frameType == 0)
-	{
-		this->m_mergeLittleFrameDlg->ui.vThreshold->setValue(300);
-		this->m_mergeLittleFrameDlg->ui.hThreshold->setValue(400);
-	}
-	else if (frameType == 1)
-	{
-		this->m_mergeLittleFrameDlg->ui.vThreshold->setValue(700);
-		this->m_mergeLittleFrameDlg->ui.hThreshold->setValue(700);
-	}
-	if (this->m_mergeLittleFrameDlg->exec() == QDialog::Rejected)
-	{
-		return;
-	}
-	hnApp::hnDataManager::getDataManager()->vMergeLittleFrameThr = this->m_mergeLittleFrameDlg->vDisThreshold();
-	hnApp::hnDataManager::getDataManager()->hMergeLittleFrameThr = this->m_mergeLittleFrameDlg->hDisThreshold();
-	bool isMerge = this->m_mergeLittleFrameDlg->importMergeFlag();
-	bool isMap = this->m_mergeLittleFrameDlg->importMapFlag();
-
-	//定义导出对象
-	//hnImportAidcDiseases importDisease(frameType,this);
-	hnImportAidcDiseases importDisease(frameType, isMerge, isMap, this);
-
-	//执行导出操作
-	importDisease.import();
-
-	//更新所有视图
-	this->updateAllWidget();
+    // 先展示可复核的导入设置与预估结果，避免每次打开重置阈值。
+    auto data = hnDataManager::getDataManager();
+    if (!data->isOpenProject())
+    {
+        QMessageBox::warning(this, QStringLiteral("提示"), QStringLiteral("请先打开工程。"));
+        return;
+    }
+    auto project = data->getCurrentProject();
+    const hnCommon::hnProjectSetInfo settings = project->getCurProSetInfo();
+    int frameType = settings.nDrawType;
+    if (frameType == 2)
+    {
+        QMessageBox::warning(this, QStringLiteral("提示"), QStringLiteral("设计模式不支持自动识别病害导入。"));
+        return;
+    }
+    QString mode = QStringLiteral("自动化模式");
+    if (frameType == 0) mode = QStringLiteral("人工模式");
+    QString device = QStringLiteral("常规工程");
+    if (project->isLineCameraProject()) device = QStringLiteral("线阵相机");
+    QString summary = QStringLiteral("%1 · %2\n有效路宽 %3 m   ·   图像间隔 %4 m")
+        .arg(device, mode).arg(settings.dRoadWidth, 0, 'f', 2).arg(settings.dRoadLength, 0, 'f', 2);
+    m_mergeLittleFrameDlg->configure(frameType, settings.dRadioX, settings.dRadioY,
+        project->get3DProject() != nullptr, project->isLineCameraProject(), summary);
+    m_mergeLittleFrameDlg->setWindowTitle(QStringLiteral("导入%1病害").arg(mode));
+    if (m_mergeLittleFrameDlg->exec() != QDialog::Accepted) return;
+    if (frameType == 0)
+    {
+        if (QMessageBox::question(this, QStringLiteral("确认导入"), QStringLiteral("即将导入人工模式病害，请确认已备份成果库。"),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
+    }
+    data->vMergeLittleFrameThr = m_mergeLittleFrameDlg->vDisThreshold();
+    data->hMergeLittleFrameThr = m_mergeLittleFrameDlg->hDisThreshold();
+    hnImportAidcDiseases importer(frameType, m_mergeLittleFrameDlg->importMergeFlag(),
+        m_mergeLittleFrameDlg->importMapFlag(), this);
+    importer.setAutomaticMergeOptions(m_mergeLittleFrameDlg->hDisThreshold(), m_mergeLittleFrameDlg->vDisThreshold(),
+        m_mergeLittleFrameDlg->mergeAllTypes(), m_mergeLittleFrameDlg->mergeSameImage());
+    importer.import();
+    updateAllWidget();
 }
+
+void hnRoadDataProcess::slot_previewAidcImport()
+{
+    // 预估仅调用只读的业务接口，参数不会写回全局设置或成果库。
+    auto data = hnDataManager::getDataManager();
+    if (!data->isOpenProject() || !data->getCurrentProject())
+    {
+        m_mergeLittleFrameDlg->setPreviewError(QStringLiteral("请先打开工程。"));
+        return;
+    }
+    m_mergeLittleFrameDlg->setPreviewBusy(true);
+    int sourceCount = 0, validCount = 0, mergedCount = 0;
+    bool success = false;
+    try
+    {
+        hnImportAidcDiseases importer(1, m_mergeLittleFrameDlg->importMergeFlag(), false, m_mergeLittleFrameDlg);
+        importer.setAutomaticMergeOptions(m_mergeLittleFrameDlg->hDisThreshold(), m_mergeLittleFrameDlg->vDisThreshold(),
+            m_mergeLittleFrameDlg->mergeAllTypes(), m_mergeLittleFrameDlg->mergeSameImage());
+        success = importer.previewAutomaticImport(sourceCount, validCount, mergedCount);
+    }
+    catch (...)
+    {
+        success = false;
+    }
+    m_mergeLittleFrameDlg->setPreviewBusy(false);
+    if (success) m_mergeLittleFrameDlg->setPreviewResult(sourceCount, validCount, mergedCount);
+    else m_mergeLittleFrameDlg->setPreviewError(QStringLiteral("预估失败，请检查识别数据库、有效区域和工程参数。"));
+}
+
 
 void hnRoadDataProcess::slot_changeGray3dMode()
 {
@@ -3161,7 +3212,7 @@ void hnRoadDataProcess::slot_backupsDatabase()
 		return;
 
 	}
-	hnDBManagerDlg dlg;
+	hnDBManagerDlg dlg(this);
 	dlg.exec();
 }
 

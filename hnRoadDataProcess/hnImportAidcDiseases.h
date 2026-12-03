@@ -40,6 +40,8 @@ struct AidcDisease
 	QString tableName;			//病害表名
 	double dmi = 0.0f;			//病害里程 0 2 4 6 8 ...
 	double roadWidth = 0.0f;	//路面宽度	
+	// 识别时的整图路宽，仅用于还原原始编号网格。
+	double sourceRoadWidth = 0.0;
 	QString disMark = "";
 };
 
@@ -59,6 +61,13 @@ public:
 	//导入自动识别病害
 	void import();
 
+    // 预估与正式导入共享解码、裁剪和合并流程，预估不写成果库。
+    bool previewAutomaticImport(int& sourceCount, int& validCount, int& mergedCount);
+    void setAutomaticMergeOptions(int horizontalPixels, int verticalPixels, bool allTypes, bool sameImage);
+    QMap<QString, std::vector<hnCommon::hnRoadDiseaseInfo>> mergeAutomaticDiseases(
+        const QMap<QString, std::vector<hnCommon::hnRoadDiseaseInfo>>& diseases);
+
+
 	//导入人工2d病害
 	bool import2dDisease();
 
@@ -71,6 +80,9 @@ public:
 
 	//把多个表中的病害 批量写入数据库
 	bool writeDb(QMap<QString, std::vector<hnCommon::hnRoadDiseaseInfo>> diseases);
+
+	// 线阵识别记录在备份和事务内替换，保留手绘及旧来源病害。
+	bool writeLineCameraDb(QMap<QString, std::vector<hnCommon::hnRoadDiseaseInfo>>& diseases);
 
 	public:
 	QMap<QString, std::vector<hnCommon::hnRoadDiseaseInfo>> transformDiseases();
@@ -151,6 +163,8 @@ private:
 	int caculateDiseasesCount(QMap<QString, QVector<AidcDisease>> diseases);
 
 
+
+
 private:
 	//自动识别的病害信息
 	//QVector<AidcDisease> m_diseases;
@@ -176,5 +190,10 @@ private:
 
 private:
 	QWidget *m_parent;
+    int m_horizontalMergePixels;
+    int m_verticalMergePixels;
+    bool m_mergeAllTypes;
+    bool m_mergeSameImage;
+
 
 };
