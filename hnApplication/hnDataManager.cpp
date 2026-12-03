@@ -1,4 +1,5 @@
 #include "hnDataManager.h"
+#include "../hnCommon/hnDiseaseAreaRule.h"
 #include <QCoreApplication>
 #include <QDir>
 #include "..\hnProject\hnProjectManager.h"
@@ -2110,7 +2111,7 @@ namespace hnApp
 					Area = calcwidth * calcheight;
 					if (setInfo.fValidArea != 0)
 					{
-						if (Area < setInfo.fValidArea)
+						if (hnDiseaseAreaRule().belowArea(Area, setInfo.fValidArea))
 						{
 							calcwidth = 0;
 							calcheight = 0;
@@ -2125,7 +2126,7 @@ namespace hnApp
 				double tlen = std::sqrt(realwidth * realwidth + realheight * realheight);
 				if (setInfo.fValidLen != 0)
 				{
-					if (tlen <static_cast<double>( setInfo.fValidLen))
+					if (hnDiseaseAreaRule().belowLength(tlen, setInfo.fValidLen))
 					{
 						calcwidth = 0;
 						calcheight = 0;

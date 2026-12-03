@@ -266,6 +266,12 @@
     <ClCompile Include="hnDBManagerDlg.cpp">
       <Filter>对话框\数据库备份窗口</Filter>
     </ClCompile>
+    <ClCompile Include="hnDiseaseSeamRepair.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="hnResultDbOperations.cpp">
+      <Filter>对话框\数据库备份窗口</Filter>
+    </ClCompile>
     <ClCompile Include="hnResultDataDialog.cpp">
       <Filter>对话框\数据库备份窗口</Filter>
     </ClCompile>
@@ -292,6 +298,12 @@
     <QtMoc Include="hnwidget3dview.h">
       <Filter>Header Files</Filter>
     </QtMoc>
+    <ClInclude Include="hnDiseaseSeamRepair.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="hnResultDbOperations.h">
+      <Filter>对话框\数据库备份窗口</Filter>
+    </ClInclude>
     <ClInclude Include="hnOpenProjectSettingsService.h" />
     <QtMoc Include="hnOpenProjectDlg.h">
       <Filter>对话框\打开工程对话框</Filter>

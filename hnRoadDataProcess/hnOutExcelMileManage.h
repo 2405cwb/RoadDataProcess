@@ -36,6 +36,8 @@ public:
 	bool getRutState() { return m_rutState; }
 
 	bool getDataComplete() { return m_dataCompletion; }
+	// 正式报表因病害计量暂停时的首条原因及数量。
+	QString diseaseAreaBlockReason() const { return m_qstrDiseaseAreaBlockReason; }
 
 	// Collect errors during a batch export; the dialog shows one deduplicated summary at the end.
 	void reportExcelError(const QString& message);
@@ -51,8 +53,7 @@ private:
 
 	//提供给跳车 以10m进行分段
 	QVector<hnOutExcelMile> m_roadSplit_pwi10m_Vec;
-	//车辙病害 10m分段辅助
-	QVector<hnOutExcelMile> m_roadSplit_rutDis10m_Vec;
+
 
 	//区间标准
 	HnProjectEnums::StandardParmTypeEnum m_standard;
@@ -77,10 +78,11 @@ private:
 	bool LoadRutData();
 
 	//当用户选择自动导出车辙病害的时候，这里计算车辙值为后续计算提供依据
-	bool getRutDisVal( QVector<hnOutExcelMile>& miles,QVector<double>& sRutVals, QVector<double>& sMiles );
+	// 按 1 米区间分别读取左右轮迹和代表深度，并按当前规范生成车辙病害。
+	bool readRutDiseaseDepths(QVector<hnOutExcelMile>& vecCells, QVector<double>& vecMax, QVector<double>& vecLeft, QVector<double>& vecRight);
 
 	QVector<hnCommon::hnRoadDiseaseInfo> rutDiss;
-	void setRutDis(const QVector<double>sRutVlas, const QVector<double>sMiles);
+	bool appendRutDiseases(QVector<hnOutExcelMile>& vecCells);
 
 	//根据10m区间内的跳车值   计算当前设置区间跳车轻中重情况
 	void handelPbiValues(QVector<hnOutExcelMile>& miles,const QVector<hnOutExcelMile>& mile_10m);
@@ -151,6 +153,7 @@ private:
 	//各种指标是否有效可用  出对应指标表的时候进行判断 
 	//指标完整标志
 	bool m_dataCompletion;
+	QString m_qstrDiseaseAreaBlockReason;
 
 	//平整度
 	bool m_iriOk;

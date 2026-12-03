@@ -111,6 +111,10 @@
 #include "hnGjConvertSourceService.h"
 #include "hnGjExportModeDialog.h"
 #include "hn2dDiseaseExchangeService.h"
+#include "hnDiseaseSeamRepair.h"
+#include "hnDiseaseAreaReview.h"
+#include "hnLedgerReportPlan.h"
+#include <QDialogButtonBox>
 using namespace hnApp;
 using namespace hnPro;
 
@@ -329,7 +333,7 @@ static bool validateProjectsBeforeOpen(
 }
 
 hnRoadDataProcess::hnRoadDataProcess(QWidget* parent)
-	: hnRibbonMainWindow(parent), m_pRel3dView(NULL), m_pHn3dView(NULL), m_DockManager(NULL), m_2dPixScrollWidget(NULL),
+	: hnRibbonMainWindow(parent), m_pairAreaIssue(), m_pRel3dView(NULL), m_pHn3dView(NULL), m_DockManager(NULL), m_2dPixScrollWidget(NULL),
 	m_3dPixScrollWidget(NULL), m_diseaseListWidgetDockWidget(NULL), m_diseaseListWidget(NULL), m_pStreetViewWidget(NULL)
 	, m_projects(NULL), m_outExcelDialog(nullptr), m_projectConfgDialog(nullptr), m_projectDockWidget(NULL), m_projectWidget(NULL), m_IrmShowWidget(NULL), m_mapWidget(NULL)
 	, m_stitchImageAct(nullptr), m_exportGJDatasAction(NULL), m_updateAllDiseasesAct(nullptr)
@@ -4790,6 +4794,127 @@ void hnRoadDataProcess::slot_jumpToMark(int markId, double trueMile, double tabl
 		m_3dPixScrollWidget->getPixWidget()->refreshSdkDiseaseLayer();
 	}
 }
+void hnRoadDataProcess::repairImportedDiseaseSeams()
+{
+	m_diseaseSeamRepairIssues.clear();
+	auto* manager = m_projects->getProjectManager();
+	if (!manager) return;
+
+	hnDiseaseSeamRepair repair;
+	QVector<hnDiseaseSeamRepair::Plan> plans;
+	QStringList names, details;
+	QSet<QString> seen;
+	int pending = 0, scanned = 0, failed = 0, review = 0;
+	const auto ruleFor = [this](const QString& standard, const QString& table, int material, int level)
+	{
+		hnDiseaseSeamRepair::Rule rule;
+		const auto rows = m_projects->getTableNamesDiseaseInfoMap(HnProjectEnums::roadTypeQStringToEnum(standard), 0);
+		for (const auto& setting : rows.value(table))
+		{
+			if (setting.nLevel != level || setting.nRoadSurfaceType != material) continue;
+			rule.formula = setting.nAreaFormula;
+			rule.effectWidth = setting.fEffectWid;
+			rule.minimumLength = setting.fValidLen;
+			rule.minimumArea = setting.fValidArea;
+			break;
+		}
+		return rule;
+	};
+
+	for (auto* project : manager->getAllBaseProject())
+	{
+		if (!project || !project->get2DProject() || (project->getProjectType() != PROJECT_2D_TYPE &&
+			project->getProjectType() != PROJECT_23D_TYPE)) continue;
+		const QFileInfo file(project->getDbResultFilePath());
+		if (!file.isFile()) continue;
+		const QString path = file.canonicalFilePath();
+		if (seen.contains(path.toCaseFolded())) continue;
+		seen.insert(path.toCaseFolded());
+		++scanned;
+
+		const QString name = project->getProjectName();
+		const auto setting = project->getCurProSetInfo();
+		hnDiseaseSeamRepair::Calibration cal;
+		cal.widthPixels = setting.picPixelX;
+		cal.heightPixels = setting.picPixelY;
+		cal.frameMeters = project->get2DProject()->_RoadImgDis;
+		cal.metersPerPixelX = setting.dRadioX;
+		cal.metersPerPixelY = setting.dRadioY;
+		const auto plan = repair.inspect(path, cal, ruleFor);
+		if (!plan.error.isEmpty())
+		{
+			++failed;
+			m_diseaseSeamRepairIssues << QStringLiteral("%1：检查失败，%2").arg(name, plan.error);
+			continue;
+		}
+		if (!plan.review.isEmpty())
+		{
+			review += plan.review.size();
+			m_diseaseSeamRepairIssues << QStringLiteral("%1：%2").arg(name, plan.review.join(QStringLiteral("；")));
+		}
+		if (plan.changes.isEmpty()) continue;
+		pending += plan.changes.size();
+		plans.append(plan);
+		names.append(name);
+	}
+
+	int repaired = 0;
+	if (!plans.isEmpty())
+	{
+		QProgressDialog progress(this);
+		progress.setWindowTitle(QStringLiteral("修复病害计量"));
+		progress.setWindowModality(Qt::ApplicationModal);
+		progress.setCancelButton(nullptr);
+		progress.setWindowFlags(progress.windowFlags() & ~Qt::WindowCloseButtonHint);
+		progress.setMinimumDuration(0);
+		progress.setAutoClose(false);
+		progress.setAutoReset(false);
+		progress.setRange(0, pending + plans.size());
+		progress.setLabelText(QStringLiteral("准备修复病害计量…"));
+		progress.setValue(0);
+		progress.show();
+		QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+		int processed = 0;
+		for (int i = 0; i < plans.size(); ++i)
+		{
+			const auto& plan = plans.at(i);
+			const QString label = QStringLiteral("工程 %1/%2：%3").arg(i + 1).arg(plans.size()).arg(names.at(i));
+			progress.setLabelText(label + QStringLiteral("\n正在备份成果库"));
+			progress.setValue(processed);
+			QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+			QString backup, error;
+			const bool ok = repair.apply(plan, backup, error, [&](int rows)
+			{
+				progress.setLabelText(label + QStringLiteral("\n正在修复病害 %1/%2").arg(rows).arg(plan.changes.size()));
+				progress.setValue(processed + rows);
+			});
+			if (ok)
+			{
+				repaired += plan.changes.size();
+				details << QStringLiteral("%1：修复 %2 条，备份：%3").arg(names.at(i)).arg(plan.changes.size()).arg(backup);
+			}
+			else
+			{
+				++failed;
+				m_diseaseSeamRepairIssues << QStringLiteral("%1：修复失败，原记录未修改。%2").arg(names.at(i), error);
+			}
+			processed += plan.changes.size() + 1;
+			progress.setValue(processed);
+		}
+		progress.close();
+	}
+
+	details.append(m_diseaseSeamRepairIssues);
+	// 检查修复后的成果，避免把已经补算的零面积仍列为待核对。
+	if (showImportedDiseaseAreaSummary(scanned, repaired, review, failed, details)) return;
+	if (repaired == 0 && m_diseaseSeamRepairIssues.isEmpty()) return;
+	QMessageBox message(failed || review ? QMessageBox::Warning : QMessageBox::Information,
+		QStringLiteral("病害计量修复"), QStringLiteral("检查 %1 个工程，修复 %2 条，%3 条待核对，%4 个工程失败。")
+			.arg(scanned).arg(repaired).arg(review).arg(failed), QMessageBox::Ok, this);
+	message.setDetailedText(details.join(QLatin1Char('\n')));
+	message.exec();
+}
+
 void hnRoadDataProcess::openProjectSlot()
 {
 	if (m_outExcelDialog != nullptr)
@@ -4862,6 +4987,7 @@ void hnRoadDataProcess::openProjectSlot()
 	}
 	if (initok)
 	{
+		repairImportedDiseaseSeams();
 		// 初始化只负责把工程对象加入管理器，当前工程仍需显式选定。
 		// 否则导入路径会跳过视图初始化，后续最近工程恢复也可能拿到空当前工程。
 		QString initialProjectName;
@@ -4905,9 +5031,160 @@ void hnRoadDataProcess::openProjectSlot()
 		emit signal_loadBaiduMap();
 		//更新所有界面
 		this->updateAllWidget();
+		locateImportedAreaIssue();
 
 	}
 
+}
+
+bool hnRoadDataProcess::showImportedDiseaseAreaSummary(int nScanned, int nRepaired, int nReview, int nFailed,
+	const QStringList& vecDetails)
+{
+	// 按成果库路径去重，用各工程自己的只读连接，不切换当前工程。
+	m_pairAreaIssue.first.clear();
+	auto* manager = m_projects->getProjectManager();
+	if (!manager)
+	{
+		return false;
+	}
+	QDialog dialog(this);
+	dialog.setWindowTitle(QStringLiteral("病害计量检查"));
+	dialog.resize(700, 420);
+	QVBoxLayout layout(&dialog);
+	QLabel summary(&dialog);
+	QTreeWidget tree(&dialog);
+	tree.setHeaderLabels(QStringList() << QStringLiteral("工程 / 病害") << QStringLiteral("状态"));
+	tree.setColumnWidth(0, 535);
+	layout.addWidget(&summary);
+	layout.addWidget(&tree);
+	QDialogButtonBox buttons(QDialogButtonBox::Close, &dialog);
+	QPushButton* locate = buttons.addButton(QStringLiteral("定位原标注"), QDialogButtonBox::ActionRole);
+	locate->setEnabled(false);
+	layout.addWidget(&buttons);
+
+	hnLedgerReportPlan reader;
+	hnDiseaseAreaReview reviewer;
+	QSet<QString> setPaths;
+	QVector<QPair<QString, hnCommon::hnRoadDiseaseInfo>> vecIssues;
+	int nReadFailures = 0;
+	for (auto* project : manager->getAllBaseProject())
+	{
+		if (!project || !project->get2DProject())
+		{
+			continue;
+		}
+		const QString qstrPath = QFileInfo(project->getDbResultFilePath()).canonicalFilePath().toCaseFolded();
+		if (qstrPath.isEmpty() || setPaths.contains(qstrPath))
+		{
+			continue;
+		}
+		setPaths.insert(qstrPath);
+		QVector<hnCommon::hnRoadDiseaseInfo> vecDiseases;
+		QString qstrError;
+		QTreeWidgetItem* group = nullptr;
+		if (!reader.readDiseases(project, vecDiseases, qstrError))
+		{
+			nReadFailures++;
+			auto* item = new QTreeWidgetItem(&tree, QStringList() << project->getProjectName() << QStringLiteral("未能检查"));
+			item->setToolTip(0, qstrError);
+			continue;
+		}
+		for (const auto& disease : vecDiseases)
+		{
+			const auto result = reviewer.inspect(project, disease);
+			if (!result.blocksReport)
+			{
+				continue;
+			}
+			if (!group)
+			{
+				group = new QTreeWidgetItem(&tree, QStringList() << project->getProjectName());
+			}
+			const QString qstrDetail = reviewer.description(project, disease, result);
+			auto* item = new QTreeWidgetItem(group, QStringList() << qstrDetail << result.label);
+			item->setToolTip(0, qstrDetail);
+			item->setData(0, Qt::UserRole, vecIssues.size());
+			vecIssues.append(qMakePair(project->get2DProName(), disease));
+		}
+	}
+	if (vecIssues.isEmpty() && nReadFailures == 0)
+	{
+		return false;
+	}
+	summary.setText(QStringLiteral("检查 %1 个工程，已修复 %2 条，%3 条面积待处理。")
+		.arg(nScanned).arg(nRepaired).arg(vecIssues.size()));
+	if (nReview || nFailed || nReadFailures || nRepaired)
+	{
+		auto* updates = new QTreeWidgetItem(&tree, QStringList() << QStringLiteral("修复记录"));
+		for (const auto& detail : vecDetails)
+		{
+			auto* item = new QTreeWidgetItem(updates, QStringList() << detail);
+			item->setToolTip(0, detail);
+		}
+	}
+	// 双击问题或使用“定位原标注”；普通工程节点和修复记录不可定位。
+	const auto pick = [&](QTreeWidgetItem* item)
+	{
+		if (!item || !item->data(0, Qt::UserRole).isValid())
+		{
+			return;
+		}
+		m_pairAreaIssue = vecIssues.at(item->data(0, Qt::UserRole).toInt());
+		dialog.accept();
+	};
+	connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+	connect(&tree, &QTreeWidget::itemSelectionChanged, &dialog, [&]()
+	{
+		auto* current = tree.currentItem();
+		locate->setEnabled(current && current->data(0, Qt::UserRole).isValid());
+	});
+	connect(&tree, &QTreeWidget::itemDoubleClicked, &dialog, pick);
+	connect(locate, &QPushButton::clicked, &dialog, [&]() { pick(tree.currentItem()); });
+	if (tree.topLevelItemCount() > 0)
+	{
+		tree.topLevelItem(0)->setExpanded(true);
+	}
+	dialog.exec();
+	return true;
+}
+
+bool hnRoadDataProcess::locateImportedAreaIssue()
+{
+	// 不在导入摘要打开时切换工程；复用工程树的正常打开流程并检查切换结果。
+	if (m_pairAreaIssue.first.isEmpty())
+	{
+		return false;
+	}
+	const auto target = m_pairAreaIssue;
+	m_pairAreaIssue.first.clear();
+	auto* project = m_projects->getCurrentProject();
+	if (!project || project->get2DProName() != target.first)
+	{
+		QTreeWidgetItem item;
+		item.setText(0, target.first);
+		item.setData(1, Qt::UserRole, 0);
+		slot_dClickTreeItem(&item, 0);
+		project = m_projects->getCurrentProject();
+	}
+	if (!project || project->get2DProName() != target.first || !m_diseaseListWidget)
+	{
+		QMessageBox::warning(this, QStringLiteral("无法定位病害"), QStringLiteral("目标工程未打开。"));
+		return false;
+	}
+	// 同步链接视图前先移动二维主视图，避免只移动其他窗口而未显示原标注。
+	auto* view = m_2dPixScrollWidget ? m_2dPixScrollWidget->getPixWidget() : nullptr;
+	if (!view || !std::isfinite(target.second.dMileage))
+	{
+		QMessageBox::warning(this, QStringLiteral("无法定位病害"), QStringLiteral("该记录没有可定位的采集桩号。"));
+		return false;
+	}
+	const double dMile = qMax(0.0, target.second.dMileage);
+	m_diseaseListWidget->slot_selectDisease(target.second);
+	view->setSdkLinkedNavigationPreview(false);
+	view->scrollBottomToEncoderMile(dMile);
+	view->setSelectedDisease(target.second);
+	syncContinuousViews(ContinuousViewSyncSource::Road2D, dMile);
+	return true;
 }
 
 void hnRoadDataProcess::openLastProjectSlot()
@@ -5013,6 +5290,7 @@ void hnRoadDataProcess::openLastProjectSlot()
 	qDebug().noquote() << "[HN_PERF][RecentProjectStep]" << "step=initProject" << "elapsedMs=" << stepTimer.elapsed();
 #endif
 
+	repairImportedDiseaseSeams();
 	loading.setMessage(QStringLiteral("正在加载所有视图的图片数据..."));
 	stepTimer.restart();
 	this->allWidgetLoadPictures();
@@ -5050,6 +5328,9 @@ void hnRoadDataProcess::openLastProjectSlot()
 			QStringLiteral("确定"));
 		return;
 	}
+
+	// 手工选择的问题定位优先于最近一次打开的帧号。
+	if (locateImportedAreaIssue()) return;
 
 	// Jump to the frame remembered by the last-project setting.
 	int frameNum2d = m_xrSetting->lastProjectFn;

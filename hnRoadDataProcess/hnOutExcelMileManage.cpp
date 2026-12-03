@@ -1,4 +1,6 @@
 #include "hnOutExcelMileManage.h"
+#include "hnDiseaseAreaReview.h"
+#include <QSet>
 #include "hnReportDiseaseSeverity.h"
 #include "hnCityReportSegmenter.h"
 #include <QtMath>
@@ -85,7 +87,7 @@ hnOutExcelMileManage::hnOutExcelMileManage(HnProjectEnums::StandardParmTypeEnum 
 	m_xlslen(xlslen),
 	m_project(project),
 	m_equipMentList(equip),
-	m_iriOk(true), m_pbState(true), m_rutState(true), m_speedOk(true), m_mtdState(true), m_mpdState(true), m_gpsState(true), m_jhxxState(true), m_dataCompletion(false)
+	m_iriOk(true), m_pbState(true), m_rutState(true), m_speedOk(true), m_mtdState(true), m_mpdState(true), m_gpsState(true), m_jhxxState(true), m_dataCompletion(false), m_qstrDiseaseAreaBlockReason()
 {
 	m_xrSetting = HnXRSettings::getInstance();
 	m_cityDistanceSegments = m_standard == HnProjectEnums::CityRoad && m_xrSetting->PartType == 1;
@@ -181,51 +183,37 @@ hnOutExcelMileManage::hnOutExcelMileManage(HnProjectEnums::StandardParmTypeEnum 
 	handelMark(m_roadSplietVec, marks, qAbs(m_xlslen - 1000.0) < 0.001);
 
 	//添加车辙病害
-	if (m_equipMentList.ROAD
-		&& (m_project->getBaseStandard() == HnProjectEnums::DegreeRoad2018) || (m_project->getBaseStandard() == HnProjectEnums::CityRoad))
+	// 二维由 1 米区间判车辙病害；不能用 10 米平均值掩盖短车辙。
+	if (m_equipMentList.ROAD && (m_standard == HnProjectEnums::DegreeRoad2018 || m_standard == HnProjectEnums::CityRoad) &&
+		(m_xrSetting->czDisOutSelectExcel == 1 || m_xrSetting->czDisOutSelectExcel == 2))
 	{
+		QVector<hnOutExcelMile> vecCells;
 		if (m_useDmiFormat)
 		{
-
-			m_roadSplit_rutDis10m_Vec = splitMile_dmi(m_filteredmileVec, 10);
+			vecCells = splitMile_dmi(m_filteredmileVec, 1.0);
 		}
 		else
 		{
-			m_roadSplit_rutDis10m_Vec = splitMile(m_filteredmileVec, 10);
-
+			vecCells = splitMile(m_filteredmileVec, 1.0);
 		}
-
-		if (m_roadSplietVec.isEmpty())
-	{
-		return;
-	}
-	//处理打标文件 对前一步分段进行处理
-		auto markRuts = m_cityDistanceSegments ? cityReportMarks() : m_project->getCurrentMarkVector();
-		if (ignoreMarksForExport) markRuts.clear();
+		auto vecMarks = m_cityDistanceSegments ? cityReportMarks() : m_project->getCurrentMarkVector();
+		if (ignoreMarksForExport || (!m_xrSetting->outMileWithMark && !m_cityDistanceSegments))
+		{
+			vecMarks.clear();
+		}
 		if (m_useDmiFormat)
 		{
-			for (auto& mark : markRuts)
+			for (auto& mark : vecMarks)
 			{
-
-				double realMile = getCloseMile(mark.dEnclMile);
-
-				mark.dTrueMile = realMile;
+				mark.dTrueMile = getCloseMile(mark.dEnclMile);
 			}
 		}
-		if (!this->m_xrSetting->outMileWithMark && !m_cityDistanceSegments)
+		handelMark(vecCells, vecMarks);
+		if (!appendRutDiseases(vecCells))
 		{
-			markRuts.clear();
+			m_dataCompletion = false;
+			return;
 		}
-		handelMark(m_roadSplit_rutDis10m_Vec, markRuts);
-
-		if (m_xrSetting->czDisOutSelectExcel == 1 || (m_xrSetting->czDisOutSelectExcel == 2 && (m_project->getCurProSetInfo().nGradIndex > 1)))
-		{
-			QVector <double > sval;
-			QVector<double >smile;
-			getRutDisVal(m_roadSplit_rutDis10m_Vec, sval, smile);
-			setRutDis(sval, smile);
-		}
-
 	}
 
 	m_dataCompletion = handelRoadSplietVec(m_roadSplietVec);
@@ -291,78 +279,43 @@ bool hnOutExcelMileManage::initializeLedger()
         segment.setUnitStr(annotations.join(QStringLiteral("；")));
         m_roadSplietVec.append(segment);
     }
-    // 自动车辙按照每一台账段的材质、等级和采集 DMI 分别生成。
-    if (m_equipMentList.ROAD)
+    // 台账也采用 1 米检测；每个区间继承其所属台账行的路面材质和道路等级。
+    if (m_equipMentList.ROAD && (m_xrSetting->czDisOutSelectExcel == 1 || m_xrSetting->czDisOutSelectExcel == 2))
     {
-        QVector<hnOutExcelMile> cells;
-        QVector<int> rowIndexes;
-        for (int rowIndex = 0; rowIndex < m_ledgerRows.size(); ++rowIndex)
+        QVector<hnOutExcelMile> vecCells;
+        for (int i = 0; i < m_ledgerRows.size(); i++)
         {
-            const hnLedgerRow& row = m_ledgerRows[rowIndex];
-            const hnOutExcelMile& segment = m_roadSplietVec[rowIndex];
-            if (row.surface != 0 || !(m_xrSetting->czDisOutSelectExcel == 1
-                || (m_xrSetting->czDisOutSelectExcel == 2 && segment.RoadGrad > 1))) continue;
-            const double direction = row.end >= row.start ? 1.0 : -1.0;
-            for (double mile = row.start; direction * (row.end - mile) > 0.000001;)
+            const hnLedgerRow& row = m_ledgerRows[i];
+            const hnOutExcelMile& segment = m_roadSplietVec[i];
+            if (row.surface != 0 || (m_xrSetting->czDisOutSelectExcel == 2 && segment.RoadGrad <= 1))
             {
-                const double next = direction > 0 ? qMin(row.end, mile + 10.0) : qMax(row.end, mile - 10.0);
+                continue;
+            }
+            double dDirection = row.end >= row.start ? 1.0 : -1.0;
+            for (double dMile = row.start; dDirection * (row.end - dMile) > 0.000001;)
+            {
+                double dNext = dMile + dDirection;
+                if (dDirection * (dNext - row.end) > 0.0)
+                {
+                    dNext = row.end;
+                }
                 hnOutExcelMile cell(m_project, m_standard);
-                cell.setStartMile(mile);
-                cell.setEndMile(next);
-                const double a = m_project->trueMileToEncl(mile);
-                const double b = m_project->trueMileToEncl(next);
-                cell.setStartDmi(qMin(a, b));
-                cell.setEndDmi(qMax(a, b));
+                cell.setStartMile(dMile);
+                cell.setEndMile(dNext);
+                double dA = m_project->trueMileToEncl(dMile);
+                double dB = m_project->trueMileToEncl(dNext);
+                cell.setStartDmi(qMin(dA, dB));
+                cell.setEndDmi(qMax(dA, dB));
                 cell.RoadSurface = ROAD_LQ_SURFACE;
-                cells.append(cell);
-                rowIndexes.append(rowIndex);
-                mile = next;
+                cell.RoadGrad = segment.RoadGrad;
+                cell.RoadDegreestr = row.grade;
+                vecCells.append(cell);
+                dMile = dNext;
             }
         }
-        if (!cells.isEmpty())
+        if (!appendRutDiseases(vecCells))
         {
-            QVector<double> values;
-            QVector<double> miles;
-            if (!getRutDisVal(cells, values, miles))
-            {
-                reportExcelError(QStringLiteral("台账模式自动生成车辙病害失败：缺少车辙采集数据。"));
-                return false;
-            }
-            for (int i = 0; i < cells.size(); ++i)
-            {
-                const hnLedgerRow& row = m_ledgerRows[rowIndexes[i]];
-                hnRoadTypeSetInfo parameters;
-                if (!hnApp::hnDataManager::getDataManager()->getRoadTypeSetInfo(
-                    m_standard, row.grade, ROAD_LQ_SURFACE, m_project->getBaseDrawType(), parameters))
-                {
-                    reportExcelError(QStringLiteral("台账第 %1 行缺少车辙病害计算参数。").arg(row.sourceRow));
-                    return false;
-                }
-                const double down = parameters.dRutThreslodDown;
-                const double up = parameters.dRutThreslodUp;
-                const int level = up > 0.0 && values[i] > up ? 2
-                    : down > 0.0 && values[i] > down ? 1 : 0;
-                if (!level) continue;
-                hnCommon::hnRoadDiseaseInfo disease;
-                disease.dDmiStart = cells[i].getStartDmi();
-                disease.dDmiEnd = cells[i].getEndDmi();
-                disease.dMileage = disease.dDmiStart;
-                disease.dDmi = disease.dDmiStart;
-                disease.dRealLen = qAbs(cells[i].getEndMile() - cells[i].getStartMile());
-                disease.dLength = disease.dRealLen;
-                disease.dReaWidth = m_xrSetting->RutDisWidth;
-                disease.dWidth = disease.dReaWidth;
-                disease.dArea = disease.dRealLen * disease.dReaWidth;
-                disease.dRoadWidth = hnReportProjectInfo::roadWidth(m_project);
-                disease.nRSurfaceType = row.surface;
-                disease.nDrawType = m_projectSet.nDrawType;
-                disease.nLevel = m_standard == HnProjectEnums::CityRoad ? 0 : level;
-                disease.diseaseWeight = 1.0;
-                strcpy(disease.strDiseaseTableName, "DisCZ");
-                strcpy(disease.strDisName, m_standard == HnProjectEnums::CityRoad
-                    ? "车辙" : level == 1 ? "车辙.轻" : "车辙.重");
-                rutDiss.append(disease);
-            }
+            return false;
         }
     }
     return handelRoadSplietVec(m_roadSplietVec);
@@ -530,6 +483,50 @@ bool hnOutExcelMileManage::handelRoadSplietVec(QVector<hnOutExcelMile>& miles)
 		}
 
 
+	}
+	// 在重度转换或面积裁切之前核对原病害，按报表范围和台账的适用类型过滤。
+	if (m_equipMentList.ROAD)
+	{
+		hnDiseaseAreaReview review;
+		QVector<hnCommon::hnRoadDiseaseInfo> vecIssues;
+		QMap<QString, QString> mapDetails;
+		for (const auto& disease : diss)
+		{
+			const auto result = review.inspect(m_project, disease);
+			if (result.blocksReport)
+			{
+				vecIssues.append(disease);
+				mapDetails.insert(review.key(disease), review.description(m_project, disease, result));
+			}
+		}
+		if (!vecIssues.isEmpty())
+		{
+			QSet<QString> setAffected;
+			QString qstrFirst;
+			for (int i = 0; i < miles.size(); i++)
+			{
+				const auto& mile = miles[i];
+				const auto vecApplicable = m_ledger ? m_ledger->filterDiseases(m_project, m_ledgerRows[i], vecIssues) : vecIssues;
+				for (const auto& disease : vecApplicable)
+				{
+					if (review.overlaps(disease, mile.getStartDmi(), mile.getEndDmi()))
+					{
+						QString qstrKey = review.key(disease);
+						setAffected.insert(qstrKey);
+						if (qstrFirst.isEmpty())
+						{
+							qstrFirst = mapDetails.value(qstrKey);
+						}
+					}
+				}
+			}
+			if (!setAffected.isEmpty())
+			{
+				m_qstrDiseaseAreaBlockReason = QStringLiteral("%1 条病害计量需核对。首条：%2")
+					.arg(setAffected.size()).arg(qstrFirst);
+				return false;
+			}
+		}
 	}
 	hnReportDiseaseSeverity severity;
 	if (!m_ledger) severity.apply(diss, m_project);
@@ -759,8 +756,9 @@ bool hnOutExcelMileManage::LoadRutData()
 	return true;
 }
 
-bool hnOutExcelMileManage::getRutDisVal(QVector<hnOutExcelMile>& miles, QVector<double>& sRutVals, QVector<double>& sMiles)
+bool hnOutExcelMileManage::readRutDiseaseDepths(QVector<hnOutExcelMile>& miles, QVector<double>& vecMax, QVector<double>& vecLeft, QVector<double>& vecRight)
 {
+	// 从同一批原始车辙采样同时求每米左右均值和较深轮迹代表值。
 	QString resultPath = m_project->get2DProject()->getBasePath();
 	QString leftpath = resultPath + "\\Rut\\camera0\\orirut.txt";
 	QString rightPath = resultPath + "\\Rut\\camera1\\orirut.txt";
@@ -856,12 +854,7 @@ bool hnOutExcelMileManage::getRutDisVal(QVector<hnOutExcelMile>& miles, QVector<
 	//const double BaseLen = 10;
 	int len = miles.size();
 
-	QVector<double>lval(len);
-	QVector<double>rval(len);
-	QVector<double>sval(len);
-	QString LStrLine, RStrLine;
 	int startidx = 0, endidx = 0, ValStridx = 0;
-	double lastvalL = 0, lastvalR = 0;
 	double BaseLen = 0.1;
 	for (int i = 0; i < len; i++)
 	{
@@ -870,202 +863,174 @@ bool hnOutExcelMileManage::getRutDisVal(QVector<hnOutExcelMile>& miles, QVector<
 		if (miles[i].RoadSurface == ROAD_SURFACE_TYPE::ROAD_LQ_SURFACE)
 		{
 			double suml = 0, sumr = 0, sums = 0, ltval = 0, rtval = 0;
-			QStringList tmtd;
 			int lvalnum = 0, rvalnum = 0, svalnum = 0;
 
 			QStringList tval;
 			double temp = m_project->get2DProject()->_DMIScale;
 			startidx = MyCommonMethods::MathRoundToInt(dimS * m_project->get2DProject()->_DMIScale / BaseLen);
 			endidx = MyCommonMethods::MathRoundToInt(dimE * temp / BaseLen);
-			for (ValStridx = startidx; ValStridx < endidx; ++ValStridx)
+			// 读取 0.1 米采样。无效记录不参与均值；单仪器文件包含双轮迹。
+			bool bDualCamera = m_project->get2DProject()->_RutMode == 1;
+			int nEnd = qMin(endidx, qMax(LStrs.size(), RStrs.size()));
+			for (ValStridx = qMax(0, startidx); ValStridx < nEnd; ValStridx++)
 			{
-				if (m_project->get2DProject()->_RutMode == 1)
+				bool bLeft = false, bRight = false;
+				double dLeft = 0.0, dRight = 0.0;
+				if (ValStridx < LStrs.size())
 				{
-					if (ValStridx < LStrs.size())
+					tval = LStrs[ValStridx].split(',');
+					if (tval.size() > 1)
 					{
-						LStrLine = LStrs[ValStridx];
-						tval = LStrLine.split(',');
-						if (tval.size() < 2)
-						{
-							continue;
-						}
-						ltval = qAbs(tval[1].toDouble()) + m_xrSetting->rutLeftCorrect;
-						suml += ltval;
-						++lvalnum;
+						dLeft = tval[1].toDouble(&bLeft);
 					}
-					if (ValStridx < RStrs.size())
+					if (!bDualCamera && tval.size() > 3)
 					{
-						RStrLine = RStrs[ValStridx];
-						tval = RStrLine.split(',');
-						if (tval.size() < 2)
-						{
-							continue;
-						}
-						rtval = qAbs(tval[1].toDouble()) + m_xrSetting->rutRightCorrect;
-						sumr += rtval;
-						++rvalnum;
+						dRight = tval[3].toDouble(&bRight);
 					}
+				}
+				if (bDualCamera && ValStridx < RStrs.size())
+				{
+					tval = RStrs[ValStridx].split(',');
+					if (tval.size() > 1)
+					{
+						dRight = tval[1].toDouble(&bRight);
+					}
+				}
+				bLeft = bLeft && std::isfinite(dLeft);
+				bRight = bRight && std::isfinite(dRight);
+				if (bLeft)
+				{
+					ltval = qAbs(dLeft) + m_xrSetting->rutLeftCorrect;
+					suml += ltval;
+					lvalnum++;
+				}
+				if (bRight)
+				{
+					rtval = qAbs(dRight) + m_xrSetting->rutRightCorrect;
+					sumr += rtval;
+					rvalnum++;
+				}
+				if (bLeft && bRight)
+				{
 					sums += qMax(ltval, rtval);
-					++svalnum;
+					svalnum++;
 				}
-				else
+				else if (bLeft)
 				{
-					if (ValStridx < LStrs.size())
-					{
-						LStrLine = LStrs[ValStridx];
-						tval = LStrLine.split(',');
-						if (tval.size() <= 3)
-						{
-							continue;
-						}
-						ltval = qAbs(tval[1].toDouble()) + m_xrSetting->rutLeftCorrect;
-						rtval = qAbs(tval[3].toDouble()) + m_xrSetting->rutRightCorrect;
-						suml += ltval;
-						sumr += rtval;
-						sums += qMax(ltval, rtval);
-						++lvalnum;
-						++rvalnum;
-						++svalnum;
-					}
+					sums += ltval;
+					svalnum++;
 				}
-
+				else if (bRight)
+				{
+					sums += rtval;
+					svalnum++;
+				}
 			}
 
-			if (m_ledger && svalnum == 0)
+			if (m_ledger && lvalnum == 0 && rvalnum == 0)
 			{
 				reportExcelError(QStringLiteral("台账区间缺少车辙采样数据，无法生成车辙病害。"));
 				return false;
 			}
-			if (svalnum > 0)
-			{
-				double value = sums / svalnum;
-				sRutVals.push_back(value);
-				sMiles.push_back(miles[i].getStartMile());
-
-			}
-			else
-			{
-				miles[i].setRutDisVlaue(0);
-				sRutVals.push_back(0);
-				sMiles.push_back(miles[i].getStartMile());
-
-			}
-
+			vecMax.append(svalnum > 0 ? sums / svalnum : 0.0);
+			vecLeft.append(lvalnum > 0 ? suml / lvalnum : 0.0);
+			vecRight.append(rvalnum > 0 ? sumr / rvalnum : 0.0);
 		}
 		else
 		{
-			sRutVals.push_back(0);
-			sMiles.push_back(miles[i].getStartMile());
-
+			// 非沥青仍保留一个占位，保证检测结果与区间严格一一对应。
+			vecMax.append(0.0);
+			vecLeft.append(0.0);
+			vecRight.append(0.0);
 		}
-
 	}
+
 	return true;
 }
 
-void hnOutExcelMileManage::setRutDis(const QVector<double>sRutVlas, const QVector<double>sMiles)
+bool hnOutExcelMileManage::appendRutDiseases(QVector<hnOutExcelMile>& vecCells)
 {
+	// 同时处理普通和台账出表：每个采集区间只记所属材质、道路等级的有效病害。
 	rutDiss.clear();
-	if (sRutVlas.size() == 0)
+	QVector<hnOutExcelMile> vecEligible;
+	for (const auto& cell : vecCells)
 	{
-		return;
-	}
-	QString grad = QString::fromLocal8Bit(m_project->getCurProSetInfo().strRoadLevel);
-	hnRoadTypeSetInfo setInfo;
-	hnApp::hnDataManager::getDataManager()->getRoadTypeSetInfo(m_standard, grad, ROAD_SURFACE_TYPE::ROAD_LQ_SURFACE, setInfo);
-	QVector<double> rutThresh;
-	if (setInfo.dRutThreslodDown != 0)
-	{
-		rutThresh.resize(2);
-		rutThresh[0] = setInfo.dRutThreslodDown;
-		rutThresh[1] = setInfo.dRutThreslodUp;
-	}
-	else
-	{
-		rutThresh.resize(1);
-		rutThresh[0] = setInfo.dRutThreslodUp;
-
-	}
-	int len = sRutVlas.size();
-	//自动计算的车辙病害
-
-	QVector<int> disdegree;
-	disdegree.resize(len);
-	bool bflag = false;
-	for (int i = 0; i < len; ++i)
-	{
-		bflag = false;
-		for (int j = rutThresh.size() - 1; j >= 0; --j)
+		if (cell.RoadSurface == ROAD_LQ_SURFACE && (m_xrSetting->czDisOutSelectExcel != 2 || cell.RoadGrad > 1))
 		{
-			if (sRutVlas[i] > rutThresh[j])
+			vecEligible.append(cell);
+		}
+	}
+	// 水泥或未选择检测的等级不读车辙文件。
+	if (vecEligible.isEmpty())
+	{
+		return true;
+	}
+	QVector<double> vecMax, vecLeft, vecRight;
+	if (!readRutDiseaseDepths(vecEligible, vecMax, vecLeft, vecRight))
+	{
+		return false;
+	}
+	bool bCity = m_standard == HnProjectEnums::CityRoad;
+	QMap<QString, hnRoadTypeSetInfo> mapRules;
+	for (int i = 0; i < vecEligible.size(); i++)
+	{
+		const auto& cell = vecEligible[i];
+		if (!mapRules.contains(cell.RoadDegreestr))
+		{
+			hnRoadTypeSetInfo rule;
+			if (!hnApp::hnDataManager::getDataManager()->getRoadTypeSetInfo(
+				m_standard, cell.RoadDegreestr, ROAD_LQ_SURFACE, m_project->getBaseDrawType(), rule))
 			{
-				disdegree[i] = j;
-				bflag = true;
-				break;
+				reportExcelError(QStringLiteral("缺少车辙病害阈值：%1。").arg(cell.RoadDegreestr));
+				return false;
 			}
-
+			mapRules.insert(cell.RoadDegreestr, rule);
 		}
-		if (bflag)
+		const auto& rule = mapRules[cell.RoadDegreestr];
+		// 城镇左右轮迹独立计量；等级公路取较深轮迹。末段不等待后续采样结束才记入。
+		int nSideCount = 1;
+		if (bCity)
 		{
-			continue;
+			nSideCount = 2;
 		}
-		disdegree[i] = -1;
-	}
-	QVector<QString> degreestr = { QStringLiteral("轻"), QStringLiteral("重") };
-	int oldtype = disdegree[0];
-	int dislen = 0;
-
-	for (int i = 1; i < len; ++i)
-	{
-		if (oldtype == -1)
+		for (int j = 0; j < nSideCount; j++)
 		{
-			oldtype = disdegree[i];
-			dislen = 0;
-			continue;
-		}
-		if (oldtype != disdegree[i])
-		{
-			dislen++;
-			hnCommon::hnRoadDiseaseInfo tempdis;
-			tempdis.dMileage = m_project->trueMileToEncl(sMiles[i]);
-			tempdis.dDmi = m_project->trueMileToEncl(sMiles[i]);
-			tempdis.dDmiStart = m_project->trueMileToEncl(sMiles[i]);
-			tempdis.dDmiEnd = m_project->trueMileToEncl(sMiles[i]) + dislen;
-			tempdis.dReaWidth = m_xrSetting->RutDisWidth;
-			tempdis.dRealLen = dislen;
-			tempdis.dWidth = tempdis.dReaWidth;
-			tempdis.dLength = tempdis.dRealLen;
-			tempdis.dArea = tempdis.dRealLen * tempdis.dReaWidth;
-			tempdis.nDrawType = m_project->getCurProSetInfo().nDrawType;
-			tempdis.nRSurfaceType = 0;
-			tempdis.dRoadWidth = hnReportProjectInfo::roadWidth(m_project);
-			tempdis.diseaseWeight = 1;
-			strcpy(tempdis.strDiseaseTableName, "DisCZ");
-			if (m_project->getBaseStandard() == HnProjectEnums::CityRoad)
+			double dDepth = vecMax[i];
+			if (bCity)
 			{
-				tempdis.nLevel = 0;
-				strcpy(tempdis.strDisName, "车辙");
+				dDepth = j == 0 ? vecLeft[i] : vecRight[i];
 			}
-			else
+			int nLevel = -1;
+			if (rule.dRutThreslodUp > 0.0 && dDepth > rule.dRutThreslodUp)
 			{
-				if (degreestr[oldtype] == QStringLiteral("轻"))
-				{
-					tempdis.nLevel = 1;
-					strcpy(tempdis.strDisName, "车辙.轻");
-				}
-				else
-				{
-					tempdis.nLevel = 2;
-					strcpy(tempdis.strDisName, "车辙.重");
-
-				}
-				rutDiss.push_back(tempdis);
-				dislen = 0;
+				nLevel = 2;
 			}
-
-
+			else if (!bCity && rule.dRutThreslodDown > 0.0 && dDepth > rule.dRutThreslodDown)
+			{
+				nLevel = 1;
+			}
+			if (nLevel < 0)
+			{
+				continue;
+			}
+			hnCommon::hnRoadDiseaseInfo disease;
+			disease.dDmiStart = qMin(cell.getStartDmi(), cell.getEndDmi());
+			disease.dDmiEnd = qMax(cell.getStartDmi(), cell.getEndDmi());
+			disease.dDmi = disease.dMileage = (disease.dDmiStart + disease.dDmiEnd) * 0.5;
+			disease.dLength = disease.dRealLen = qAbs(cell.getEndMile() - cell.getStartMile());
+			disease.dWidth = disease.dReaWidth = m_xrSetting->RutDisWidth;
+			disease.dArea = disease.dRealLen * disease.dReaWidth;
+			disease.dRoadWidth = hnReportProjectInfo::roadWidth(m_project);
+			disease.nRSurfaceType = ROAD_LQ_SURFACE;
+			disease.nDrawType = m_projectSet.nDrawType;
+			disease.nLevel = bCity ? 0 : nLevel;
+			disease.diseaseWeight = 1.0;
+			strcpy(disease.strDiseaseTableName, "DisCZ");
+			strcpy(disease.strDisName, bCity ? "车辙" : nLevel == 1 ? "车辙.轻" : "车辙.重");
+			rutDiss.append(disease);
 		}
 	}
+	return true;
 }
 
 void hnOutExcelMileManage::handelPbiValues(QVector<hnOutExcelMile>& roadpart, const QVector<hnOutExcelMile>& mile_10m)

@@ -313,6 +313,23 @@ bool hnOutExcelManage::supportsProjectType(const ReportItem& item,
     return true;
 }
 
+// 仅终止当前工程的当前报表；批处理中其他报表仍能运行。
+class hnDiseaseAreaBlocked
+{
+public:
+    explicit hnDiseaseAreaBlocked(const QString& qstrReason) : m_qstrReason(qstrReason)
+    {
+        // 保留原 Unicode 原因，供批量结果归并。
+    }
+    QString reason() const
+    {
+        // 不改变外层其他出表异常的处理方式。
+        return m_qstrReason;
+    }
+private:
+    QString m_qstrReason;
+};
+
 void hnOutExcelManage::OutExcelManager(const QString& excelDir, 
 	const QString&selectModelTxt,
 	HnProjectEnums::StandardParmTypeEnum standard, 
@@ -347,6 +364,8 @@ void hnOutExcelManage::OutExcelManager(const QString& excelDir,
 		}
 
         if (m_ledger) segmentList = QStringList(QStringLiteral("100"));
+        try
+        {
 		for each (QString  splitValueStr in segmentList)
 		{
 			double splitValue = splitValueStr.toDouble();
@@ -386,7 +405,8 @@ void hnOutExcelManage::OutExcelManager(const QString& excelDir,
                     ? hnRural5211ReportWriter::MqiSummary
                     : hnRural5211ReportWriter::Detail;
                 MyQtCommon::MyEquipment equipment;
-				equipment.ROAD = true;
+                // 独立平整度汇总不读取病害面积，不受零面积异常影响。
+                equipment.ROAD = kind != hnRural5211ReportWriter::RqiSummary;
                 equipment.IRI = kind != hnRural5211ReportWriter::PciSummary
                     && kind != hnRural5211ReportWriter::DiseaseSurvey;
                 equipment.STREET = kind == hnRural5211ReportWriter::MqiSummary
@@ -481,6 +501,22 @@ void hnOutExcelManage::OutExcelManager(const QString& excelDir,
         QString error = QStringLiteral("报表“%1”未能生成：请检查对应设备数据及报表模板是否存在。").arg(reportItem->displayName);
         throw std::runtime_error(error.toLocal8Bit().constData());
     }
+        }
+        catch (const hnDiseaseAreaBlocked& blocked)
+        {
+            // 当前报表未保存；预检和正式导出都继续其他任务，不反复弹窗。
+            const QString qstrMessage = QStringLiteral("已暂停 %1 · %2：%3")
+                .arg(curProject->getProjectName(), reportItem->displayName, blocked.reason());
+            if (!m_xrSetting->ExcelErrorMessageList.contains(qstrMessage))
+            {
+                m_xrSetting->ExcelErrorMessageList.append(qstrMessage);
+            }
+            if (process)
+            {
+                progressValue++;
+                updateExportProgress(process, progressValue, QStringLiteral("已暂停：%1").arg(reportItem->displayName));
+            }
+        }
 }
 
 	void hnOutExcelManage::OutExcelManager_Street(
@@ -554,6 +590,10 @@ bool hnOutExcelManage::initSegmentInterval(
 	
 	if (!m_outExcelMileManage->getDataComplete())
 	{
+        if (!m_outExcelMileManage->diseaseAreaBlockReason().isEmpty())
+        {
+            throw hnDiseaseAreaBlocked(m_outExcelMileManage->diseaseAreaBlockReason());
+        }
         if (m_ledger)
         {
             QString error = QStringLiteral("工程 %1 的台账分段计算未通过：\n%2")

@@ -70,6 +70,8 @@ private:
 	void modelDeleteDisease(QStandardItemModel &model, const hnRoadDiseaseInfo &disease);
 
 	QStandardItem* createNumericItem(const QString &text);
+	// 点击面积状态时展开原因，不改变行的定位行为。
+	void showAreaReason(const QModelIndex& index);
 
 	struct DiseaseSelectionKey
 	{

@@ -400,6 +400,12 @@ private:
 
 	//检查工程人工模式自动化模式冲突，做限制处理，不允许人工模式自动化模式同时存在 冲突返回false 不冲突或者解决完冲突 返回true
 	bool checkProjectFrameTypeConflict(const QString& projectName);
+	void repairImportedDiseaseSeams();
+	// 导入时只显示一份修复与计量摘要，完成工程加载后再定位选中的病害。
+	bool showImportedDiseaseAreaSummary(int nScanned, int nRepaired, int nReview, int nFailed, const QStringList& vecDetails);
+	bool locateImportedAreaIssue();
+	QPair<QString, hnCommon::hnRoadDiseaseInfo> m_pairAreaIssue;
+	QStringList m_diseaseSeamRepairIssues;
 
 	// 处理冲突
 	bool handleConflict(QString standard, int drawType);

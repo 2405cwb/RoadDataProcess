@@ -178,22 +178,26 @@ void hnOutExcelMile::setEndGpsInfo( _EXCELGPS_ value)
 
 void hnOutExcelMile::setLeftIriValue(double value)
 {
-	LeftIriValue = MyCommonMethods::rountToNDecimalPlaces(value, m_xrSetting->sheetRoundingOffNum);
+	// 计算代表值和 RQI 前，保留单侧 IRI 的测量精度。
+	LeftIriValue = value;
 }
 
 double hnOutExcelMile::getLeftIriValue()
 {
-	return LeftIriValue;
+	// 单侧显示仍使用用户设定的小数位。
+	return MyCommonMethods::rountToNDecimalPlaces(LeftIriValue, m_xrSetting->sheetRoundingOffNum);
 }
 
 void hnOutExcelMile::setRightIriValue(double value)
 {
-	RightIriValue = MyCommonMethods::rountToNDecimalPlaces(value, m_xrSetting->sheetRoundingOffNum);
+	// 计算代表值和 RQI 前，保留单侧 IRI 的测量精度。
+	RightIriValue = value;
 }
 
 double hnOutExcelMile::getRightIriValue()
 {
-	return RightIriValue;
+	// 单侧显示仍使用用户设定的小数位。
+	return MyCommonMethods::rountToNDecimalPlaces(RightIriValue, m_xrSetting->sheetRoundingOffNum);
 }
 
 double hnOutExcelMile::getJudgeIirValue()
@@ -203,7 +207,8 @@ double hnOutExcelMile::getJudgeIirValue()
 
 double hnOutExcelMile::getMaxIriValue()
 {
-	return qMax(LeftIriValue, RightIriValue);
+	// 最大值显示沿用单侧显示精度。
+	return qMax(getLeftIriValue(), getRightIriValue());
 }
 
 QString hnOutExcelMile::getIriExcelStr()
@@ -334,7 +339,8 @@ QString hnOutExcelMile::getIriExcelStr()
 
   void hnOutExcelMile::setMaxRutValue(double value)
   {
-	  RutMaxValue = MyCommonMethods::rountToNDecimalPlaces(value, m_xrSetting->sheetRoundingOffNum);
+	  // RDI 使用原车辙深度，避免显示取整将代表深度推过评分边界。
+	  RutMaxValue = value;
   }
 
   double hnOutExcelMile::getRightRutValue()
@@ -365,12 +371,14 @@ QString hnOutExcelMile::getIriExcelStr()
 
   void hnOutExcelMile::setjudgeRutValue(double value)
   {
-	  judgeRutValue = MyCommonMethods::rountToNDecimalPlaces(value, m_xrSetting->sheetRoundingOffNum);
+	  // RDI 使用原车辙深度，避免显示取整将代表深度推过评分边界。
+	  judgeRutValue = value;
   }
 
   double hnOutExcelMile::getjudgeRutValue()
   {
-	  return judgeRutValue;
+	  // 保留原有代表深度显示精度，评分公式读取原值。
+	  return MyCommonMethods::rountToNDecimalPlaces(judgeRutValue, m_xrSetting->sheetRoundingOffNum);
   }
 
   double hnOutExcelMile::getMaxRutValue()
@@ -1004,14 +1012,22 @@ bool hnOutExcelMile::calculateDrScore(double fallbackWidth, QVector<hnCommon::hn
 			hasInvalidDisease = true;
 			continue;
 		}
-		if (clippedArea <= hnDrPci::kEpsilon)
+		// 城镇 PCI 与二维一致，用裁切后的实际面积计算每类损坏密度。
+		// DR 仍保留加权面积的原有口径，等级公路和农村公路的 PCI 继续使用 DR。
+		sumArea += clippedArea;
+		double dPciArea = clippedArea;
+		if (Type == HnProjectEnums::CityRoad && !hnDrPci::clippedWeightedArea(
+			source.dDmiStart, source.dDmiEnd, source.dArea, 1.0, StartDmi, EndDmi, dPciArea))
 		{
+			hasInvalidDisease = true;
 			continue;
 		}
-		hnCommon::hnRoadDiseaseInfo clipped = source;
-		clipped.dArea = clippedArea;
-		m_roadDisVec.push_back(clipped);
-		sumArea += clippedArea;
+		if (dPciArea > hnDrPci::kEpsilon)
+		{
+			hnCommon::hnRoadDiseaseInfo clipped = source;
+			clipped.dArea = dPciArea;
+			m_roadDisVec.push_back(clipped);
+		}
 	}
 	if (hasInvalidDisease)
 	{
@@ -1082,10 +1098,21 @@ bool hnOutExcelMile::calculateDrScore(double fallbackWidth, QVector<hnCommon::hn
 			}
 			QVector<double> density;
 			QVector<double> deduction;
-			for (int i = 0; i < densityText.size(); ++i)
+			// 数字脏值不能默认为零扣分；避免用错误曲线生成正式评分。
+			for (int i = 0; i < densityText.size(); i++)
 			{
-				density.push_back(densityText[i].toDouble() * 0.01);
-				deduction.push_back(deductionText[i].toDouble());
+				bool bDensityOk = false;
+				bool bDeductionOk = false;
+				double dDensity = densityText[i].toDouble(&bDensityOk);
+				double dDeduction = deductionText[i].toDouble(&bDeductionOk);
+				if (!bDensityOk || !bDeductionOk || !std::isfinite(dDensity) || !std::isfinite(dDeduction))
+				{
+					reportCalculationError(QStringLiteral("城镇道路密度或扣分不是数值：%1")
+						.arg(QString::fromLocal8Bit(current.type.strDiseaseName)));
+					return false;
+				}
+				density.push_back(dDensity * 0.01);
+				deduction.push_back(dDeduction);
 			}
 			current._MiduScore.push_back(density);
 			current._MiduScore.push_back(deduction);
@@ -1166,13 +1193,12 @@ bool hnOutExcelMile::calculateRQIScore(bool hasleftValue,bool hasRightValue)
 			if (hasleftValue&& hasRightValue)
 			{
 				judgeIirValue = MyCommonMethods::rountToNDecimalPlaces(
-					(LeftIriValue + RightIriValue) / 2.0, m_xrSetting->sheetRoundingOffNum);
+					(LeftIriValue + RightIriValue) / 2.0, 5); // 二维双侧代表 IRI 保留五位小数。
 			}
 			else
 			{
 				const double iriValue = hasleftValue ? LeftIriValue : RightIriValue;
-				judgeIirValue = MyCommonMethods::rountToNDecimalPlaces(
-					iriValue, m_xrSetting->sheetRoundingOffNum);
+				judgeIirValue = MyCommonMethods::rountToNDecimalPlaces(iriValue, 5);
 			}
 			
 		}
@@ -1209,14 +1235,14 @@ bool hnOutExcelMile::calculateRQIScore(bool hasleftValue,bool hasRightValue)
 	switch (m_project->getBaseStandard())
 	{
 	case  HnProjectEnums::CityRoad:
-		IriExcelStr = QStringLiteral("=IF(%2+%3*%1>0,%2+%3*%1,0)").arg(QString::number(getJudgeIirValue())).arg(QString::number(m_roadTypeSetInfo.dRQI_a0)).arg(QString::number(m_roadTypeSetInfo.dRQI_a1));
+		IriExcelStr = QStringLiteral("=IF(%2+%3*%1>0,%2+%3*%1,0)").arg(QString::number(getJudgeIirValue(), 'g', 15)).arg(QString::number(m_roadTypeSetInfo.dRQI_a0)).arg(QString::number(m_roadTypeSetInfo.dRQI_a1));
 		break;
 	case  HnProjectEnums::DegreeRoad2018:
-		IriExcelStr = QStringLiteral("=ROUND(100/(1+%1*EXP(%2*%3)),5)").arg(QString::number(m_roadTypeSetInfo.dRQI_a0)).arg(QString::number(m_roadTypeSetInfo.dRQI_a1)).arg(QString::number(getJudgeIirValue()));
+		IriExcelStr = QStringLiteral("=ROUND(100/(1+%1*EXP(%2*%3)),5)").arg(QString::number(m_roadTypeSetInfo.dRQI_a0)).arg(QString::number(m_roadTypeSetInfo.dRQI_a1)).arg(QString::number(getJudgeIirValue(), 'g', 15));
 
 		break;
 	case HnProjectEnums::RuralRoadlowLevel:
-		IriExcelStr = QStringLiteral("=ROUND(100/(1+%1*EXP(%2*%3)),5)").arg(QString::number(m_roadTypeSetInfo.dRQI_a0)).arg(QString::number(m_roadTypeSetInfo.dRQI_a1)).arg(QString::number(getJudgeIirValue()));
+		IriExcelStr = QStringLiteral("=ROUND(100/(1+%1*EXP(%2*%3)),5)").arg(QString::number(m_roadTypeSetInfo.dRQI_a0)).arg(QString::number(m_roadTypeSetInfo.dRQI_a1)).arg(QString::number(getJudgeIirValue(), 'g', 15));
 		break;
 	default:
 		break;
@@ -1256,18 +1282,18 @@ bool hnOutExcelMile::calculateRUTScore()
 	case HnProjectEnums::None:
 		break;
 	case HnProjectEnums::DegreeRoad2018:
-		RutExcelStr = QStringLiteral("=IF(%1<%2,%3-%4*%1,IF(%1<%5,%6-%7*(%1-%2),0))").arg(QString::number(judgeRutValue)).arg(QString::number(m_roadTypeSetInfo.dRDI_RDa)).arg(QString::number(m_roadTypeSetInfo.dRDI_a))
+		RutExcelStr = QStringLiteral("=IF(%1<%2,%3-%4*%1,IF(%1<%5,%6-%7*(%1-%2),0))").arg(QString::number(judgeRutValue, 'g', 15)).arg(QString::number(m_roadTypeSetInfo.dRDI_RDa)).arg(QString::number(m_roadTypeSetInfo.dRDI_a))
 			.arg(QString::number(m_roadTypeSetInfo.dRDI_a0)).arg(QString::number(m_roadTypeSetInfo.dRDI_RDb)).arg(QString::number(m_roadTypeSetInfo.dRDI_b)).arg(QString::number(m_roadTypeSetInfo.dRDI_a1));
 
-		RutMaxExcelStr = QStringLiteral("=IF(%1<%2,%3-%4*%1,IF(%1<%5,%6-%7*(%1-%2),0))").arg(QString::number(RutMaxValue)).arg(QString::number(m_roadTypeSetInfo.dRDI_RDa)).arg(QString::number(m_roadTypeSetInfo.dRDI_a))
+		RutMaxExcelStr = QStringLiteral("=IF(%1<%2,%3-%4*%1,IF(%1<%5,%6-%7*(%1-%2),0))").arg(QString::number(RutMaxValue, 'g', 15)).arg(QString::number(m_roadTypeSetInfo.dRDI_RDa)).arg(QString::number(m_roadTypeSetInfo.dRDI_a))
 			.arg(QString::number(m_roadTypeSetInfo.dRDI_a0)).arg(QString::number(m_roadTypeSetInfo.dRDI_RDb)).arg(QString::number(m_roadTypeSetInfo.dRDI_b)).arg(QString::number(m_roadTypeSetInfo.dRDI_a1));
 
 		break;
 	case HnProjectEnums::CityRoad:
-		RutExcelStr = QStringLiteral("=IF(%1<%2,%3-%4*%1,IF(%1<%5,%6-%7*(%1-%2),0))").arg(QString::number(judgeRutValue)).arg(QString::number(m_roadTypeSetInfo.dRDI_RDa)).arg(QString::number(m_roadTypeSetInfo.dRDI_a))
+		RutExcelStr = QStringLiteral("=IF(%1<%2,%3-%4*%1,IF(%1<%5,%6-%7*(%1-%2),0))").arg(QString::number(judgeRutValue, 'g', 15)).arg(QString::number(m_roadTypeSetInfo.dRDI_RDa)).arg(QString::number(m_roadTypeSetInfo.dRDI_a))
 			.arg(QString::number(m_roadTypeSetInfo.dRDI_a0)).arg(QString::number(m_roadTypeSetInfo.dRDI_RDb)).arg(QString::number(m_roadTypeSetInfo.dRDI_b)).arg(QString::number(m_roadTypeSetInfo.dRDI_a1));
  
-	RutMaxExcelStr = QStringLiteral("=IF(%1<%2,%3-%4*%1,IF(%1<%5,%6-%7*(%1-%2),0))").arg(QString::number(RutMaxValue)).arg(QString::number(m_roadTypeSetInfo.dRDI_RDa)).arg(QString::number(m_roadTypeSetInfo.dRDI_a))
+	RutMaxExcelStr = QStringLiteral("=IF(%1<%2,%3-%4*%1,IF(%1<%5,%6-%7*(%1-%2),0))").arg(QString::number(RutMaxValue, 'g', 15)).arg(QString::number(m_roadTypeSetInfo.dRDI_RDa)).arg(QString::number(m_roadTypeSetInfo.dRDI_a))
 			.arg(QString::number(m_roadTypeSetInfo.dRDI_a0)).arg(QString::number(m_roadTypeSetInfo.dRDI_RDb)).arg(QString::number(m_roadTypeSetInfo.dRDI_b)).arg(QString::number(m_roadTypeSetInfo.dRDI_a1));
 
 		/*
@@ -1278,10 +1304,10 @@ bool hnOutExcelMile::calculateRUTScore()
 
 		break;
 	case HnProjectEnums::RuralRoadlowLevel:
-		RutExcelStr = QStringLiteral("=IF(%1<%2,%3-%4*%1,IF(%1<%5,%6-%7*(%1-%2),0))").arg(QString::number(judgeRutValue)).arg(QString::number(m_roadTypeSetInfo.dRDI_RDa)).arg(QString::number(m_roadTypeSetInfo.dRDI_a))
+		RutExcelStr = QStringLiteral("=IF(%1<%2,%3-%4*%1,IF(%1<%5,%6-%7*(%1-%2),0))").arg(QString::number(judgeRutValue, 'g', 15)).arg(QString::number(m_roadTypeSetInfo.dRDI_RDa)).arg(QString::number(m_roadTypeSetInfo.dRDI_a))
 			.arg(QString::number(m_roadTypeSetInfo.dRDI_a0)).arg(QString::number(m_roadTypeSetInfo.dRDI_RDb)).arg(QString::number(m_roadTypeSetInfo.dRDI_b)).arg(QString::number(m_roadTypeSetInfo.dRDI_a1));
 
-		RutMaxExcelStr = QStringLiteral("=IF(%1<%2,%3-%4*%1,IF(%1<%5,%6-%7*(%1-%2),0))").arg(QString::number(RutMaxValue)).arg(QString::number(m_roadTypeSetInfo.dRDI_RDa)).arg(QString::number(m_roadTypeSetInfo.dRDI_a))
+		RutMaxExcelStr = QStringLiteral("=IF(%1<%2,%3-%4*%1,IF(%1<%5,%6-%7*(%1-%2),0))").arg(QString::number(RutMaxValue, 'g', 15)).arg(QString::number(m_roadTypeSetInfo.dRDI_RDa)).arg(QString::number(m_roadTypeSetInfo.dRDI_a))
 			.arg(QString::number(m_roadTypeSetInfo.dRDI_a0)).arg(QString::number(m_roadTypeSetInfo.dRDI_RDb)).arg(QString::number(m_roadTypeSetInfo.dRDI_b)).arg(QString::number(m_roadTypeSetInfo.dRDI_a1));
 
 		break;

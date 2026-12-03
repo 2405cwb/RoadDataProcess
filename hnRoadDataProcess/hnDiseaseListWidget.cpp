@@ -1,5 +1,8 @@
 #include "../hnApplication/hnDiseaseService.h"
 #include "hnDiseaseListWidget.h"
+#include "hnDiseaseAreaReview.h"
+#include <QStyledItemDelegate>
+#include <QToolTip>
 #include <QGridLayout>
 #include <QElapsedTimer>
 #include <QHeaderView>
@@ -11,6 +14,28 @@
 #include <QEvent>
 #include <QTimer>
 #include <QScrollBar>
+// 只在具有计量状态的面积单元格追加标签；模型中的面积仍是数字。
+class hnDiseaseAreaDelegate : public QStyledItemDelegate
+{
+public:
+    explicit hnDiseaseAreaDelegate(QObject* parent) : QStyledItemDelegate(parent)
+    {
+        // 使用病害表自己的委托，不影响其他窗口。
+    }
+
+protected:
+    void initStyleOption(QStyleOptionViewItem* option, const QModelIndex& index) const override
+    {
+        QStyledItemDelegate::initStyleOption(option, index);
+        // 保留本地化的数值和原有排序，仅改变界面显示。
+        const QString qstrLabel = index.data(Qt::UserRole + 1).toString();
+        if (!qstrLabel.isEmpty())
+        {
+            option->text += QStringLiteral("  ·  ") + qstrLabel;
+        }
+    }
+};
+
 hnDiseaseListWidget::hnDiseaseListWidget(QWidget *parent)
 	:  QWidget(parent),
       m_model(new QStandardItemModel(this)),
@@ -40,6 +65,11 @@ hnDiseaseListWidget::hnDiseaseListWidget(QWidget *parent)
     sortDiseaseTypeModel->setFilterKeyColumn(m_diseaseTypeColumn);
 
     m_view->setModel(sortDiseaseTypeModel);
+    // 面积原因可点开；表格原有的双击定位仍有效。
+    m_view->setItemDelegate(new hnDiseaseAreaDelegate(m_view));
+    // 状态与数值同格显示，首次打开时预留可读宽度。
+    m_view->setColumnWidth(6, 138);
+    connect(m_view, &QTableView::clicked, this, &hnDiseaseListWidget::showAreaReason);
     connect(sortDiseaseTypeModel, &QAbstractItemModel::layoutChanged,
         this, &hnDiseaseListWidget::publishPrefetchTargets);
     connect(sortDiseaseTypeModel, &QAbstractItemModel::modelReset,
@@ -330,6 +360,16 @@ bool hnDiseaseListWidget::selectDiseaseByKey(const DiseaseSelectionKey&key)
 		return selectVisibleDisease();
 	}
 	return false;
+}
+
+void hnDiseaseListWidget::showAreaReason(const QModelIndex& index)
+{
+    // 正常面积不弹提示，带状态的单元格显示计量依据。
+    if (index.isValid() && !index.data(Qt::UserRole + 1).toString().isEmpty())
+    {
+        QToolTip::showText(m_view->viewport()->mapToGlobal(m_view->visualRect(index).bottomLeft()),
+            index.data(Qt::ToolTipRole).toString(), m_view->viewport());
+    }
 }
 
 void hnDiseaseListWidget::slot_itemDoubleClicked(const QModelIndex & index)
@@ -781,7 +821,24 @@ void hnDiseaseListWidget::modelAddDisease(QStandardItemModel & model, const hnRo
 
 
 	//计算面积
-	rowStandardItems.append(createNumericItem(QString::number(newDisease.dArea, 'f', 4)));
+    // 原始结果保留数值；仅零面积或无效值附加可核对的诊断。
+    QStandardItem* areaItem = createNumericItem(QString::number(newDisease.dArea, 'f', 4));
+    if (!std::isfinite(newDisease.dArea))
+    {
+        areaItem->setData(QStringLiteral("—"), Qt::EditRole);
+    }
+    auto* project = hnApp::hnDataManager::getDataManager()->getCurrentProject();
+    if (project)
+    {
+        const auto result = hnDiseaseAreaReview().inspect(project, disease);
+        if (!result.label.isEmpty())
+        {
+            areaItem->setData(result.label, Qt::UserRole + 1);
+            areaItem->setToolTip(result.detail);
+            areaItem->setAccessibleDescription(result.detail);
+        }
+    }
+    rowStandardItems.append(areaItem);
 
 	//病害长度 
 	rowStandardItems.append(createNumericItem(QString::number(newDisease.dLength, 'f', 4)));

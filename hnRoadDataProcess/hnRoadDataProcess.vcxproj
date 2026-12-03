@@ -156,6 +156,8 @@
     <ClCompile Include="hnGeometryCalculation.cpp" />
     <ClCompile Include="hnGjConvertSourceService.cpp" />
     <ClCompile Include="hnDBManagerDlg.cpp" />
+    <ClCompile Include="hnResultDbOperations.cpp" />
+    <ClCompile Include="hnDiseaseSeamRepair.cpp" />
     <ClCompile Include="hnResultDataDialog.cpp" />
     <ClCompile Include="hnDiseaseSumAreaCaculate.cpp" />
     <ClCompile Include="hnDxfCaculateDialog.cpp" />
@@ -222,6 +224,8 @@
     <QtMoc Include="hnwidget3dview.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="hnResultDbOperations.h" />
+    <ClInclude Include="hnDiseaseSeamRepair.h" />
     <ClInclude Include="hnOpenProjectSettingsService.h" />
     <QtMoc Include="hnOpenProjectDlg.h" />
     <ClInclude Include="hnMarkPileEditDialog.h" />
