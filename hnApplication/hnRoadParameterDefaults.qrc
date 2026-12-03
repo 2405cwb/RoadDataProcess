@@ -1,0 +1,5 @@
+<RCC>
+  <qresource prefix="/road-parameter-defaults">
+    <file alias="road_parameter_parity_data.json">../tools/road_parameter_parity_data.json</file>
+  </qresource>
+</RCC>

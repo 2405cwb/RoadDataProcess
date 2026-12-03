@@ -143,6 +143,7 @@
     <ClCompile Include="hnAdjustImage.cpp" />
     <ClCompile Include="hnApp.cpp" />
     <ClCompile Include="hnDataManager.cpp" />
+    <ClCompile Include="hnRoadParameterDefaults.cpp" />
     <ClCompile Include="hnDiseaseService.cpp" />
     <ClCompile Include="hnSdkDiseaseGraphicsLayer.cpp" />
     <ClCompile Include="hnFrameMode.cpp" />
@@ -188,6 +189,7 @@
     <ClInclude Include="hnCommand.h" />
     <ClInclude Include="hnCommandDef.h" />
     <ClInclude Include="hnDataManager.h" />
+    <ClInclude Include="hnRoadParameterDefaults.h" />
     <ClInclude Include="hnApplication.h" />
     <ClCompile Include="hnApplication.cpp" />
     <QtMoc Include="hnStreetCameraView.h" />
@@ -200,6 +202,7 @@
     <QtMoc Include="hnView.h" />
   </ItemGroup>
   <ItemGroup>
+    <QtRcc Include="hnRoadParameterDefaults.qrc" />
     <QtUic Include="depthDialog.ui" />
     <QtUic Include="ShowCtrlPointInfoDlg.ui" />
   </ItemGroup>

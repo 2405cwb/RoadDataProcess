@@ -6,6 +6,8 @@
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QMessageBox>
 #include <cstring>
+#include <cmath>
+#include <cstdio>
 #include "logMgr.h"
 #include <windows.h>
 #include <QDateTime>
@@ -28,6 +30,49 @@ namespace
 	{
 		const HMODULE application = ::GetModuleHandleW(L"hnApplication.dll");
 		return application && ::GetProcAddress(application, "hnDiseaseSeamGeometryV2");
+	}
+
+	bool hnHasRoadParameterDefaults()
+	{
+		// 检查实际加载的 DLL，避免只替换 EXE 时继续使用旧病害参数。
+		const HMODULE application = ::GetModuleHandleW(L"hnApplication.dll");
+		if (!application)
+		{
+			return false;
+		}
+		typedef bool (*ParametersReady)();
+		const auto ready = reinterpret_cast<ParametersReady>(::GetProcAddress(application, "hnRoadParameterDefaultsV1"));
+		return ready && ready();
+	}
+
+	int hnCheckDefaultCementLineCrack()
+	{
+		// 从应用目录读取参数，并调用正式计量函数验证长度、宽度及不计入门槛。
+		auto* manager = hnApp::hnDataManager::getDataManager();
+		if (!manager->initRoadStandardInfo())
+		{
+			return 3;
+		}
+		const auto rows = manager->getTableNamesDiseaseInfoMap(HnProjectEnums::CityRoad, 0).value(QStringLiteral("DisXLL"));
+		for (const auto& row : rows)
+		{
+			if (row.nRoadSurfaceType != hnCommon::ROAD_SN_SURFACE || row.nLevel != 0)
+			{
+				continue;
+			}
+			hnCommon::hnRoadDiseaseInfo crack;
+			crack.dLength = 1.92;
+			crack.dWidth = 1.31;
+			manager->calculateImportedDiseaseSize(row, crack);
+			hnCommon::hnRoadDiseaseInfo shortCrack;
+			shortCrack.dLength = 0.78;
+			manager->calculateImportedDiseaseSize(row, shortCrack);
+			std::printf("cement line crack: effectWidth=%.2f, computedWidth=%.2f, area=%.4f, shortArea=%.4f\n",
+				row.fEffectWid, crack.dReaWidth, crack.dArea, shortCrack.dArea);
+			return std::abs(crack.dReaWidth - 0.20) < 1e-6 && std::abs(crack.dArea - 0.4649) < 1e-6 &&
+				shortCrack.dArea == 0.0 ? 0 : 4;
+		}
+		return 5;
 	}
 
 	// Qt 5.8 必须在 QApplication 创建前把进程设为逐显示器 DPI 感知。
@@ -103,9 +148,19 @@ void logOutput(QtMsgType type, const QMessageLogContext &context, const QString 
 int main(int argc, char *argv[])
 {
 	const bool diseaseGeometryFixed = hnHasDiseaseSeamGeometryFix();
+	const bool roadParametersReady = hnHasRoadParameterDefaults();
+	if (argc == 2 && std::strcmp(argv[1], "--check-road-parameter-defaults") == 0)
+	{
+		QCoreApplication app(argc, argv);
+		if (!roadParametersReady)
+		{
+			return 2;
+		}
+		return hnCheckDefaultCementLineCrack();
+	}
 	if (argc == 2 && std::strcmp(argv[1], "--check-disease-repair-build") == 0)
 	{
-		return diseaseGeometryFixed ? 0 : 2;
+		return diseaseGeometryFixed && roadParametersReady ? 0 : 2;
 	}
 	hnEnablePerMonitorDpiAwareness();
 	QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
@@ -119,10 +174,10 @@ int main(int argc, char *argv[])
 
 	try {
     QApplication a(argc, argv);
-	if (!diseaseGeometryFixed)
+	if (!diseaseGeometryFixed || !roadParametersReady)
 	{
 		QMessageBox::critical(nullptr, QStringLiteral("更新不完整"),
-			QStringLiteral("当前加载的 hnApplication.dll 不包含病害计量修复。请关闭软件，并使用同一个更新包同时替换 EXE 和 DLL。"));
+			QStringLiteral("缺少对应的病害计量模块。请使用同一版本的程序和 hnApplication.dll。"));
 		return 2;
 	}
 	#ifdef _DEBUG

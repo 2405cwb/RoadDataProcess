@@ -333,6 +333,12 @@
     <ClInclude Include="hnReportMergeDlg.h" />
   </ItemGroup>
   <ItemGroup><ClCompile Include="hnRoadDiseaseImageExporter.cpp" /><ClInclude Include="hnRoadDiseaseImageExporter.h" /><ClCompile Include="hnStreetDiseaseImageExporter.cpp" /><ClInclude Include="hnStreetDiseaseImageExporter.h" /></ItemGroup>  <Import Project="..\hnImageStitcher\hnImageStitcher.props" />
+  <ItemGroup>
+    <ProjectReference Include="..\hnApplication\hnApplication.vcxproj">
+      <Project>{824BBDB0-A2A5-4C95-B0B6-25EB4CF7988A}</Project>
+      <LinkLibraryDependencies>false</LinkLibraryDependencies>
+    </ProjectReference>
+  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Condition="Exists('$(QtMsBuild)\qt.targets')">
     <Import Project="$(QtMsBuild)\qt.targets" />

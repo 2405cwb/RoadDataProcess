@@ -1,4 +1,5 @@
 #include "hnDataManager.h"
+#include "hnRoadParameterDefaults.h"
 #include "../hnCommon/hnDiseaseAreaRule.h"
 #include "../hnCommon/hnLineCameraDiseaseGeometry.h"
 #include <QCoreApplication>
@@ -361,6 +362,12 @@ namespace hnApp
 			return false;
 		}
 
+		// 先加载正式版内置的默认参数修订，不依赖调试目录中的已修订数据库。
+		hnRoadParameterDefaults defaults;
+		if (!defaults.isReady())
+		{
+			return false;
+		}
 		m_vecRoadStandard.clear();
 
 		// 获取所有db子文件
@@ -417,6 +424,11 @@ namespace hnApp
 			listValue = vecDBName[i].split(".");
 			strDBPath = listValue[0];
 			HnProjectEnums::StandardParmTypeEnum type = HnProjectEnums::roadTypeQStringToEnum(strDBPath);
+			// 三个消费者共享本次加载：新绘病害、导入旧成果补算以及评分报表。
+			if (!defaults.apply(strDBPath, vecRoadDiseaseInfo, vecRoadTypeSetInfo))
+			{
+				return false;
+			}
 
 			// The same standard/level/surface must use identical PCI coefficients in
 			// manual and automatic modes. A mismatch makes selection order-dependent.

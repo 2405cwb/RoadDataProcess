@@ -319,4 +319,15 @@
       <Filter>显示控制点信息对话框</Filter>
     </QtUic>
   </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="hnRoadParameterDefaults.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClInclude Include="hnRoadParameterDefaults.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <QtRcc Include="hnRoadParameterDefaults.qrc">
+      <Filter>Resource Files</Filter>
+    </QtRcc>
+  </ItemGroup>
 </Project>
