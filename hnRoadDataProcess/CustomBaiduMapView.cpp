@@ -65,6 +65,8 @@ void CustomBaiduMapView::shutdownWebEngine()
  
 void CustomBaiduMapView::clearMapData()
 {
+	m_showingTrack = false;
+	m_showingMile = false;
 	m_gpsData.clear();
 	m_mileData.clear();
 	m_pointCnt = 0;
@@ -84,6 +86,8 @@ void CustomBaiduMapView::clearMapData()
 }
 void CustomBaiduMapView::setupWebEngine()
 {
+	m_showingTrack = false;
+	m_showingMile = false;
 	if (!m_webChannel)
 	{
 		m_webChannel = new QWebChannel(this);
@@ -227,7 +231,12 @@ void CustomBaiduMapView::onShowRoadClicked()
 	QPointer<CustomBaiduMapView> view(this);
 	m_webView->page()->runJavaScript(script, [view](const QVariant& result)
 	{
-		if (!view || result.toString() == QStringLiteral("ok")) return;
+		if (!view) return;
+		if (result.toString() == QStringLiteral("ok"))
+		{
+			view->m_showingTrack = true;
+			return;
+		}
 		const QString detail = result.toString();
 		QMessageBox::warning(view.data(), QStringLiteral("无法显示轨迹"),
 			detail == QStringLiteral("map_unavailable")
@@ -272,7 +281,12 @@ void CustomBaiduMapView::onShowMileClicked()
 	QPointer<CustomBaiduMapView> view(this);
 	m_webView->page()->runJavaScript(script, [view](const QVariant& result)
 	{
-		if (view && result.toString() != QStringLiteral("ok"))
+		if (!view) return;
+		if (result.toString() == QStringLiteral("ok"))
+		{
+			view->m_showingMile = true;
+		}
+		else
 		{
 			QMessageBox::warning(view.data(), QStringLiteral("无法显示桩号"),
 				QStringLiteral("地图尚未准备完成，请稍后重试。"));
@@ -282,9 +296,17 @@ void CustomBaiduMapView::onShowMileClicked()
 
 void CustomBaiduMapView::onClearClicked()
 {
+	m_showingTrack = false;
+	m_showingMile = false;
 	m_webView->page()->runJavaScript("ClearAll();");
 }
 
+void CustomBaiduMapView::refreshMatchedTrack()
+{
+	loadGpsData();
+	if (m_showingTrack && m_gpsData.size() >= 2) onShowRoadClicked();
+	if (m_showingMile) onShowMileClicked();
+}
 void CustomBaiduMapView::onAddMarkClicked()
 {
 	if (m_tagEdit->text().isEmpty())
@@ -370,6 +392,7 @@ void  CustomBaiduMapView::loadGpsData()
 	{
 		//获取gps信息
 		QString gpsFilePath = curProject->get2DProject()->getGpsResultFilePath();
+		const double endDmi = curProject->getCurProSetInfo().dEndEnclMile;
 		QFile gpsFile(gpsFilePath);
 		if (!gpsFile.exists())
 		{
@@ -419,12 +442,14 @@ void  CustomBaiduMapView::loadGpsData()
 			const QStringList fields = ts.readLine().trimmed().split(
 				QRegularExpression(QStringLiteral("\\s+")), QString::SkipEmptyParts);
 			if (fields.size() < 6) continue;
-			bool longitudeOk = false, latitudeOk = false, mileOk = false;
+			bool longitudeOk = false, latitudeOk = false, mileOk = false, dmiOk = false;
 			const double longitude = fields.at(1).toDouble(&longitudeOk);
 			const double latitude = fields.at(2).toDouble(&latitudeOk);
+			const double dmi = fields.at(4).toDouble(&dmiOk);
 			const double mile = fields.at(5).toDouble(&mileOk);
 			const QTime time = QTime::fromString(fields.at(0), QStringLiteral("HHmmsszzz"));
-			if (!longitudeOk || !latitudeOk || !mileOk || !time.isValid() ||
+			if (!longitudeOk || !latitudeOk || !mileOk || !dmiOk || !time.isValid() ||
+				!qIsFinite(dmi) || dmi < 0.0 || (endDmi > 0.0 && dmi > endDmi + 0.001) ||
 				!qIsFinite(longitude) || !qIsFinite(latitude) || !qIsFinite(mile) ||
 				qAbs(longitude) > 180.0 || qAbs(latitude) > 90.0 ||
 				(longitude == 0.0 && latitude == 0.0)) continue;

@@ -1,5 +1,6 @@
 ﻿#include "hnViewModeHint.h"
 #include <QSaveFile>
+#include <QTemporaryDir>
 #include "../TunnelViewerSDK/include/ViewPerformanceRecorder.h"
 #include <exception>
 #include <QTimer>
@@ -74,6 +75,7 @@
 #include "../hnDxfIO/hnOutputXR.h" 
 #include "../hnQtCommon/GPSInfo.h"
 #include "../hnQtCommon/TempGpsStrs.h"
+#include "../hnCommon/hnDecimalTriggerParser.h"
 #include "../hnQtCommon/SynTrigInfo.h" 
 #include "../hnQtCommon/DataIdx.h"
 #include "../hnQtCommon/MapGPSMile.h"
@@ -5746,7 +5748,10 @@ void hnRoadDataProcess::slot_gpsMatching()
 		{
 			m_xrSetting->equipType = equipment;
 			m_xrSetting->writeData();
-			return MappingGPS2Mile(project, project->get2DProPath(), context);
+			const hnGpsMatchResult result = MappingGPS2Mile(project, project->get2DProPath(), context);
+			if (result.success && m_mapWidget && project == hnDataManager::getDataManager()->getCurrentProject())
+				m_mapWidget->refreshMatchedTrack();
+			return result;
 		}, this);
 	dialog.exec();
 }
@@ -5754,7 +5759,26 @@ void hnRoadDataProcess::slot_gpsMatching()
 hnGpsMatchResult hnRoadDataProcess::MappingGPS2Mile(hnPro::hnProject* project, QString baseProjectPath, hnGpsMatchContext* context)
 {
 	hnGpsMatchResult result;
+	result.projectRoot = baseProjectPath;
 	hnGpsMatchBackup backup;
+    hnGpsEmergencyRecoveryTool emergencyTool;
+    // 只有明确批准的候选可以进入第二阶段；输入或原成果变化时不再使用旧授权。
+    if (context->emergencyApproved)
+    {
+        if (!context->approvedPlan) { result.error = QStringLiteral("缺少已确认的应急候选。"); return result; }
+        for (auto it = context->approvedPlan->sourceHashes.constBegin(); it != context->approvedPlan->sourceHashes.constEnd(); ++it)
+        {
+            QByteArray hash;
+            if (!emergencyTool.hashFile(it.key(), hash) || hash != it.value())
+            { result.error = QStringLiteral("输入数据已变化，请重新检测并确认。"); return result; }
+        }
+        for (auto it = context->approvedPlan->outputExisted.constBegin(); it != context->approvedPlan->outputExisted.constEnd(); ++it)
+        {
+            QByteArray hash;
+            if (QFile::exists(it.key()) != it.value() || (it.value() && (!emergencyTool.hashFile(it.key(), hash) || hash != context->approvedPlan->outputHashes.value(it.key()))))
+            { result.error = QStringLiteral("原匹配结果已变化，请重新检测并确认。"); return result; }
+        }
+    }
 	if (!context->report(0, QStringLiteral("备份已有 GPS 匹配结果")))
 	{
 		result.cancelled = true;
@@ -5762,47 +5786,200 @@ hnGpsMatchResult hnRoadDataProcess::MappingGPS2Mile(hnPro::hnProject* project, Q
 	}
 	if (!backup.prepare(baseProjectPath, result.error)) return result;
 	result.backupPath = backup.path();
+	QTemporaryDir staging;
+	if (!staging.isValid())
+	{
+		result.error = QStringLiteral("无法创建 GPS 匹配临时目录。");
+		return result;
+	}
+	context->outputRoot = staging.path();
+	bool publishing = false;
 	try
 	{
 		do
 		{
-			bool triggerMatched = false;
+			bool matched = false;
+			QString lengthNote;
 			const QStringList modules = QStringList() << QStringLiteral("Road") << QStringLiteral("Street");
-			for (const QString& module : modules)
-			{
-				const QString path = QDir(baseProjectPath).filePath(module + QStringLiteral("Img/SYN/trigger.txt"));
-				const QString name = module == QStringLiteral("Road") ? QStringLiteral("路面相机") : QStringLiteral("景观相机");
-				if (!context->report(5, QStringLiteral("检查 %1 trigger：%2").arg(name, path))) break;
-				context->error.clear();
-				triggerMatched = GetRoadGPSTime2Dmi(project, module, context);
-				result.details << QStringLiteral("%1 trigger：%2\n%3").arg(name, path, triggerMatched ? QStringLiteral("采用")
-					: context->error.isEmpty() ? QStringLiteral("未采用：读取、格式或时间校验未通过") : context->error);
-				if (triggerMatched) { result.triggerModule = name; result.triggerPath = path; break; }
-			}
-			if (!triggerMatched) { result.error = QStringLiteral("没有可用的 trigger 同步数据，未完成时间与里程匹配。"); break; }
 			const QStringList paths = QStringList() << QStringLiteral("GPSModel/gps.txt") << QStringLiteral("gps.dat")
-				<< QStringLiteral("RoadImg/SYN/gps.txt") << QStringLiteral("StreetImg/SYN/gps.txt")
+				<< QStringLiteral("RoadImg/SYN/gps.txt") << QStringLiteral("RoadImg/SYN_ERROR/gps.txt")
+				<< QStringLiteral("StreetImg/SYN/gps.txt") << QStringLiteral("StreetImg/SYN_ERROR/gps.txt")
 				<< QStringLiteral("IRIMTD/SYN0/gps.txt") << QStringLiteral("IRIMTD/SYN1/gps.txt")
 				<< QStringLiteral("camera0/gps.txt") << QStringLiteral("camera1/gps.txt");
 			const QStringList names = QStringList() << QStringLiteral("高精度定位模块") << QStringLiteral("工程 GPS")
-				<< QStringLiteral("路面相机") << QStringLiteral("景观相机") << QStringLiteral("平整度 / 构造深度 SYN0")
+				<< QStringLiteral("路面相机") << QStringLiteral("路面相机") << QStringLiteral("景观相机") << QStringLiteral("景观相机")
+				<< QStringLiteral("平整度 / 构造深度 SYN0")
 				<< QStringLiteral("平整度 / 构造深度 SYN1") << QStringLiteral("Camera0") << QStringLiteral("Camera1");
-			bool gpsMatched = false;
-			for (int i = 0; i < paths.size(); ++i)
+			const QDir projectDir(baseProjectPath);
+			const QDir stageDir(staging.path());
+			const QStringList syncFolders = QStringList() << QStringLiteral("SYN") << QStringLiteral("SYN_ERROR");
+			QString approvedTrigger;
+			if (context->emergencyApproved)
 			{
-				const QString path = QDir(baseProjectPath).filePath(paths.at(i));
-				if (!QFile::exists(path)) { result.details << QStringLiteral("GPS 未采用（文件缺失）：%1").arg(path); continue; }
-				if (!context->report(25, QStringLiteral("读取 %1 GPS：%2").arg(names.at(i), path))) break;
-				context->error.clear();
-				gpsMatched = GetGPSMileMapping(project, path, context);
-				result.details << QStringLiteral("GPS %1：%2\n%3").arg(names.at(i), path, gpsMatched ? QStringLiteral("采用")
-					: context->error.isEmpty() ? QStringLiteral("未采用：时间匹配或结果写入未通过") : context->error);
-				if (gpsMatched) { result.gpsModule = names.at(i); result.gpsPath = path; break; }
+				for (const QString& path : context->approvedPlan->sourceHashes.keys())
+					if (QFileInfo(path).fileName() == QStringLiteral("trigger.txt")) approvedTrigger = path;
 			}
-			if (!gpsMatched) { result.error = QStringLiteral("未找到可完成匹配的 GPS 数据，详见各候选文件处理记录。"); break; }
-			if (!context->report(90, QStringLiteral("检查生成结果、统计桩号范围与 GPS 缺测"))) break;
-			if (!result.inspectOutputs(baseProjectPath)) { result.error = QStringLiteral("生成结果为空、格式异常或无法读取。"); break; }
-			if (QFile::exists(QDir(baseProjectPath).filePath(QStringLiteral("GPSModel/gps.txt"))))
+			for (const QString& module : modules)
+			{
+				const QString moduleName = module == QStringLiteral("Road") ? QStringLiteral("路面相机") : QStringLiteral("景观相机");
+				for (const QString& folder : syncFolders)
+				{
+					const QString trigger = projectDir.filePath(module + QStringLiteral("Img/") + folder + QStringLiteral("/trigger.txt"));
+					if (context->emergencyApproved && trigger != approvedTrigger) continue;
+					if (!QFile::exists(trigger)) continue;
+					if (!context->report(5, QStringLiteral("检查 %1 同步记录").arg(moduleName))) break;
+					hnGpsMatchRound round;
+					round.source = moduleName;
+					round.triggerPath = trigger;
+					result.rounds.append(round);
+					hnGpsMatchRound& currentRound = result.rounds.last();
+					context->triggerPath = trigger;
+					context->error.clear();
+					context->warnings.clear();
+					if (!GetRoadGPSTime2Dmi(project, module, context))
+					{
+						currentRound.syncError = context->error.isEmpty() ?
+							QStringLiteral("有效同步记录不足或格式异常。") : context->error;
+						continue;
+					}
+					for (int i = 0; i < paths.size(); ++i)
+					{
+						const QString gps = projectDir.filePath(paths.at(i));
+						if (!QFile::exists(gps) ||
+							(context->emergencyApproved && !context->approvedPlan->sourceHashes.contains(gps))) continue;
+						if (!context->report(25, QStringLiteral("匹配 %1 GPS").arg(names.at(i)))) break;
+						hnGpsMatchAttempt attempt;
+						attempt.gpsPath = gps;
+						currentRound.attempts.append(attempt);
+						hnGpsMatchAttempt& currentAttempt = currentRound.attempts.last();
+						context->error.clear();
+						context->emergencyPlan.clear();
+						context->emergencyUsed = false;
+						if (GetGPSMileMapping(project, gps, context))
+						{
+							double raw = context->synchronizedGpsLength;
+							double mapped = 0.0;
+							hnGpsMatchResult candidate;
+							candidate.warnings = context->warnings;
+							if (candidate.inspectOutputs(staging.path()) &&
+								(!context->emergencyUsed || emergencyTool.lengthFile(stageDir.filePath(QStringLiteral("GPSInfo.txt")), raw)) &&
+								emergencyTool.lengthFile(stageDir.filePath(QStringLiteral("GPS2Mile.txt")), mapped) &&
+								raw > 0 && mapped >= raw * 0.9 && mapped <= raw * 1.1)
+							{
+								result.triggerModule = moduleName;
+								result.triggerPath = trigger;
+								result.gpsModule = names.at(i);
+								result.gpsPath = gps;
+								result.validGpsRows = candidate.validGpsRows;
+								result.matchedRows = candidate.matchedRows;
+								result.firstPile = candidate.firstPile;
+								result.lastPile = candidate.lastPile;
+								result.warnings = candidate.warnings;
+								if (!context->emergencyUsed)
+								{
+									result.lengthCheck = QStringLiteral("同步范围内原始轨迹 %1 米，匹配轨迹 %2 米，差异 %3%。")
+										.arg(raw, 0, 'f', 2).arg(mapped, 0, 'f', 2).arg((mapped - raw) / raw * 100.0, 0, 'f', 2);
+									if (context->outsideGpsRows > 0)
+									{
+										result.lengthScope = QStringLiteral("长度校验已排除同步范围外的 %1 条 GPS 定位记录。")
+											.arg(context->outsideGpsRows);
+									}
+									lengthNote = result.lengthCheck + result.lengthScope;
+								}
+								result.emergencyPlan.clear();
+								matched = true;
+								break;
+							}
+							context->error = QStringLiteral("轨迹长度或结果格式校验未通过。参考轨迹 %1 米，匹配轨迹 %2 米。")
+								.arg(raw, 0, 'f', 2).arg(mapped, 0, 'f', 2);
+						}
+						currentAttempt.note = context->error.isEmpty() ?
+							QStringLiteral("无法完成时间与里程匹配。") : context->error;
+						currentAttempt.hasEmergencyCandidate = !context->emergencyPlan.isNull();
+						if (context->emergencyApproved)
+						{
+							result.error = QStringLiteral("应急恢复未完成：%1").arg(currentAttempt.note);
+							break;
+						}
+						if (context->emergencyPlan && !result.emergencyPlan)
+						{
+							QByteArray hash;
+							if (emergencyTool.hashFile(trigger, hash))
+							{
+								result.emergencyPlan = context->emergencyPlan;
+								result.emergencyPlan->sourceHashes.insert(trigger, hash);
+								result.triggerModule = moduleName;
+								result.triggerPath = trigger;
+								result.gpsModule = names.at(i);
+								result.gpsPath = gps;
+							}
+						}
+					}
+					if (matched || (context->cancelled && context->cancelled())) break;
+				}
+				if (matched || (context->cancelled && context->cancelled())) break;
+			}
+			if (!matched)
+            {
+                if (result.emergencyPlan)
+                    result.error = QStringLiteral("常规匹配未通过。");
+                else if (result.error.isEmpty())
+                    result.error = result.rounds.isEmpty() ? QStringLiteral("缺少可用的同步记录。") :
+                        QStringLiteral("没有可用的同步与 GPS 组合。");
+                break;
+            }
+			if (!context->report(90, QStringLiteral("保存 GPS 桩号匹配结果"))) break;
+			const QStringList outputNames = QStringList() << QStringLiteral("GPSTime2Dmi.txt")
+				<< QStringLiteral("GPSInfo.txt") << QStringLiteral("GPS2Mile.txt");
+			publishing = true;
+			for (const QString& name : outputNames)
+			{
+				QFile input(stageDir.filePath(name));
+				QSaveFile output(projectDir.filePath(name));
+				if (!input.open(QIODevice::ReadOnly) || !output.open(QIODevice::WriteOnly))
+				{
+					result.error = QStringLiteral("无法保存匹配成果：%1").arg(name);
+					break;
+				}
+				const QByteArray bytes = input.readAll();
+				if (input.error() != QFile::NoError || output.write(bytes) != bytes.size() || !output.commit())
+				{
+					result.error = QStringLiteral("匹配成果写入失败：%1").arg(name);
+					break;
+				}
+				result.outputs << output.fileName();
+			}
+			if (!result.error.isEmpty()) break;
+            if (context->emergencyUsed)
+            {
+                double raw = 0, mapped = 0;
+                if (!emergencyTool.lengthFile(QDir(baseProjectPath).filePath(QStringLiteral("GPSInfo.txt")), raw)
+                    || !emergencyTool.lengthFile(QDir(baseProjectPath).filePath(QStringLiteral("GPS2Mile.txt")), mapped)
+                    || raw <= 0 || mapped < raw * 0.9 || mapped > raw * 1.1)
+                { result.error = QStringLiteral("应急恢复后的轨迹长度未通过检查。"); break; }
+                QString high = QDir(baseProjectPath).filePath(QStringLiteral("HighGps2Mile.txt"));
+                if (QFile::exists(high) && !QFile::remove(high)) { result.error = QStringLiteral("无法移除旧高精度结果，应急恢复取消。"); break; }
+                QString note = QStringLiteral("应急估算恢复（用户已确认）。时间偏移 %1 秒，拟合 RMS %2 米、最大误差 %3 米（不是定位精度）。原始轨迹 %4 米，恢复后 %5 米。请核对图像与轨迹，并联系售后检查设备授时模块。原结果备份：%6")
+                    .arg(context->approvedPlan->offsetSeconds, 0, 'f', 3).arg(context->approvedPlan->rmsMeters, 0, 'f', 2)
+                    .arg(context->approvedPlan->maxMeters, 0, 'f', 2).arg(raw, 0, 'f', 2).arg(mapped, 0, 'f', 2).arg(result.backupPath);
+                QSaveFile audit(QDir(baseProjectPath).filePath(QStringLiteral("GenerateGPSMessage.txt")));
+                if (!audit.open(QIODevice::WriteOnly | QIODevice::Text)) { result.error = QStringLiteral("无法保存应急恢复说明。"); break; }
+                QByteArray bytes = note.toUtf8();
+                if (audit.write(bytes) != bytes.size() || !audit.commit()) { result.error = QStringLiteral("应急恢复说明保存失败。"); break; }
+                result.warnings << note; result.emergencyUsed = true;
+            }
+			else
+			{
+				QSaveFile audit(projectDir.filePath(QStringLiteral("GenerateGPSMessage.txt")));
+				const QByteArray bytes = lengthNote.toUtf8();
+				if (!audit.open(QIODevice::WriteOnly | QIODevice::Text) || audit.write(bytes) != bytes.size() || !audit.commit())
+				{
+					result.error = QStringLiteral("无法保存 GPS 匹配说明。");
+					break;
+				}
+				result.outputs << audit.fileName();
+			}
+			if (!context->emergencyUsed && QFile::exists(QDir(baseProjectPath).filePath(QStringLiteral("GPSModel/gps.txt"))))
 			{
 				if (!context->report(95, QStringLiteral("生成高精度影像定位结果"))) break;
 				HighAccuracyPositioning position(project);
@@ -5823,15 +6000,29 @@ hnGpsMatchResult hnRoadDataProcess::MappingGPS2Mile(hnPro::hnProject* project, Q
 	{
 		result.error = QStringLiteral("GPS 匹配发生未知异常。");
 	}
+	context->triggerPath.clear();
+	context->outputRoot.clear();
 	if (!result.success)
 	{
 		result.cancelled = context->cancelled && context->cancelled();
 		QString restoreError;
-		if (!backup.restore(restoreError)) result.error += QStringLiteral("\n") + restoreError;
-		else result.details << QStringLiteral("本次未完成，已恢复本工程原有匹配结果。");
+		if (publishing && !backup.restore(restoreError)) { result.error += QStringLiteral("\n") + restoreError; result.emergencyPlan.clear(); }
 		result.outputs.clear();
 		if (result.cancelled && restoreError.isEmpty()) result.error = QStringLiteral("用户取消，本工程原有结果已恢复。");
 	}
+    // 第一次匹配已恢复原成果后，才固定确认阶段要校验的文件状态。
+    if (result.emergencyPlan)
+    {
+        const QStringList files = QStringList() << QStringLiteral("GPSTime2Dmi.txt") << QStringLiteral("GPSInfo.txt")
+            << QStringLiteral("GPS2Mile.txt") << QStringLiteral("HighGps2Mile.txt") << QStringLiteral("GenerateGPSMessage.txt");
+        for (const QString& name : files)
+        {
+            QString path = QDir(baseProjectPath).filePath(name); bool exists = QFile::exists(path); QByteArray hash;
+            result.emergencyPlan->outputExisted.insert(path, exists);
+            if (exists && !emergencyTool.hashFile(path, hash)) { result.emergencyPlan.clear(); result.error = QStringLiteral("原成果状态无法读取，不能应急恢复。"); break; }
+            result.emergencyPlan->outputHashes.insert(path, hash);
+        }
+    }
 	return result;
 }
 
@@ -5850,7 +6041,10 @@ bool hnRoadDataProcess::GetRoadGPSTime2Dmi(hnPro::hnProject* project, QString Im
 		needSub1s = false;
 	}
 
-	QString fpath = QString("%1/%2Img/SYN/trigger.txt").arg(project->get2DProPath()).arg(ImgSource);
+	hnGpsEmergencyRecoveryTool emergencyTool;
+	QString fpath = context && !context->triggerPath.isEmpty() ? context->triggerPath :
+		QDir(emergencyTool.syncFolder(project->get2DProPath(), ImgSource)).filePath(QStringLiteral("trigger.txt"));
+	const QDir output(context && !context->outputRoot.isEmpty() ? context->outputRoot : project->get2DProPath());
 	if (!QFile::exists(fpath)) { if (context) context->error = QStringLiteral("同步文件不存在"); return false; }
 
 	QFile file(fpath);
@@ -5866,67 +6060,43 @@ bool hnRoadDataProcess::GetRoadGPSTime2Dmi(hnPro::hnProject* project, QString Im
 	file.close();
 	if (syntrigstrs.isEmpty()) { if (context) context->error = QStringLiteral("同步文件为空"); return false; }
 
-	// 线阵路面同步文件使用十进制帧号、日期、时分秒、毫秒、DMI(mm)。
-	// 保留实际触发里程，禁止按面阵的两米帧距压缩；失败时保留旧映射文件。
-	if (project->isLineCameraProject() && ImgSource == QStringLiteral("Road"))
+	// 按文件内容识别十进制 UTC 触发格式，不依赖工程类型标记。
+	hnDecimalTriggerParser decimalParser;
+	QVector<hnDecimalTriggerRecord> decimalRecords;
+	bool decimalRecognized = false;
+	QString decimalError;
+	if (!decimalParser.parse(QStringList(syntrigstrs), decimalRecords, decimalRecognized, decimalError))
 	{
-		QList<SynTrigInfo> triggers;
-		int rowNumber = 0;
-		for (const QString& line : syntrigstrs)
-		{
-			if (context && ++rowNumber % 500 == 0 && !context->report(15, QStringLiteral("解析线阵路面实际触发里程"))) return false;
-			const QStringList fields = line.trimmed().split(',');
-			bool frameOk = false;
-			if (fields.size() != 7) continue;
-			fields.at(0).mid(1).toULongLong(&frameOk, 10);
-			if (!frameOk || !fields.at(0).startsWith(QChar('%'))) continue;
-			bool dmiOk = false;
-			const double dmi = fields.at(5).toDouble(&dmiOk) / 1000.0;
-			const QString time = fields.at(2) + fields.at(3).rightJustified(3, QChar('0'));
-			if (!dmiOk || !qIsFinite(dmi) || dmi < 0.0 ||
-				!QDateTime::fromString(fields.at(1) + time, QStringLiteral("yyyyMMddHHmmsszzz")).isValid())
-				return false;
-			if (!triggers.isEmpty() && dmi <= triggers.last()._trigdmi)
-			{
-				if (dmi == triggers.last()._trigdmi) continue;
-				return false;
-			}
-			triggers.append(SynTrigInfo(fields.at(0).mid(1), fields.at(1), time, QString::number(dmi, 'f', 3)));
-		}
-		if (triggers.size() >= 3)
-		{
-			if (context && !context->report(20, QStringLiteral("生成 GPS 时间与里程映射"))) return false;
-			QSaveFile output(project->get2DProPath() + QStringLiteral("/GPSTime2Dmi.txt"));
-			if (!output.open(QIODevice::WriteOnly | QIODevice::Text)) return false;
-			QTextStream stream(&output);
-			const double start = 0.0;
-			const double end = project->getCurProSetInfo().dEndEnclMile;
-			if (start < triggers.first()._trigdmi)
-				stream << SynTrigInfo(triggers.at(0), triggers.at(1), start).toString() << "\n";
-			for (const SynTrigInfo& trigger : triggers)
-				stream << trigger.toString() << "\n";
-			if (end > triggers.last()._trigdmi)
-				stream << SynTrigInfo(triggers.at(triggers.size() - 2), triggers.last(), end).toString() << "\n";
-			stream.flush();
-			return stream.status() == QTextStream::Ok && output.commit();
-		}
+		if (context) context->error = decimalError;
+		return false;
+	}
+	if (decimalRecognized)
+	{
+		if (context && !context->report(20, QStringLiteral("生成 GPS 时间里程映射"))) return false;
+		const bool written = decimalParser.writeMapping(
+			output.filePath(QStringLiteral("GPSTime2Dmi.txt")), decimalRecords,
+			project->getCurProSetInfo().dEndEnclMile, decimalError);
+		if (!written && context) context->error = decimalError;
+		return written;
 	}
 
 	QList<QString> tempStrs;
-	QSet<QString> filterSet = { "G", "g", "?" };
-
 	QList<QString> filteredList;
+	bool onlyCda = true;
+	bool onlyXrc = true;
 	for (const QString& item : syntrigstrs)
 	{
-		if (!(filterSet.contains(item)
-			&& (item.startsWith("%CDA")
-				|| item.startsWith("%BDA")
-				|| item.startsWith("%XRC"))))
+		const bool cda = item.startsWith(QStringLiteral("%CDA,"));
+		if ((cda || item.startsWith(QStringLiteral("%BDA,")) || item.startsWith(QStringLiteral("%XRC,"))) &&
+			item.count(',') >= 3)
 		{
+			onlyCda = onlyCda && cda;
+			onlyXrc = onlyXrc && item.startsWith(QStringLiteral("%XRC,"));
 			filteredList.push_back(item);
 		}
 	}
 	syntrigstrs = filteredList;
+	if (syntrigstrs.isEmpty()) return false;
 
 	QString number, preNumber;
 	qint64 timeLong = 0, preTime = 0;
@@ -5968,7 +6138,7 @@ bool hnRoadDataProcess::GetRoadGPSTime2Dmi(hnPro::hnProject* project, QString Im
 	errorRow = 0;
 	syntrigstrs = tempStrs1;
 	if (syntrigstrs.size() < 1) return false;
-	QString gPath = QString("%1/%2Img/SYN/gps.txt").arg(project->get2DProPath()).arg(ImgSource);
+	QString gPath = QDir(QFileInfo(fpath).absolutePath()).filePath(QStringLiteral("gps.txt"));
 
 #pragma region 20250709 修复同步版60未进位导致的bug
 	int addTime = 0;
@@ -5976,7 +6146,7 @@ bool hnRoadDataProcess::GetRoadGPSTime2Dmi(hnPro::hnProject* project, QString Im
 	if (tempGpsFile.exists())
 	{
 		QStringList gStrs = MyCommonMethods::ReadAllLines(gPath);
-		if (gStrs.size() > 0)
+		if (gStrs.size() >= 2)
 		{
 			QString ansLines = gStrs[gStrs.size() - 2];
 			if (ansLines.contains("%ANS"))
@@ -6130,8 +6300,8 @@ bool hnRoadDataProcess::GetRoadGPSTime2Dmi(hnPro::hnProject* project, QString Im
 		else if (linestr.startsWith("%XRC")) {
 			if (linestr.length() < 33) continue;
 			strs = linestr.split(',');
-			if (strs.size() < 3) continue;
-			if (strs[2].length() == 9) {
+			if (strs.size() < 4) continue;
+			if (strs[2].length() == 9 && QTime::fromString(strs[2], QStringLiteral("HHmmsszzz")).isValid()) {
 				curtime = strs[2];
 				curIndex = strs[1];
 				QString nowStr = curtime;
@@ -6201,7 +6371,8 @@ bool hnRoadDataProcess::GetRoadGPSTime2Dmi(hnPro::hnProject* project, QString Im
 			else {
 				continue;
 			}
-			dmival0 = std::round(dmival0 - startdmi0);  //帧号取证 防止1999的情况
+			dmival0 = dmival0 - startdmi0;
+			dmival0 = onlyXrc ? std::trunc(dmival0) : std::round(dmival0);
 			try {
 				if (syntriglist.size() > 0) {
 					// if (qAbs(syntriglist.last()._trigdmi.toDouble() - dmival0) > 2000) {
@@ -6227,19 +6398,105 @@ bool hnRoadDataProcess::GetRoadGPSTime2Dmi(hnPro::hnProject* project, QString Im
 		}
 	}
 	triglen = syntriglist.size();
+	if (triglen < 3) return false;
+
+	// 累计编码器覆盖工程时，保留实际里程，帧号归零和触发稀疏都不会缩短里程。
+	const double endDmi = project->getCurProSetInfo().dEndEnclMile;
+	QList<SynTrigInfo> anchors;
+	bool useCumulativeDmi = onlyCda && endDmi > 0 && syntriglist.first()._trigdmi >= 0 &&
+		syntriglist.first()._trigdmi <= 2 && syntriglist.last()._trigdmi >= endDmi &&
+		syntriglist.last()._trigdmi - endDmi <= qMax(20.0, endDmi * 0.001);
+	if (useCumulativeDmi)
+	{
+		anchors.append(syntriglist.first());
+		const QString format = QStringLiteral("yyyyMMddHHmmsszzz");
+		QDateTime previousUtc = QDateTime::fromString(anchors.last()._trigdate + anchors.last()._trigtime, format);
+		useCumulativeDmi = previousUtc.isValid();
+		bool skippedPrevious = false;
+		for (int i = 1; useCumulativeDmi && i < triglen; ++i)
+		{
+			const SynTrigInfo& current = syntriglist.at(i);
+			const QDateTime utc = QDateTime::fromString(current._trigdate + current._trigtime, format);
+			if (!utc.isValid() || current._trigdmi <= anchors.last()._trigdmi)
+			{
+				useCumulativeDmi = false;
+				break;
+			}
+			if (utc <= previousUtc)
+			{
+				// 只补前后记录都有效的孤立毫秒回退。
+				if (skippedPrevious || i + 1 >= triglen)
+				{
+					useCumulativeDmi = false;
+					break;
+				}
+				const SynTrigInfo& next = syntriglist.at(i + 1);
+				const QDateTime nextUtc = QDateTime::fromString(next._trigdate + next._trigtime, format);
+				useCumulativeDmi = nextUtc.isValid() && next._trigdmi > current._trigdmi &&
+					next._trigdmi - anchors.last()._trigdmi <= 10 && previousUtc.msecsTo(utc) >= -1000 &&
+					nextUtc > previousUtc && previousUtc.msecsTo(nextUtc) <= 2000;
+				skippedPrevious = true;
+				continue;
+			}
+			anchors.append(current);
+			previousUtc = utc;
+			skippedPrevious = false;
+		}
+	}
 
 	try {
 		SynTrigInfo tempTrigInfo;
 		QList<QString> gpstrigstrs;
-		for (int i = 0; i < syntriglist[0]._trigdmi; i += 2) {
+		if (useCumulativeDmi)
+		{
+			int right = 1;
+			for (double dmi = 0; ; dmi = qMin(dmi + 2, endDmi))
+			{
+				while (anchors.at(right)._trigdmi < dmi) ++right;
+				gpstrigstrs.append(SynTrigInfo(anchors.at(right - 1), anchors.at(right), dmi).toString());
+				if (dmi == endDmi) break;
+			}
+			if (context && anchors.size() != triglen)
+				context->warnings << QStringLiteral("已用相邻记录补齐 %1 条触发时间异常的同步点。").arg(triglen - anchors.size());
+		}
+		if (onlyXrc)
+		{
+			// XRC 按二维规则保留正常丢帧的累计里程，只压缩停采段。
+			double skippedDistance = 0.0;
+			for (int i = 1; i < triglen; ++i)
+			{
+				SynTrigInfo& current = syntriglist[i];
+				current._trigdmi -= skippedDistance;
+				const double excess = current._trigdmi - syntriglist.at(i - 1)._trigdmi - 2.0;
+				if (excess >= 50.0)
+				{
+					skippedDistance += excess;
+					current._trigdmi -= excess;
+				}
+			}
+			for (int i = 0; i < syntriglist.first()._trigdmi; i += 2)
+				gpstrigstrs.append(SynTrigInfo(syntriglist.at(0), syntriglist.at(1), i).toString());
+			for (int i = 1; i < triglen; ++i)
+			{
+				const SynTrigInfo& left = syntriglist.at(i - 1);
+				const SynTrigInfo& right = syntriglist.at(i);
+				gpstrigstrs.append(left.toString());
+				for (double dmi = left._trigdmi + 2; dmi < right._trigdmi; dmi += 2)
+					gpstrigstrs.append(SynTrigInfo(left, right, dmi).toString());
+			}
+			gpstrigstrs.append(syntriglist.last().toString());
+			for (double dmi = syntriglist.last()._trigdmi + 2; dmi <= endDmi; dmi += 2)
+				gpstrigstrs.append(SynTrigInfo(syntriglist.at(triglen - 2), syntriglist.last(), dmi).toString());
+		}
+		for (int i = 0; !onlyXrc && !useCumulativeDmi && i < syntriglist[0]._trigdmi; i += 2) {
 			tempTrigInfo = SynTrigInfo(syntriglist[0], syntriglist[1], i);
 			gpstrigstrs.append(tempTrigInfo.toString());
 		}
-		if (project->isLineCameraProject())
+		if (!onlyXrc && !useCumulativeDmi && project->isLineCameraProject())
 		{
 			for (const SynTrigInfo& trigger : syntriglist) gpstrigstrs.append(trigger.toString());
 		}
-		else
+		else if (!onlyXrc && !useCumulativeDmi)
 		{
 			double otherDmi = 0;
 			int times = 0;
@@ -6304,36 +6561,29 @@ bool hnRoadDataProcess::GetRoadGPSTime2Dmi(hnPro::hnProject* project, QString Im
 			gFile.close();
 
 			GPSInfo tgpsinfoFirst;
+			bool hasLocalFix = false;
 			for (const QString& line : gStrs)
 			{
 				GPSInfo tgpsinfo(line);
 				if (tgpsinfo._IsOK)
 				{
 					tgpsinfoFirst = tgpsinfo;
+					hasLocalFix = true;
 					break;
 				}
 			}
-			if (!tgpsinfoFirst._IsOK) {
-				return false;
-			}
-			if (gpstrigstrs.size() > 0) {
-				QDateTime dt;
-				QString time = gpstrigstrs[0].split(' ').first();
-				dt = dt.addSecs(time.mid(0, 2).toInt() * 3600 + time.mid(2, 2).toInt() * 60 + time.mid(4, 2).toInt());
-				dt = dt.addMSecs(time.mid(6, 3).toInt());
-				qint64 diff = dt.toMSecsSinceEpoch() - tgpsinfoFirst._utctime.toMSecsSinceEpoch();
-
-				if (diff > 600000) { // 10 minutes in milliseconds
+			if (gpstrigstrs.isEmpty() || (!hasLocalFix && (!onlyXrc || gStrs.isEmpty()))) return false;
+			// 同目录 GPS 没有定位时仍保留 XRC 同步，后续按最终选用的 GPS 校验。
+			if (hasLocalFix && onlyXrc)
+			{
+				const QTime firstTrigger = QTime::fromString(gpstrigstrs.first().section(' ', 0, 0), QStringLiteral("HHmmsszzz"));
+				if (!firstTrigger.isValid() || tgpsinfoFirst._utctime.time().msecsTo(firstTrigger) > 600000)
 					return false;
-				}
-			}
-			else {
-				return false;
 			}
 		}
 
 		if (context && !context->report(20, QStringLiteral("生成 GPS 时间与里程映射"))) return false;
-		QSaveFile outFile(QString("%1/GPSTime2Dmi.txt").arg(project->get2DProPath()));
+		QSaveFile outFile(output.filePath(QStringLiteral("GPSTime2Dmi.txt")));
 		if (!outFile.open(QIODevice::WriteOnly | QIODevice::Text)) return false;
 
 		QTextStream out(&outFile);
@@ -6353,6 +6603,12 @@ bool hnRoadDataProcess::GetRoadGPSTime2Dmi(hnPro::hnProject* project, QString Im
 
 bool hnRoadDataProcess::GetGPSMileMapping(hnPro::hnProject* project, QString gps_fname, hnGpsMatchContext* context)
 {
+	if (context)
+	{
+		context->synchronizedGpsLength = 0.0;
+		context->outsideGpsRows = 0;
+	}
+	const QDir output(context && !context->outputRoot.isEmpty() ? context->outputRoot : project->get2DProPath());
 	int i = 0, j = 0;
 	int hour = 0;
 	int minute = 0;
@@ -6373,6 +6629,7 @@ bool hnRoadDataProcess::GetGPSMileMapping(hnPro::hnProject* project, QString gps
 
 		QString line = gpsIn.readLine();
 		GPSInfo tgpsinfo(line);
+        if (tgpsinfo._IsOK && tgpsinfo._utctime.time().isValid()) tgpsinfo._utctime = QDateTime(QDate(2000, 1, 1), tgpsinfo._utctime.time(), Qt::UTC);
 		if (tgpsinfo._IsOK)
 		{
 			if (tgpsinfo._elevation != 0)
@@ -6414,7 +6671,7 @@ bool hnRoadDataProcess::GetGPSMileMapping(hnPro::hnProject* project, QString gps
 	}
 	else {
 		if (context && !context->report(40, QStringLiteral("保存原始有效 GPS 定位记录"))) return false;
-		QSaveFile gpsInfoFile(QString("%1/GPSInfo.txt").arg(project->get2DProPath()));
+		QSaveFile gpsInfoFile(output.filePath(QStringLiteral("GPSInfo.txt")));
 		if (!gpsInfoFile.open(QIODevice::WriteOnly | QIODevice::Text)) return false;
 		QTextStream gpsInfoOut(&gpsInfoFile);
 		for (const QString& line : GPSInfoStrs) {
@@ -6431,7 +6688,7 @@ bool hnRoadDataProcess::GetGPSMileMapping(hnPro::hnProject* project, QString gps
 
 		qint64 t2 = nextValid.secsTo(nowValid);
 
-		if (t2 < -72000000) {
+		if (t2 < -72000) {
 			break;
 		}
 	}
@@ -6441,7 +6698,8 @@ bool hnRoadDataProcess::GetGPSMileMapping(hnPro::hnProject* project, QString gps
 
 	QList<QString> GPSMileStrList;
 	QList<MapGPSMile> GPSMileList;
-	QString utc_dmi_fname = QString("%1/GPSTime2Dmi.txt").arg(project->get2DProPath());
+	QVector<int> syncMicroseconds;
+	QString utc_dmi_fname = output.filePath(QStringLiteral("GPSTime2Dmi.txt"));
 	QFile utc_dmi_file(utc_dmi_fname);
 	if (!utc_dmi_file.open(QIODevice::ReadOnly | QIODevice::Text)) return false;
 
@@ -6466,15 +6724,20 @@ bool hnRoadDataProcess::GetGPSMileMapping(hnPro::hnProject* project, QString gps
 
 		QTime time(hour, minute, second, msSecond);
 		QString temp1 = time.toString("HHmmsszzz");
-		tmap._gpsinfo._utctime.setTime(time);
+		tmap._gpsinfo._utctime = QDateTime(QDate(2000, 1, 1), time, Qt::UTC);
 		tmap._dmi = strs[1].toFloat();
-		tmap._mile = project->enclToTrueMile(tmap._dmi);
+		tmap._mile = MyCommonMethods::csharpRoundToInt(project->enclToTrueMile(tmap._dmi));
 		tmap.time = tmap._gpsinfo;
 		GPSMileList.append(tmap);
+		syncMicroseconds.append(strs[0].size() == 12 ? strs[0].mid(9, 3).toInt() : 0);
 	}
 	utc_dmi_file.close();
 	int utc_dmi_len = GPSMileList.size();
-
+	if (utc_dmi_len < 2)
+	{
+		if (context) context->error = QStringLiteral("有效同步记录不足，无法计算轨迹。");
+		return false;
+	}
 
 
 	// 跨天的时候，日期要加1
@@ -6514,23 +6777,114 @@ bool hnRoadDataProcess::GetGPSMileMapping(hnPro::hnProject* project, QString gps
 		GPSMileList[i]._gpsinfo._utctime = GPSMileList[i]._gpsinfo._utctime.addDays(1);
 	}
 
-	bool isfind = false;
-	QList<DataIdx> SynIdx;
+    // 完全错位只生成候选，绝不在客户确认前替换时间。
+    hnGpsEmergencyRecoveryTool emergencyTool;
+    QVector<hnGpsEmergencyPoint> gpsPoints, syncPoints;
+    QDateTime base(QDate(2000, 1, 1), QTime(0, 0), Qt::UTC);
+    for (const auto& gps : GPSInfoList)
+        gpsPoints.append({base.msecsTo(gps._utctime) / 1000.0, gps._longitude, gps._latitude, 0});
+    for (int k = 0; k < GPSMileList.size(); ++k)
+    {
+        const MapGPSMile& record = GPSMileList.at(k);
+        syncPoints.append({base.msecsTo(record._gpsinfo._utctime) / 1000.0 + syncMicroseconds.at(k) / 1000000.0,
+            0, 0, record._dmi});
+    }
+    if (emergencyTool.isTimeMismatch(gpsPoints, syncPoints))
+    {
+        QString reason;
+        auto candidate = emergencyTool.fit(gpsPoints, syncPoints, reason);
+        if (!candidate) { if (context) context->error = QStringLiteral("同步时间与 GPS 不重合：%1").arg(reason); return false; }
+        QByteArray hash;
+        if (!emergencyTool.hashFile(gps_fname, hash)) return false;
+        candidate->sourceHashes.insert(gps_fname, hash);
+        if (!context || !context->emergencyApproved || !context->approvedPlan)
+        {
+            if (context) { context->emergencyPlan = candidate; context->error = QStringLiteral("同步时间与 GPS 时间不重合。应急估算偏移 %1 秒，路程拟合均方根误差 %2 米，最大误差 %3 米。")
+                .arg(candidate->offsetSeconds, 0, 'f', 3).arg(candidate->rmsMeters, 0, 'f', 2).arg(candidate->maxMeters, 0, 'f', 2); }
+            return false;
+        }
+        if (context->approvedPlan->sourceHashes.value(gps_fname) != hash || qAbs(context->approvedPlan->offsetSeconds - candidate->offsetSeconds) > 0.05)
+        { context->error = QStringLiteral("候选已变化，请重新检测和确认。"); return false; }
+        for (auto& record : GPSMileList) record._gpsinfo._utctime = record._gpsinfo._utctime.addMSecs(qRound64(candidate->offsetSeconds * 1000));
+        context->emergencyUsed = true;
+        // 仅更新派生的时间映射文件，原始 trigger 保留，失败由外层事务恢复。
+        QSaveFile corrected(utc_dmi_fname);
+        if (!corrected.open(QIODevice::WriteOnly | QIODevice::Text)) return false;
+        QTextStream stream(&corrected);
+        for (const auto& record : GPSMileList) stream << record._gpsinfo._utctime.time().toString(QStringLiteral("HHmmsszzz")) << " " << record._dmi << "\n";
+        stream.flush();
+        if (stream.status() != QTextStream::Ok || !corrected.commit()) return false;
+    }
+	if (context && !context->emergencyUsed)
+	{
+		const double begin = syncPoints.first().seconds;
+		const double end = syncPoints.last().seconds;
+		context->synchronizedGpsLength = emergencyTool.lengthInWindow(gpsPoints, begin, end);
+		for (const auto& point : gpsPoints)
+		{
+			if (point.seconds < begin || point.seconds > end) ++context->outsideGpsRows;
+		}
+	}
+	int emergencySegment = 1;
+	int gpsSegment = 1;
+	bool orderedGps = true;
+	for (int k = 1; k < gps_len; ++k)
+	{
+		if (GPSInfoList.at(k)._utctime < GPSInfoList.at(k - 1)._utctime)
+		{
+			orderedGps = false;
+			break;
+		}
+	}
 	for (i = 0; i < utc_dmi_len; ++i)
 	{
 		if (context && i % 32 == 0 && !context->report(45 + i * 40 / qMax(1, utc_dmi_len), QStringLiteral("匹配 GPS 时间、里程与桩号"))) return false;
-		isfind = false;
-		for (j = 1; j < gps_len; ++j)
+        if (context && context->emergencyUsed)
+        {
+            // 应急结果用完整日期的毫秒差插值，跨午夜不能退回只比较时分秒。
+            QDateTime time = GPSMileList[i]._gpsinfo._utctime;
+            while (emergencySegment < gps_len - 1 && GPSInfoList[emergencySegment]._utctime < time) emergencySegment++;
+            const GPSInfo& start = GPSInfoList[emergencySegment - 1];
+            const GPSInfo& end = GPSInfoList[emergencySegment];
+            qint64 duration = start._utctime.msecsTo(end._utctime);
+            if (duration <= 0 || time < GPSInfoList.first()._utctime || time > GPSInfoList.last()._utctime) return false;
+            double fraction = start._utctime.msecsTo(time) / double(duration);
+            GPSInfo point;
+            point._utctime = time; point._IsOK = true;
+            point._latitude = start._latitude + fraction * (end._latitude - start._latitude);
+            point._longitude = start._longitude + fraction * (end._longitude - start._longitude);
+            point._elevation = start._elevation + fraction * (end._elevation - start._elevation);
+            GPSMileList[i]._gpsinfo = point; GPSMileStrList.append(GPSMileList[i]);
+            continue;
+        }
+		const QDateTime time = GPSMileList.at(i)._gpsinfo._utctime;
+		// Qt 5 的 QDateTime 只保存毫秒，线阵同步的微秒余数单独参与轨迹插值。
+		const int microseconds = syncMicroseconds.at(i);
+		const auto interpolate = [&time, microseconds](const GPSInfo& left, const GPSInfo& right)
 		{
-
-			QString curTime = GPSMileList[i]._gpsinfo._utctime.time().toString("HHmmsszzz");
-
-			if (GPSInfoList[j - 1]._utctime <= GPSMileList[i]._gpsinfo._utctime &&
-				GPSInfoList[j]._utctime > GPSMileList[i]._gpsinfo._utctime)
+			const double fraction = (left._utctime.msecsTo(time) + microseconds / 1000.0) /
+				left._utctime.msecsTo(right._utctime);
+			GPSInfo point;
+			point._utctime = time;
+			point._IsOK = true;
+			point._longitude = left._longitude + fraction * (right._longitude - left._longitude);
+			point._latitude = left._latitude + fraction * (right._latitude - left._latitude);
+			point._elevation = left._elevation + fraction * (right._elevation - left._elevation);
+			return point;
+		};
+		if (orderedGps)
+		{
+			// 顺序记录沿上一次匹配继续查找，时间短暂回退时收回到对应区间。
+			while (gpsSegment > 1 && GPSInfoList.at(gpsSegment - 1)._utctime > time) --gpsSegment;
+			while (gpsSegment < gps_len - 1 && GPSInfoList.at(gpsSegment)._utctime <= time) ++gpsSegment;
+		}
+		bool isfind = false;
+		const int endSegment = orderedGps ? gpsSegment + 1 : gps_len;
+		for (j = gpsSegment; j < endSegment; ++j)
+		{
+			if (GPSInfoList.at(j - 1)._utctime <= time && GPSInfoList.at(j)._utctime > time)
 			{
-				QString findTime0 = QString(GPSInfoList[j - 1]);
-				QString findTime = QString(GPSInfoList[j]);
-				GPSMileList[i]._gpsinfo = GPSInfo(GPSInfoList[j - 1], GPSInfoList[j], GPSMileList[i]._gpsinfo._utctime);
+				GPSMileList[i]._gpsinfo = interpolate(GPSInfoList.at(j - 1), GPSInfoList.at(j));
 				GPSMileStrList.append(GPSMileList[i]);
 				isfind = true;
 				break;
@@ -6540,12 +6894,12 @@ bool hnRoadDataProcess::GetGPSMileMapping(hnPro::hnProject* project, QString gps
 		{
 			if (GPSInfoList[0]._utctime > GPSMileList[i]._gpsinfo._utctime)
 			{
-				GPSMileList[i]._gpsinfo = GPSInfo(GPSInfoList[0], GPSInfoList[1], GPSMileList[i]._gpsinfo._utctime);
+				GPSMileList[i]._gpsinfo = interpolate(GPSInfoList.at(0), GPSInfoList.at(1));
 				GPSMileStrList.append(GPSMileList[i]);
 			}
 			else if (GPSInfoList.last()._utctime <= GPSMileList[i]._gpsinfo._utctime)
 			{
-				GPSMileList[i]._gpsinfo = GPSInfo(GPSInfoList[GPSInfoList.size() - 2], GPSInfoList.last(), GPSMileList[i]._gpsinfo._utctime);
+				GPSMileList[i]._gpsinfo = interpolate(GPSInfoList.at(gps_len - 2), GPSInfoList.last());
 				GPSMileStrList.append(GPSMileList[i]);
 			}
 		}
@@ -6554,7 +6908,7 @@ bool hnRoadDataProcess::GetGPSMileMapping(hnPro::hnProject* project, QString gps
 	if (GPSMileStrList.size() == GPSMileList.size())
 	{
 		if (context && !context->report(88, QStringLiteral("保存 GPS 桩号匹配结果"))) return false;
-		QSaveFile gps2MileFile(QString("%1/GPS2Mile.txt").arg(project->get2DProPath()));
+		QSaveFile gps2MileFile(output.filePath(QStringLiteral("GPS2Mile.txt")));
 		if (!gps2MileFile.open(QIODevice::WriteOnly | QIODevice::Text)) return false;
 		QTextStream gps2MileOut(&gps2MileFile);
 		for (const QString& line : GPSMileStrList)

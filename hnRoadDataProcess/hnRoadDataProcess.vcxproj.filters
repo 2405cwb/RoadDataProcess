@@ -531,7 +531,10 @@
   <ItemGroup>
     <ClCompile Include="hnRoutePhotoExportService.cpp" />
     <ClCompile Include="hnGpsMatchingDialog.cpp" />
+    <ClCompile Include="hnGpsEmergencyRecoveryTool.cpp" />
+    <ClInclude Include="hnGpsEmergencyRecoveryTool.h" />
     <ClInclude Include="hnGpsMatchingDialog.h" />
+    <ClInclude Include="..\hnCommon\hnDecimalTriggerParser.h" />
     <ClCompile Include="hnRoutePhotoExportDialog.cpp" />
     <ClInclude Include="hnRoutePhotoExportService.h" />
     <QtMoc Include="hnRoutePhotoExportDialog.h" />

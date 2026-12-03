@@ -21,23 +21,14 @@ GPSInfo::GPSInfo(const QString& infostr)
 	QStringList strs = infostr.split(',');
 	if (strs[0].contains("GGA") && strs.size() == 15 && infostr.length() <= 90) {
 		if (strs[1].length() == 9 && !strs[2].isEmpty() && !strs[4].isEmpty() && !strs[9].isEmpty() && !strs[11].isEmpty()) {
-			try {
-				int hour = strs[1].mid(0, 2).toInt();
-				int minute = strs[1].mid(2, 2).toInt();
-				int second = strs[1].mid(4, 2).toInt();
-				int msSecond = strs[1].split('.').last().toInt();
-				if (msSecond<=100)
-				{
-					msSecond = msSecond * 10;
-				}
-				QTime time(hour, minute, second, msSecond); 
-				_utctime = QDateTime();
-				_utctime.setTime(time);
-			}
-			catch (...) {
+			const QTime time = QTime::fromString(strs[1] + QLatin1Char('0'), QStringLiteral("HHmmss.zzz"));
+			if (!time.isValid())
+			{
 				_IsOK = false;
 				return;
 			}
+			_utctime = QDateTime();
+			_utctime.setTime(time);
 			if (!convertDegreesToDigital(strs[2], 2, _latitude)) {
 				_IsOK = false;
 				return;
@@ -88,24 +79,14 @@ GPSInfo::GPSInfo(const QString& infostr)
 	}
 	else if (strs[0].contains("GPRMC") && strs.size() > 8) {
 		if (strs[1].length() == 9 && !strs[3].isEmpty() && !strs[5].isEmpty() && strs[2] == "A") {
-			try {
-				int hour = strs[1].mid(0, 2).toInt();
-				int minute = strs[1].mid(2, 2).toInt();
-				int second = strs[1].mid(4, 2).toInt();
-				int msSecond = strs[1].split('.').last().toInt();
-				if (msSecond <= 100)
-				{
-					msSecond = msSecond * 10;
-				}
-				QTime time(hour, minute,second,msSecond);
-
-				_utctime = QDateTime();
-				_utctime.setTime(time); 
-			}
-			catch (...) {
+			const QTime time = QTime::fromString(strs[1] + QLatin1Char('0'), QStringLiteral("HHmmss.zzz"));
+			if (!time.isValid())
+			{
 				_IsOK = false;
 				return;
 			}
+			_utctime = QDateTime();
+			_utctime.setTime(time);
 			if (!convertDegreesToDigital(strs[3], 2, _latitude)) {
 				_IsOK = false;
 				return;

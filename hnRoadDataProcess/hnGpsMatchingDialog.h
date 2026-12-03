@@ -1,10 +1,12 @@
 ﻿#pragma once
 #include <QDialog>
+#include "hnGpsEmergencyRecoveryTool.h"
 #include <QMap>
 #include <QStringList>
 #include <QVector>
 #include <functional>
 namespace hnPro { class hnProject; }
+class QCheckBox;
 class QComboBox;
 class QLabel;
 class QPlainTextEdit;
@@ -13,17 +15,34 @@ class QPushButton;
 class QTableWidget;
 class QCloseEvent;
 
+struct hnGpsMatchAttempt
+{
+    QString gpsPath, note;
+    bool hasEmergencyCandidate = false;
+};
+
+struct hnGpsMatchRound
+{
+    QString source, triggerPath, syncError;
+    QVector<hnGpsMatchAttempt> attempts;
+};
+
 struct hnGpsMatchResult
 {
     bool success = false;
     bool cancelled = false;
+    bool emergencyUsed = false;
+    QSharedPointer<hnGpsEmergencyPlan> emergencyPlan;
     QString triggerModule, triggerPath, gpsModule, gpsPath, backupPath, error;
-    QStringList outputs, details, warnings;
+    QString projectRoot, lengthCheck, lengthScope;
+    QStringList outputs, warnings;
+    QVector<hnGpsMatchRound> rounds;
     int matchedRows = 0;
     int validGpsRows = 0;
     double firstPile = 0.0;
     double lastPile = 0.0;
-    QString summary() const;
+    QString summary(bool includeProcess = true) const;
+    QString processText() const;
     bool inspectOutputs(const QString& root);
 };
 
@@ -33,6 +52,13 @@ struct hnGpsMatchContext
     std::function<void(int, const QString&)> progress;
     std::function<bool()> cancelled;
     QString error;
+    QString triggerPath, outputRoot;
+    QStringList warnings;
+    bool emergencyApproved = false;
+    bool emergencyUsed = false;
+    QSharedPointer<hnGpsEmergencyPlan> approvedPlan, emergencyPlan;
+    double synchronizedGpsLength = 0.0;
+    int outsideGpsRows = 0;
     bool report(int value, const QString& message);
 };
 
@@ -60,6 +86,7 @@ protected:
 private:
     void startMatching();
     void showDetails();
+    void refreshResult(int row);
     void updateProgress(int value, const QString& message);
     void closeOrCancel();
     void openProjectDirectory();
@@ -70,6 +97,7 @@ private:
     QComboBox* m_equipment;
     QTableWidget* m_table;
     QPlainTextEdit* m_details;
+    QCheckBox* m_showProcess;
     QLabel* m_status;
     QProgressBar* m_progress;
     QPushButton* m_start;

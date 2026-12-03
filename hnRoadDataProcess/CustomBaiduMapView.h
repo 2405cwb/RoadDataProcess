@@ -54,6 +54,7 @@ signals:
 
 public:
 	void shutdownWebEngine();
+	void refreshMatchedTrack();
 
 private:
 	 
@@ -78,4 +79,6 @@ private:
 	double m_curLat = 30.541093;
 	int m_pointCnt = 0;
 	int m_mileCnt = 0;
+	bool m_showingTrack = false;
+	bool m_showingMile = false;
 };
