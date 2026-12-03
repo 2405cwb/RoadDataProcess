@@ -81,6 +81,9 @@ public:
 	void ouSmallRectlRuralRoadlowLevelRoad(const QString& saveExcelDir, const QString&selectModelTxt, int  key, double xlslen, hnPro::hnProject*curProject, double sMile = 0, double eMile = 0);
 
 private:
+	// 按农村路单项表编号写表，分段长度和起止桩号单位为米；绘制模式决定模板目录。
+	void outRuralRoadSingleReport(const QString& saveExcelDir, const QString& selectModelTxt, int key, double xlslen,
+		hnPro::hnProject* curProject, double sMile, double eMile, hnCommon::ROAD_WORK_TYPE drawType);
 	bool exportCPMSStreet(const QString& directory, int category, hnPro::hnProject* project);
 	bool exportRural5211(const QString& directory, int kind, double interval, hnPro::hnProject* project);
 	//初始化分段区间

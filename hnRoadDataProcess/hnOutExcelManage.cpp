@@ -477,8 +477,8 @@ void hnOutExcelManage::OutExcelManager(const QString& excelDir,
 
 					break;
 				case hnCommon::DESIGN:
-					outDesignExcel2018(excelDir, selectModelTxt, reportItem->index, splitValue, curProject, sMile, eMile);
-
+					// 农村路的报表序号与等级公路不同，设计模式也按农村路的项目顺序分派。
+					outRuralRoadSingleReport(excelDir, selectModelTxt, reportItem->index, splitValue, curProject, sMile, eMile, DrawType);
 					break;
 				default:
 					break;
@@ -1759,11 +1759,28 @@ void hnOutExcelManage::outExcelDesignCityRoad(const QString& saveExcelDir, const
 
 void hnOutExcelManage::outBigRectExcelRuralRoadlowLevelRoad(const QString& saveExcelDir, const QString&selectModelTxt,int key, double xlslen, hnPro::hnProject*curProject, double sMile , double eMile )
 {
+	// 保留人工模式入口和原模板目录，设计模式只共用农村路的报表编号与写表逻辑。
+	outRuralRoadSingleReport(saveExcelDir, selectModelTxt, key, xlslen, curProject, sMile, eMile, hnCommon::ROAD_WORK_LARGE_RECT);
+}
+
+void hnOutExcelManage::outRuralRoadSingleReport(const QString& saveExcelDir, const QString& selectModelTxt, int key, double xlslen,
+	hnPro::hnProject* curProject, double sMile, double eMile, hnCommon::ROAD_WORK_TYPE drawType)
+{
+	// 保持破损表占用的编号，避免旧配置中的其余项目错位；设计模式不单独出 PCI 表。
+	if (drawType == hnCommon::DESIGN && key == 1)
+	{
+		return;
+	}
+
 	PROJECT_TYPE projectType = curProject->getProjectType();
-	QString drawType = QStringLiteral("人工模式");
+	QString qstrMode = QStringLiteral("人工模式");
+	if (drawType == hnCommon::DESIGN)
+	{
+		qstrMode = QStringLiteral("设计模式");
+	}
+	// 同一规范的两种模式使用各自模板，数据仍按当前工程和所选里程分段。
 	QString standardName = QStringLiteral("低等级农村公路");
-	//报表模板/等级公路2018/人工模式/
-	QString modeleBasePath = QStringLiteral("//报表模板") + "//" + standardName + "//" + drawType + "//" + selectModelTxt + "//";
+	QString modeleBasePath = QStringLiteral("//报表模板") + "//" + standardName + "//" + qstrMode + "//" + selectModelTxt + "//";
 	if (selectModelTxt == QStringLiteral("单项指标出表"))
 	{
 

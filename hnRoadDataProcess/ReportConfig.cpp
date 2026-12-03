@@ -57,7 +57,14 @@ RoadCategory RoadCategory::fromJson(const QString& name, const QJsonObject& json
 		for (const QJsonValue val : itemsArray)
 		{ 
 			auto report = ReportItem::fromJson(val.toObject());
-			report.index = index++; 
+			report.index = index++;
+			// 旧版农村路设计模式配置可能仍勾选 PCI；禁用该项但保留原编号。
+			if (type == HnProjectEnums::RuralRoadlowLevel && drawType == ROAD_WORK_TYPE::DESIGN
+				&& key == QStringLiteral("单项指标出表") && report.index == 1)
+			{
+				report.isChecked = false;
+				report.isShow = false;
+			}
 			QString typeStr = HnProjectEnums::roadTypeEnumToQString_ForExcel(type);
 
 			QString drawTypeStr = "";
