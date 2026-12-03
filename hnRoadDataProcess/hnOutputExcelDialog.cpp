@@ -1465,7 +1465,7 @@ void hnOutputExcelDialog::readExcelConfigData()
 	}
 	m_ExcelSelectConfig = AppConfig::loadFromFile(m_configPath,m_nowDrawType);
 	if ((m_nowDrawType == hnCommon::ROAD_WORK_LARGE_RECT
-		|| m_nowDrawType == hnCommon::ROAD_WORK_SMALL_RECT)
+		|| m_nowDrawType == hnCommon::ROAD_WORK_SMALL_RECT || m_nowDrawType == hnCommon::DESIGN)
 		&& m_ExcelSelectConfig.categories.contains(HnProjectEnums::RuralRoadlowLevel))
 	{
 		QList<ReportItem>& items = m_ExcelSelectConfig.categories[HnProjectEnums::RuralRoadlowLevel]

@@ -20,7 +20,7 @@ class RuralDesignReports(unittest.TestCase):
         route = re.search(r"(\w+)\(excelDir,", design).group(1)
         implementation = source.split("void hnOutExcelManage::" + route + "(", 1)[1].split("\nvoid hnOutExcelManage::", 1)[0]
         cases = dict(re.findall(r"case\s+(\d+):[^\n]*\n(.*?)(?=\n\s*break;)", implementation, re.S))
-        expected = {0: "exportIRIexcel", 2: "exportLMBHMJTJB_RECT",
+        expected = {0: "exportIRIexcel", 1: "exportLMPSexcel", 2: "exportLMBHMJTJB_RECT",
                     4: "exportLMZHexcel", 5: "exportJSZKPDMXB", 6: "exportGPSExcel"}
         for index, writer in expected.items():
             with self.subTest(report=reports[index]["DisplayName"]):
@@ -29,17 +29,15 @@ class RuralDesignReports(unittest.TestCase):
                 self.assertEqual(reports[index]["ModelName"], reports[index]["DisplayName"] + ".xlsx")
         self.assertIn('QStringLiteral("低等级农村公路")', implementation)
         self.assertIn('QStringLiteral("设计模式")', implementation)
-        pci_guard = implementation.split("switch (key)", 1)[0]
-        self.assertRegex(pci_guard, r"if \(drawType == hnCommon::DESIGN && key == 1\)\s*\{\s*return;")
         self.assertTrue(reports[3]["DisplayName"].startswith("CPMS"))
 
-    def test_pci_is_disabled_in_default_and_existing_config(self):
+    def test_pci_is_available_without_automatically_selecting_it(self):
         config = json.loads((SOURCE / "config/OutDataDesignSetting.json").read_text(encoding="utf-8"))
         pci = config[RURAL][GROUP][1]
         self.assertFalse(pci["IsChecked"])
-        self.assertFalse(pci["IsShow"])
+        self.assertTrue(pci["IsShow"])
         loader = (SOURCE / "ReportConfig.cpp").read_text(encoding="gbk")
-        self.assertRegex(loader, r"RuralRoadlowLevel[^{}]+DESIGN[^{}]+report.index == 1\)\s*\{\s*report.isChecked = false;\s*report.isShow = false;")
+        self.assertRegex(loader, r"RuralRoadlowLevel[^{}]+DESIGN[^{}]+report.index == 1\)\s*\{\s*report.isShow = true;")
 
 
 if __name__ == "__main__":

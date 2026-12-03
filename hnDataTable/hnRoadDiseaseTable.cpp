@@ -1704,6 +1704,58 @@ bool hnRoadDiseaseTable::writeSingleDatas_Service(const hnProjectSetInfo& projec
 	return true;
 }
 
+bool hnRoadDiseaseTable::updateDesignLineMeasurements(const QVector<QPair<hnRoadDiseaseInfo, hnRoadDiseaseInfo>>& changes)
+{
+	// 只写派生计量字段；保留原始坐标、长度、桩号及病害属性。
+	sqlite3* pDb = m_sqliteDB.getDb();
+	if (!pDb || sqlite3_exec(pDb, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) != SQLITE_OK)
+	{
+		return false;
+	}
+	bool bOk = true;
+	for (const auto& change : changes)
+	{
+		const auto& source = change.first;
+		const auto& measured = change.second;
+		string strTable(source.strDiseaseTableName);
+		if (std::find(m_vecDiseaseTableName.begin(), m_vecDiseaseTableName.end(), strTable) == m_vecDiseaseTableName.end() || strTable.find(']') != string::npos)
+		{
+			bOk = false;
+			break;
+		}
+		// 核对读取后的记录未被改动；长度容差兼容既有数据库读取精度。
+		string strSql = "UPDATE [" + strTable + "] SET RealLen=?,ReaWidth=?,Area=? WHERE ID=? AND DrawType=3 AND DiseaseType=0 "
+			"AND RoadStandard=? AND RSurfaceType=? AND Level=? AND abs(Length-?)<=0.0001 "
+			"AND abs(DmiDown-?)<=0.01 AND abs(DmiUp-?)<=0.01 AND coalesce(RealLen,0)=0 AND coalesce(Area,0)=0 AND abs(coalesce(ReaWidth,0)-?)<=0.0001";
+		sqlite3_stmt* pStmt = nullptr;
+		bOk = sqlite3_prepare_v2(pDb, strSql.c_str(), -1, &pStmt, nullptr) == SQLITE_OK &&
+			sqlite3_bind_double(pStmt, 1, measured.dRealLen) == SQLITE_OK &&
+			sqlite3_bind_double(pStmt, 2, measured.dReaWidth) == SQLITE_OK &&
+			sqlite3_bind_double(pStmt, 3, measured.dArea) == SQLITE_OK &&
+			sqlite3_bind_int(pStmt, 4, source.nID) == SQLITE_OK &&
+			sqlite3_bind_text(pStmt, 5, source.strRoadStandard, -1, SQLITE_TRANSIENT) == SQLITE_OK &&
+			sqlite3_bind_int(pStmt, 6, source.nRSurfaceType) == SQLITE_OK &&
+			sqlite3_bind_int(pStmt, 7, source.nLevel) == SQLITE_OK &&
+			sqlite3_bind_double(pStmt, 8, source.dLength) == SQLITE_OK &&
+			sqlite3_bind_double(pStmt, 9, source.dDmiStart) == SQLITE_OK &&
+			sqlite3_bind_double(pStmt, 10, source.dDmiEnd) == SQLITE_OK &&
+			sqlite3_bind_double(pStmt, 11, source.dReaWidth) == SQLITE_OK &&
+			sqlite3_step(pStmt) == SQLITE_DONE && sqlite3_changes(pDb) == 1;
+		sqlite3_finalize(pStmt);
+		if (!bOk)
+		{
+			break;
+		}
+	}
+	if (bOk && sqlite3_exec(pDb, "COMMIT", nullptr, nullptr, nullptr) == SQLITE_OK)
+	{
+		return true;
+	}
+	// 任意一条不匹配或提交失败时保留旧工程整批数据。
+	sqlite3_exec(pDb, "ROLLBACK", nullptr, nullptr, nullptr);
+	return false;
+}
+
 bool hnRoadDiseaseTable::saveMissing3dGeometry(const hnRoadDiseaseInfo& source, const hnRoadDiseaseInfo& mapped)
 {
 	return saveMissing3dGeometryOnConnection(m_sqliteDB.getDb(), m_vecDiseaseTableName, source, mapped);

@@ -68,6 +68,8 @@ public:
 
 	//更新病害
 	bool updaetSingleDataInfo_Service(hnRoadDiseaseInfo& inData);
+	// 每对为原记录与新尺寸，仅更新设计折线的计算长、计算宽和面积；整批失败则回滚。
+	bool updateDesignLineMeasurements(const QVector<QPair<hnRoadDiseaseInfo, hnRoadDiseaseInfo>>& changes);
 	bool saveMissing3dGeometry(const hnRoadDiseaseInfo& source, const hnRoadDiseaseInfo& mapped);
 	vector<string> geometryTableNames() const { return m_vecDiseaseTableName; }
 	static QVector<int> saveMissing3dGeometryBatch(const QString& path,

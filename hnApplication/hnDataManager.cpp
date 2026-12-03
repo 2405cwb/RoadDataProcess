@@ -1,4 +1,5 @@
 #include "hnDataManager.h"
+#include "../hnCommon/hnDesignLineMeasure.h"
 #include "hnRoadParameterDefaults.h"
 #include "../hnCommon/hnDiseaseAreaRule.h"
 #include "../hnCommon/hnLineCameraDiseaseGeometry.h"
@@ -583,6 +584,16 @@ namespace hnApp
 
 		int drawType = hnApp::hnDataManager::getDataManager()->getCurrentProject()->getCurProSetInfo().nDrawType;
 		HnProjectEnums::StandardParmTypeEnum type = HnProjectEnums::roadTypeQStringToEnum(dis.strRoadStandard);
+		// 设计折线按同规范大框的规则计量，不覆盖原始坐标、长度和宽度。
+		if (dis.nDrawType == 3 && dis.ndiseaseType == 0)
+		{
+			dis.dRealLen = 0.0;
+			dis.dReaWidth = 0.0;
+			dis.dArea = 0.0;
+			auto rules = getTableNamesDiseaseInfoMap(type, ROAD_WORK_LARGE_RECT);
+			hnDesignLineMeasure().measureMatching(dis, rules.value(QString::fromLocal8Bit(dis.strDiseaseTableName)));
+			return;
+		}
 		hnDiseaseSetInfo setInfo;
 		//获得病害设置列表
 		if (m_mapDiseaseSetInfo.count(type))
@@ -1211,7 +1222,12 @@ namespace hnApp
 			for each (auto disSetting in m_mapDiseaseSetInfo[standard])
 			{
 				auto fullName = QString::fromLocal8Bit(disSetting.strDisFullName);
-				auto strDrawType = nDrawType == 0 ? QStringLiteral("大框") : QStringLiteral("小框");
+				// 设计模式和人工模式共用报表病害类别。
+				QString strDrawType = QStringLiteral("小框");
+				if (nDrawType == 0 || nDrawType == 2)
+				{
+					strDrawType = QStringLiteral("大框");
+				}
 				auto strSurface = nRoadSurfaceType == 0 ? QStringLiteral("沥青") : nRoadSurfaceType == 1 ? QStringLiteral("水泥") : QStringLiteral("砂石");
 				if (fullName.contains(strDrawType) && fullName.contains(strSurface)&&disSetting.nDiseaseType==0)
 				{

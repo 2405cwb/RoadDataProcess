@@ -21,7 +21,7 @@
             {
                 "DisplayName": "路面破损评价等级记录表",
                 "IsChecked": false,
-                "IsShow": false,
+                "IsShow": true,
                 "ModelName": "路面破损评价等级记录表.xlsx",
                 "ModelPath": "报表模板\\低等级农村公路\\设计模式\\单项指标出表\\路面破损评价等级记录表.xlsx",
                 "RoadModelName": "路面破损评价等级记录表",

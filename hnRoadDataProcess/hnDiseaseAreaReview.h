@@ -2,6 +2,7 @@
 
 #include "../hnApplication/hnDataManager.h"
 #include "../hnCommon/hnDiseaseAreaRule.h"
+#include "../hnCommon/hnDesignLineMeasure.h"
 #include <QString>
 
 // 病害列表、导入汇总和报表前检查共用同一套原因；只读原记录，不用当前参数覆盖历史结果。
@@ -25,6 +26,27 @@ public:
         }
 
         const auto mode = project->getBaseDrawType();
+        if (mode == hnCommon::DESIGN && disease.nDrawType == 3 && disease.dArea == 0.0)
+        {
+            // 正常的零面积只来自有效长度门槛或零纵向投影；其余情况不得带病出 PCI。
+            const auto rules = hnApp::hnDataManager::getDataManager()->getTableNamesDiseaseInfoMap(project->getBaseStandard(), hnCommon::ROAD_WORK_LARGE_RECT);
+            auto measured = disease;
+            auto lineResult = hnDesignLineMeasure().measureMatching(measured, rules.value(QString::fromLocal8Bit(disease.strDiseaseTableName)));
+            if (lineResult == hnDesignLineMeasure::BelowThreshold
+                || (lineResult == hnDesignLineMeasure::Measured && measured.dArea == 0.0))
+            {
+                return { QStringLiteral("不计入"), QStringLiteral("折线未达到面积计入条件。"), false };
+            }
+            if (lineResult == hnDesignLineMeasure::Unsupported)
+            {
+                return { QStringLiteral("待核对"), QStringLiteral("缺少适用的折线计量规则；需面积或板块的病害请改用面状标注。"), true };
+            }
+            if (lineResult == hnDesignLineMeasure::Invalid)
+            {
+                return { QStringLiteral("计算异常"), QStringLiteral("请检查折线坐标、长度和大框计量参数。"), true };
+            }
+            return { QStringLiteral("待核对"), QStringLiteral("折线面积未更新，请检查成果库可写后重新打开工程。"), true };
+        }
         bool bManualBox = disease.nDrawType == 0 && mode == hnCommon::ROAD_WORK_LARGE_RECT;
         bool bGeometry = !disease.vec3dRect.empty();
         // 旧库可能有框计数但缺少坐标数据，空坐标不得自动当作正常过滤。

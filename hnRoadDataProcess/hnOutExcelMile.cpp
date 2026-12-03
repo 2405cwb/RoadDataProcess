@@ -999,6 +999,15 @@ bool hnOutExcelMile::calculateDrScore(double fallbackWidth, QVector<hnCommon::hn
 		{
 			hnCommon::hnRoadDiseaseInfo clipped = source;
 			clipped.dArea = dPciArea;
+			if (source.nDrawType == 3)
+			{
+				// 面积和计算长度使用同一跨段比例，长度报表不重复累计整条折线。
+				double dFraction = 0.0;
+				if (hnDrPci::clippedWeightedArea(source.dDmiStart, source.dDmiEnd, 1.0, 1.0, StartDmi, EndDmi, dFraction))
+				{
+					clipped.dRealLen *= dFraction;
+				}
+			}
 			m_roadDisVec.push_back(clipped);
 		}
 	}

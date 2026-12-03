@@ -390,7 +390,8 @@ void hnOutExcelManage::OutExcelManager(const QString& excelDir,
                 continue;
             }
             if (standard == HnProjectEnums::RuralRoadlowLevel
-                && (DrawType == hnCommon::ROAD_WORK_LARGE_RECT
+                // 设计折线已统一计量，可与人工模式共用 5211 成果。
+                && (DrawType == hnCommon::ROAD_WORK_LARGE_RECT || DrawType == hnCommon::DESIGN
                     || (m_ledger && DrawType == hnCommon::ROAD_WORK_SMALL_RECT
                         && reportItem->displayName == QStringLiteral("（5211）路面病害面积统计表")))
                 && reportItem->displayName.startsWith(QStringLiteral("（5211）")))
@@ -1712,12 +1713,6 @@ void hnOutExcelManage::outBigRectExcelRuralRoadlowLevelRoad(const QString& saveE
 void hnOutExcelManage::outRuralRoadSingleReport(const QString& saveExcelDir, const QString& selectModelTxt, int key, double xlslen,
 	hnPro::hnProject* curProject, double sMile, double eMile, hnCommon::ROAD_WORK_TYPE drawType)
 {
-	// 保持破损表占用的编号，避免旧配置中的其余项目错位；设计模式不单独出 PCI 表。
-	if (drawType == hnCommon::DESIGN && key == 1)
-	{
-		return;
-	}
-
 	PROJECT_TYPE projectType = curProject->getProjectType();
 	QString qstrMode = QStringLiteral("人工模式");
 	if (drawType == hnCommon::DESIGN)

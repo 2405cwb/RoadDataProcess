@@ -2,6 +2,8 @@
 #include "../hnProject/hnProject.h"
 #include "hnDiseaseService.h"
 #include "hnDataManager.h"
+#include "../hnCommon/hnDesignLineMeasure.h"
+#include <QTemporaryFile>
 
 #include <QDebug>
 #include <QElapsedTimer>
@@ -158,7 +160,9 @@ void hnDiseaseService::ensureAllDiseaseCache()
 
 	m_allDiseaseCache.clear();
 
+	// 病害明细和报表复用同一份已持久化的计量结果。
 	m_allDiseaseCache = getAllDisease();
+	updateLegacyDesignLineMeasurements(m_allDiseaseCache);
 	std::sort(m_allDiseaseCache.begin(), m_allDiseaseCache.end());
 
 	m_allDiseaseCacheValid = true;
@@ -168,6 +172,58 @@ void hnDiseaseService::ensureAllDiseaseCache()
 		<< timer.elapsed()
 		<< "ms, count:"
 		<< m_allDiseaseCache.size();
+}
+
+void hnDiseaseService::updateLegacyDesignLineMeasurements(QVector<hnRoadDiseaseInfo>& diseases)
+{
+	if (m_project->getBaseDrawType() != hnCommon::DESIGN || !m_project->getDB())
+	{
+		return;
+	}
+	// 识别未计量的旧折线；已有计算结果不因打开工程而覆盖。
+	auto rules = hnApp::hnDataManager::getDataManager()->getTableNamesDiseaseInfoMap(m_project->getBaseStandard(), hnCommon::ROAD_WORK_LARGE_RECT);
+	QVector<int> vecIndexes;
+	QVector<QPair<hnRoadDiseaseInfo, hnRoadDiseaseInfo>> vecChanges;
+	for (int i = 0; i < diseases.size(); i++)
+	{
+		const auto& source = diseases.at(i);
+		if (source.nDrawType != 3 || source.ndiseaseType != 0 || source.dArea != 0.0 || source.dRealLen != 0.0)
+		{
+			continue;
+		}
+		auto measured = source;
+		auto result = hnDesignLineMeasure().measureMatching(measured, rules.value(QString::fromLocal8Bit(source.strDiseaseTableName)));
+		if ((result == hnDesignLineMeasure::Measured || result == hnDesignLineMeasure::BelowThreshold)
+			&& (measured.dRealLen != source.dRealLen || measured.dReaWidth != source.dReaWidth || measured.dArea != source.dArea))
+		{
+			vecIndexes.append(i);
+			vecChanges.append(qMakePair(source, measured));
+		}
+	}
+	if (vecChanges.isEmpty())
+	{
+		return;
+	}
+
+	// 持久化前保存原成果库；备份或事务失败时，保留旧数据供出表校验。
+	drainGeometryWrites();
+	QTemporaryFile backup(m_project->getDbResultFilePath() + QStringLiteral(".before-design-line-XXXXXX.db"));
+	if (!backup.open())
+	{
+		return;
+	}
+	QString qstrBackupPath = backup.fileName();
+	backup.close();
+	if (!m_project->getDB()->backupDatabase(qstrBackupPath) ||
+		!m_project->getDB()->getDiseaseTable()->updateDesignLineMeasurements(vecChanges))
+	{
+		return;
+	}
+	backup.setAutoRemove(false);
+	for (int i = 0; i < vecIndexes.size(); i++)
+	{
+		diseases[vecIndexes.at(i)] = vecChanges.at(i).second;
+	}
 }
 
 void hnDiseaseService::invalidateDiseaseRangeIndex()
