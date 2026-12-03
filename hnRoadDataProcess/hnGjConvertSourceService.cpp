@@ -1,6 +1,7 @@
 ﻿#include "hnGjConvertSourceService.h"
 
 #include "hnGjNumberFormat.h"
+#include "hnMeasurementChannels.h"
 #include <algorithm>
 #include <cmath>
 #include <QDir>
@@ -39,6 +40,7 @@ namespace
 		hnGjOutputSelection outputSelection;
 		int drawType;
 		int direction;
+		int primaryIriSide;
 		double startMile;
 		double endMile;
 		bool hasGeometryResult;
@@ -325,7 +327,9 @@ namespace
 
 	QString rutProfileDirectory(const ExportContext& context)
 	{
-		const int cameraIndex = context.project->get2DProject()->_RutMode == 1 ? 1 : 0;
+		const int cameraIndex = context.project->get2DProject()->_RutMode == 1 ? 1
+            : hnMeasurementChannels::primarySide(QDir(context.basePath).filePath(QStringLiteral("RUT")),
+                QStringLiteral("camera"), false);
 		return QDir(context.basePath).filePath(QStringLiteral("RUT/camera%1/data").arg(cameraIndex));
 	}
 
@@ -346,15 +350,19 @@ namespace
 	bool hasMpdData(const ExportContext& context)
 	{
 		return QFileInfo(QDir(context.project->get2DProject()->getIRIPath())
-			.filePath(QStringLiteral("Laser0/MPD_10m.txt"))).isFile();
+			.filePath(QStringLiteral("Laser%1/MPD_10m.txt").arg(hnMeasurementChannels::primarySide(
+                context.project->get2DProject()->getIRIPath(), QStringLiteral("Laser"),
+                context.project->get2DProject()->_IsDIRIMTD)))).isFile();
 	}
 
 	QStringList missingLaserFiles(const ExportContext& context, const QString& name)
 	{
 		QStringList missing;
-		for (int side = 0; side < 3; ++side)
-		{
-			if (side == 1 && !context.project->get2DProject()->_IsDIRIMTD) continue;
+		const int primary = hnMeasurementChannels::primarySide(context.project->get2DProject()->getIRIPath(),
+            QStringLiteral("Laser"), context.project->get2DProject()->_IsDIRIMTD);
+        for (int side = 0; side < 3; ++side)
+        {
+            if (side < 2 && side != primary && !context.project->get2DProject()->_IsDIRIMTD) continue;
 			if (side == 2 && !context.project->get2DProject()->_IsMMTD) continue;
 			const QString path = QDir(context.project->get2DProject()->getIRIPath())
 				.filePath(QStringLiteral("Laser%1/%2").arg(side).arg(name));
@@ -373,7 +381,9 @@ namespace
 		}
 		estimate += static_cast<qint64>(distance / 0.1) * 80LL; // LP
 		const QString laserPath = QDir(context.basePath).filePath(QStringLiteral("IRIMTD/Laser0/lasval.txt"));
-		if (context.standard == HnProjectEnums::DegreeRoad2018 && QFileInfo(laserPath).isFile())
+		if (context.standard == HnProjectEnums::DegreeRoad2018 && (QFileInfo(laserPath).isFile()
+            || QFileInfo(QDir(context.basePath).filePath(QStringLiteral("IRIMTD/Laser1/lasval.txt"))).isFile()
+            || QFileInfo(QDir(context.basePath).filePath(QStringLiteral("IRIMTD/Laser2/lasval.txt"))).isFile()))
 		{
 			estimate += static_cast<qint64>(distance * 1000.0) * 70LL; // TT
 		}
@@ -530,6 +540,18 @@ namespace
 				projectErrors.append(QStringLiteral("工程【%1】：成果数据库中没有校桩信息，无法生成图片 2Mile.txt。\n%2")
 					.arg(context.projectName, project->getDbResultFilePath()));
 			}
+			context.primaryIriSide = hnMeasurementChannels::primarySide(
+                project->get2DProject()->getIRIPath(), QStringLiteral("DAQ"), project->get2DProject()->_IsDIRIMTD);
+            const QString primaryDaq = hnMeasurementChannels::daq(context.primaryIriSide);
+            const QDir iriChannels(project->get2DProject()->getIRIPath());
+            const bool leftPresent = QDir(iriChannels.filePath(QStringLiteral("DAQ0"))).exists();
+            const bool rightPresent = QDir(iriChannels.filePath(QStringLiteral("DAQ1"))).exists();
+            if ((outputSelection.iri || outputSelection.riFile || outputSelection.pb)
+                && project->get2DProject()->_IsIRIMTD && leftPresent && rightPresent
+                && !project->get2DProject()->_IsDIRIMTD)
+            {
+                projectErrors.append(QStringLiteral("平整度：存在双侧数据目录，与 Setting.ini 单通道配置不一致。"));
+            }
 			const bool needIriInput = outputSelection.iri;
 			const bool needLpInput = outputSelection.riFile;
 			const bool needPbInput = outputSelection.pb;
@@ -560,19 +582,19 @@ namespace
 				QStringList missingIriFiles;
 				QStringList missingSpeedFiles;
 				QStringList missingResampleFiles;
-				if (needIriInput && !isReadableDataFile(QDir(iriPath).filePath(QStringLiteral("DAQ0/IRI_10m.txt"))))
+				if (needIriInput && !isReadableDataFile(QDir(iriPath).filePath(primaryDaq + QStringLiteral("/IRI_10m.txt"))))
 				{
-					missingIriFiles << QDir(iriPath).filePath(QStringLiteral("DAQ0/IRI_10m.txt"));
+					missingIriFiles << QDir(iriPath).filePath(primaryDaq + QStringLiteral("/IRI_10m.txt"));
 				}
 				if ((needIriInput || needLpInput || needPbInput || needRutProfileSpeed || needSmtdSpeed)
-					&& !isReadableDataFile(QDir(iriPath).filePath(QStringLiteral("DAQ0/Speed_10m.txt"))))
+					&& !isReadableDataFile(QDir(iriPath).filePath(primaryDaq + QStringLiteral("/Speed_10m.txt"))))
 				{
-					missingSpeedFiles << QDir(iriPath).filePath(QStringLiteral("DAQ0/Speed_10m.txt"));
+					missingSpeedFiles << QDir(iriPath).filePath(primaryDaq + QStringLiteral("/Speed_10m.txt"));
 				}
 				if ((needLpInput || needPbInput)
-					&& !isReadableDataFile(QDir(iriPath).filePath(QStringLiteral("DAQ0/resample.txt"))))
+					&& !isReadableDataFile(QDir(iriPath).filePath(primaryDaq + QStringLiteral("/resample.txt"))))
 				{
-					missingResampleFiles << QDir(iriPath).filePath(QStringLiteral("DAQ0/resample.txt"));
+					missingResampleFiles << QDir(iriPath).filePath(primaryDaq + QStringLiteral("/resample.txt"));
 				}
 				if (project->get2DProject()->_IsDIRIMTD)
 				{
@@ -770,7 +792,9 @@ namespace
 				if (outputSelection.rd)
 				{
 					QStringList missingRutFiles;
-					const QString leftRutPath = QDir(context.basePath).filePath(QStringLiteral("RUT/camera0/orirut.txt"));
+					const QString leftRutPath = QDir(context.basePath).filePath(QStringLiteral("RUT/camera%1/orirut.txt").arg(hnMeasurementChannels::primarySide(
+                        QDir(context.basePath).filePath(QStringLiteral("RUT")), QStringLiteral("camera"),
+                        project->get2DProject()->_RutMode == 1)));
 					if (!isReadableDataFile(leftRutPath)) missingRutFiles << leftRutPath;
 					if (project->get2DProject()->_RutMode == 1)
 					{
@@ -796,7 +820,7 @@ namespace
 						missingProfileInputs << QStringLiteral("原始断面 .dtw：%1").arg(profilePath);
 					}
 					const QString rutConfigPath = QDir(context.basePath).filePath(QStringLiteral("camera%1/rutcfg.ini")
-						.arg(project->get2DProject()->_RutMode == 1 ? 1 : 0));
+						.arg(QFileInfo(profilePath).dir().dirName().endsWith(QLatin1Char('1')) ? 1 : 0));
 					if (!isReadableDataFile(rutConfigPath))
 					{
 						missingProfileInputs << QStringLiteral("车辙参数：%1").arg(rutConfigPath);
@@ -1040,7 +1064,7 @@ namespace
 		const QString iriRoot = context.project->get2DProject()->getIRIPath();
 		QVector<double> leftSpeeds;
 		QVector<double> rightSpeeds;
-		if (!readSecondColumnValues(QDir(iriRoot).filePath(QStringLiteral("DAQ0/Speed_10m.txt")),
+		if (!readSecondColumnValues(QDir(iriRoot).filePath(hnMeasurementChannels::daq(context.primaryIriSide) + QStringLiteral("/Speed_10m.txt")),
 			QStringLiteral("左侧 Speed_10m.txt"), leftSpeeds, errorMessage)) return false;
 		if (context.project->get2DProject()->_IsDIRIMTD
 			&& !readSecondColumnValues(QDir(iriRoot).filePath(QStringLiteral("DAQ1/Speed_10m.txt")),
@@ -1063,7 +1087,8 @@ namespace
 			const double speed = rightSpeeds.isEmpty() ? leftSpeed
 				: (leftSpeed + rightSpeeds.at(qMin(rowIndex, rightSpeeds.size() - 1))) / 2.0;
 			const QString line = QStringLiteral("%1,%2,%3,%4,%5")
-				.arg(tenMetreMileText(context, row.getStartMile() * 0.001, mileDecimals), fixed(left, 2), context.project->get2DProject()->_IsDIRIMTD ? fixed(right, 2) : QString(),
+				.arg(tenMetreMileText(context, row.getStartMile() * 0.001, mileDecimals), context.primaryIriSide == 0 ? fixed(left, 2) : QString(),
+                    context.primaryIriSide == 1 ? fixed(left, 2) : (context.project->get2DProject()->_IsDIRIMTD ? fixed(right, 2) : QString()),
 					fixed(combined, 2), fixed(speed / 3.6, 2));
 			if (!writeUtf8Line(file, line, errorMessage)) return false;
 		}
@@ -1126,7 +1151,8 @@ namespace
 			const double right = context.project->get2DProject()->_IsDIRIMTD ? row.getRightIriValue() : 0.0;
 			const double combined = context.project->get2DProject()->_IsDIRIMTD ? qMax(left, right) : left;
 			if (!writeUtf8Line(file, QStringLiteral("%1,%2,%3,%4")
-				.arg(fixed(row.getStartMile() * 0.001, 3), fixed(left, 2), context.project->get2DProject()->_IsDIRIMTD ? fixed(right, 2) : QString(),
+				.arg(fixed(row.getStartMile() * 0.001, 3), context.primaryIriSide == 0 ? fixed(left, 2) : QString(),
+                    context.primaryIriSide == 1 ? fixed(left, 2) : (context.project->get2DProject()->_IsDIRIMTD ? fixed(right, 2) : QString()),
 					fixed(combined, 2)), errorMessage))
 			{
 				return false;
@@ -1730,7 +1756,7 @@ namespace
 		int& currentTask, int totalTasks, QString& errorMessage, bool& canceled)
 	{
 		const QString iriRoot = context.project->get2DProject()->getIRIPath();
-		const QString leftRoot = QDir(iriRoot).filePath(QStringLiteral("DAQ0"));
+		const QString leftRoot = QDir(iriRoot).filePath(hnMeasurementChannels::daq(context.primaryIriSide));
 		const QString rightRoot = QDir(iriRoot).filePath(QStringLiteral("DAQ1"));
 		QVector<double> leftSpeeds;
 		QVector<double> rightSpeeds;
@@ -1807,14 +1833,14 @@ namespace
 				? previousLeftSpeed : (previousLeftSpeed + previousRightSpeed) / 2.0;
 			const double roundedSpeedKmh = roundLpValue(speedKmh, decimals);
 			const double rightValue = rightProfile.isEmpty() ? 0.0 : rightProfile.at(index);
-			const QString rightText = rightProfile.isEmpty()
-				? QString() : lpHeightText(context, rightValue);
+			const QString rightText = context.primaryIriSide == 1 ? lpHeightText(context, leftProfile.at(index))
+                : (rightProfile.isEmpty() ? QString() : lpHeightText(context, rightValue));
 
 	/*		const QString rightText = rightProfile.isEmpty()
 				? QStringLiteral("0") : lpHeightText(context, rightValue);*/
 			const QString line = QStringLiteral("%1,%2,%3,%4")
 				.arg(fixed(mile * 0.001, lpMileDecimals(context)),
-					lpHeightText(context, leftProfile.at(index)), rightText,
+					context.primaryIriSide == 0 ? lpHeightText(context, leftProfile.at(index)) : QString(), rightText,
 					fixed(roundedSpeedKmh / 3.6, 2));
 			if (!writeUtf8Line(file, line, errorMessage)) return false;
 			if ((index % 100000) == 0 && callback
@@ -1854,11 +1880,16 @@ namespace
 			+ dataFileName(context, QStringLiteral("MPD")), errorMessage)
 			|| !writeUtf8Line(file, QStringLiteral("起点桩号(km),MPD_L(mm),MPD_C(mm),MPD_R(mm)"), errorMessage))
 			return false;
-		for (hnOutExcelMile row : rows)
+        const auto project = context.project->get2DProject();
+        const int primary = hnMeasurementChannels::primarySide(project->getIRIPath(),
+            QStringLiteral("Laser"), project->_IsDIRIMTD);
+        for (hnOutExcelMile row : rows)
 		{
 			const QString line = QStringLiteral("%1,%2,%3,%4")
-				.arg(tenMetreMileText(context, row.getStartMile() * 0.001), fixed(row.getLeftMpdValue(), 2),
-					fixed(row.getCenterMpdValue(), 2), fixed(row.getRightMpdValue(), 2));
+				.arg(tenMetreMileText(context, row.getStartMile() * 0.001), primary == 0 ? fixed(row.getLeftMpdValue(), 2) : QString(),
+                    project->_IsMMTD ? fixed(row.getCenterMpdValue(), 2) : QString(),
+                    primary == 1 ? fixed(row.getLeftMpdValue(), 2)
+                        : (project->_IsDIRIMTD ? fixed(row.getRightMpdValue(), 2) : QString()));
 			if (!writeUtf8Line(file, line, errorMessage)) return false;
 		}
 		return true;
@@ -2146,7 +2177,9 @@ namespace
 			QStringList() << QStringLiteral("*.dtw"), QDir::Files, QDir::Name);
 		if (files.isEmpty()) return true;
 
-		const int cameraIndex = context.project->get2DProject()->_RutMode == 1 ? 1 : 0;
+		const int cameraIndex = context.project->get2DProject()->_RutMode == 1 ? 1
+            : hnMeasurementChannels::primarySide(QDir(context.basePath).filePath(QStringLiteral("RUT")),
+                QStringLiteral("camera"), false);
 		QSettings settings(QDir(context.basePath).filePath(
 			QStringLiteral("camera%1/rutcfg.ini").arg(cameraIndex)), QSettings::IniFormat);
 		const int horizontalPixels = settings.value(QStringLiteral("camera/hpixel"), 2048).toInt();
@@ -2380,7 +2413,9 @@ namespace
 			}
 			const double mile = context.startMile + context.direction * point * 0.001;
 			if (!writeUtf8Line(file, QStringLiteral("%1,%2,%3,%4")
-				.arg(fixed(mile * 0.001, 6), fixed(values[0], 2), fixed(values[1], 2), fixed(values[2], 2)), errorMessage))
+				.arg(fixed(mile * 0.001, 6), left.available() ? fixed(values[0], 2) : QString(),
+                    middle.available() ? fixed(values[1], 2) : QString(),
+                    right.available() ? fixed(values[2], 2) : QString()), errorMessage))
 				return false;
 			if (point > 0 && (point % 500000) == 0 && callback)
 			{
@@ -2460,11 +2495,23 @@ namespace
 					return false;
 				}
 				const int fieldCount = header.split(QLatin1Char(',')).size();
-				for (int sample = 0; sample < 5 && !input.atEnd(); ++sample)
+				const bool checkSides = directory == QStringLiteral("IRI") || directory == QStringLiteral("RIFile")
+                    || (context.exportStandard == hnGjExportStandard::NationalRoad2026 && directory != QStringLiteral("GPS"));
+                for (int sample = 0; (checkSides || sample < 5) && !input.atEnd(); ++sample)
 				{
 					const QByteArray rowBytes = input.readLine();
 					const QString row = QString::fromUtf8(rowBytes).trimmed();
-					const int rowFieldCount = row.split(QLatin1Char(',')).size();
+					const QStringList fields = row.split(QLatin1Char(','));
+                    const int rowFieldCount = fields.size();
+                    if (checkSides && (rowFieldCount < 3
+                        || fields.at(1).trimmed().isEmpty() != (context.primaryIriSide == 1)
+                        || fields.at(2).trimmed().isEmpty() == (context.primaryIriSide == 1
+                            || context.project->get2DProject()->_IsDIRIMTD)))
+                    {
+                        errorMessage = QStringLiteral("导出侧别与工程通道不一致：%1，第 %2 行。")
+                            .arg(file.absoluteFilePath()).arg(sample + 2);
+                        return false;
+                    }
 					// 二维软件的 2026 GPS 模板表头把末尾两个核对值合并命名为“桩号核对”，数据仍为两列。
 					const bool compatibleNationalGps = context.exportStandard == hnGjExportStandard::NationalRoad2026
 						&& directory == QStringLiteral("GPS") && rowFieldCount == fieldCount + 1;

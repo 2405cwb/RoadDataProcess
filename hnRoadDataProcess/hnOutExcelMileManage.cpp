@@ -1,6 +1,7 @@
 #include "hnOutExcelMileManage.h"
 #include "hnDiseaseAreaReview.h"
 #include <QSet>
+#include "hnMeasurementChannels.h"
 #include "hnReportDiseaseSeverity.h"
 #include "hnCityReportSegmenter.h"
 #include <QtMath>
@@ -760,7 +761,9 @@ bool hnOutExcelMileManage::readRutDiseaseDepths(QVector<hnOutExcelMile>& miles, 
 {
 	// 从同一批原始车辙采样同时求每米左右均值和较深轮迹代表值。
 	QString resultPath = m_project->get2DProject()->getBasePath();
-	QString leftpath = resultPath + "\\Rut\\camera0\\orirut.txt";
+	QString leftpath = resultPath + QStringLiteral("/Rut/camera%1/orirut.txt").arg(
+        hnMeasurementChannels::primarySide(resultPath + QStringLiteral("/Rut"), QStringLiteral("camera"),
+            m_project->get2DProject()->_RutMode == 1));
 	QString rightPath = resultPath + "\\Rut\\camera1\\orirut.txt";
 
 	QFile file(leftpath);
@@ -1740,7 +1743,8 @@ bool hnOutExcelMileManage::writeIriValue(bool& hasLeftIRI, bool& hasRightIRI, do
 {
 	//获得平整度
 	QString iriResultPath = m_project->get2DProject()->getIRIPath();
-	QString leftIriPath = iriResultPath + "\\DAQ0\\" + "IRI_" + QString::number(10) + "m.txt";
+	QString leftIriPath = iriResultPath + QStringLiteral("/%1/").arg(hnMeasurementChannels::daq(
+		hnMeasurementChannels::primarySide(iriResultPath, QStringLiteral("DAQ"), m_project->get2DProject()->_IsDIRIMTD))) + "IRI_" + QString::number(10) + "m.txt";
 	QString reftIriPath = iriResultPath + "\\DAQ1\\" + "IRI_" + QString::number(10) + "m.txt";
 	QFile file(leftIriPath);
 	QStringList lists;
@@ -2029,7 +2033,8 @@ bool hnOutExcelMileManage::writeSpeedValue(QVector<hnOutExcelMile>& miles, doubl
 {
 	bool hasValue = false;
 	QString  resultPath = m_project->get2DProject()->getIRIPath();
-	const QString leftSpeedPath = resultPath + "\\DAQ0\\" + "Speed_" + QString::number(10) + "m.txt";
+	const QString leftSpeedPath = resultPath + QStringLiteral("/%1/").arg(hnMeasurementChannels::daq(
+		hnMeasurementChannels::primarySide(resultPath, QStringLiteral("DAQ"), m_project->get2DProject()->_IsDIRIMTD))) + "Speed_" + QString::number(10) + "m.txt";
 	const QString rightSpeedPath = resultPath + "\\DAQ1\\" + "Speed_" + QString::number(10) + "m.txt";
 	QString speedPath = leftSpeedPath;
 	QFile file(speedPath);
@@ -2243,7 +2248,8 @@ bool hnOutExcelMileManage::writeSpeedValue(QVector<hnOutExcelMile>& miles, doubl
 bool  hnOutExcelMileManage::writePbiValue(QVector<hnOutExcelMile>& miles)
 {
 	QString iriResultPath = m_project->get2DProject()->getIRIPath();
-	QString leftPath = iriResultPath + "\\DAQ0\\" + "resample.txt";
+	QString leftPath = iriResultPath + QStringLiteral("/%1/").arg(hnMeasurementChannels::daq(
+		hnMeasurementChannels::primarySide(iriResultPath, QStringLiteral("DAQ"), m_project->get2DProject()->_IsDIRIMTD))) + "resample.txt";
 	QString reftPath = iriResultPath + "\\DAQ1\\" + "resample.txt";
 
 
@@ -2566,7 +2572,9 @@ bool hnOutExcelMileManage::writeRutValue()
 {
 
 	QString resultPath = m_project->get2DProject()->getBasePath();
-	QString leftpath = resultPath + "\\Rut\\camera0\\orirut.txt";
+	QString leftpath = resultPath + QStringLiteral("/Rut/camera%1/orirut.txt").arg(
+        hnMeasurementChannels::primarySide(resultPath + QStringLiteral("/Rut"), QStringLiteral("camera"),
+            m_project->get2DProject()->_RutMode == 1));
 	QString rightPath = resultPath + "\\Rut\\camera1\\orirut.txt";
 
 	QFile file(leftpath);
@@ -2812,7 +2820,8 @@ bool hnOutExcelMileManage::writeMtdValue()
 {
 	bool hasValue = false;
 	QString  resultPath = m_project->get2DProject()->getIRIPath();
-	QString lPath = resultPath + "\\Laser0\\" + "MTD_" + QString::number(10) + "m.txt";
+	QString lPath = resultPath + QStringLiteral("/Laser%1/").arg(
+		hnMeasurementChannels::primarySide(resultPath, QStringLiteral("Laser"), m_project->get2DProject()->_IsDIRIMTD)) + "MTD_" + QString::number(10) + "m.txt";
 	QString rPath = resultPath + "\\Laser1\\" + "MTD_" + QString::number(10) + "m.txt";
 	QString cPath = resultPath + "\\Laser2\\" + "MTD_" + QString::number(10) + "m.txt";
 	QFile file(lPath);
@@ -3167,7 +3176,8 @@ bool hnOutExcelMileManage::writeMpdValue()
 {
 	bool hasValue = false;
 	QString  resultPath = m_project->get2DProject()->getIRIPath();
-	QString lPath = resultPath + "\\Laser0\\" + "MPD_" + QString::number(10) + "m.txt";
+	QString lPath = resultPath + QStringLiteral("/Laser%1/").arg(
+		hnMeasurementChannels::primarySide(resultPath, QStringLiteral("Laser"), m_project->get2DProject()->_IsDIRIMTD)) + "MPD_" + QString::number(10) + "m.txt";
 	QString rPath = resultPath + "\\Laser1\\" + "MPD_" + QString::number(10) + "m.txt";
 	QString cPath = resultPath + "\\Laser2\\" + "MPD_" + QString::number(10) + "m.txt";
 	QFile file(lPath);

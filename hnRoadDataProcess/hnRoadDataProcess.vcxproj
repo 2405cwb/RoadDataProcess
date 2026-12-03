@@ -299,6 +299,8 @@
     <ClInclude Include="hnRuralEvaluationUnitMerger.h" />
     <ClInclude Include="hnDiagnosticResultDialog.h" />
     <ClInclude Include="hnProjectDiagnosticService.h" />
+    <ClInclude Include="hnSimpleProjectExportPaths.h" />
+    <ClInclude Include="hnSimpleProjectRoadSamples.h" />
     <ClInclude Include="hnProjectImportValidator.h" />
     <QtMoc Include="hnXlsxInterface.h" />
   </ItemGroup>

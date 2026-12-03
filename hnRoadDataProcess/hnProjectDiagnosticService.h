@@ -94,6 +94,10 @@ public:
      * @param includeRawRutData 是否复制二维工程根目录下的 camera0。
      * @return 导出成功返回 true，否则返回 false。
      */
+    // Export path validation is also enforced by the service before creating files.
+    bool validateExportDirectory(hnPro::hnProject* project,
+        const QString& targetDirectory, QString& error) const;
+
     bool exportDiagnosticPackage(
         hnPro::hnProject* project,
         const QString& targetDirectory,

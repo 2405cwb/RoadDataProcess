@@ -128,18 +128,18 @@ CalculationThread::CalculationThread(CalculationType type, int taskId, hnPro::hn
 void CalculationThread::StartIRMThread(hnPro::hnProject* pro, const QString iriPath, const QString& daqBasePath, const QString& resamplePath, int side)
 {
 	bool datasrc = JudgMTDval(iriPath, side);
-	auto project2D = pro->get2DProject();
-
 	int effectiveLength =pro->getCurProSetInfo().dLength;
 
-	int markedRoadLength =
-		std::abs(project2D->_EndMile - project2D->_StartMile);
-
-	if (markedRoadLength > 0)
-	{
-		effectiveLength =
-			(std::min)(effectiveLength, markedRoadLength);
-	}
+	// 暂停按工程起终点桩号限制平整度计算长度。
+	// auto project2D = pro->get2DProject();
+	// int markedRoadLength =
+	// 	std::abs(project2D->_EndMile - project2D->_StartMile);
+	//
+	// if (markedRoadLength > 0)
+	// {
+	// 	effectiveLength =
+	// 		(std::min)(effectiveLength, markedRoadLength);
+	// }
 
 	GenerateIRI_NEW(
 		resamplePath.toStdString(),
@@ -820,7 +820,9 @@ void CalculationThread::GenerateIRI_NEW(const std::string& fpath, int vallen, co
 
 		// 写入输出
 		swIRI << ++iricnt << " " << irival << "\n";
-		swspeed << iricnt << " " << speedval << "\n";
+		const double speedDistance = ((len - 1) % plusenum) * DeltLen;
+		const double tailSpeed = (etime - stime) > 0.0 ? speedDistance / (etime - stime) * 3.6 : 0.0;
+		swspeed << iricnt << " " << tailSpeed << "\n";
 	}
 
 	// 步骤8: 关闭输出文件
@@ -2406,7 +2408,8 @@ void CalculationThread::ComputeMTD(const QString& prj, int side, int featurelen,
 	qint64 lasvalCount = 0;
 	ulong framecnt = 0;
 	QFile fmtd(fname);
-	int lasFileCount = lasfile.size();
+	const int lasFileCount = lasfile.size();
+	const qint64 samplesPerWindow = static_cast<qint64>(featurelen) * 1000 / m_laspnum;
 
 	if (hasMtdResult || fmtd.open(QIODevice::WriteOnly | QIODevice::Text))
 	{
@@ -2440,67 +2443,74 @@ void CalculationThread::ComputeMTD(const QString& prj, int side, int featurelen,
 			QVector<QString> temps;
 			int ceshiInt = 0;
 			//更新总迭代次数   
-			for (qint64 i = 0; i < framenum; ++i, ++framecnt)
+			for (qint64 i = 0; i < framenum || (filecnt + 1 == lasFileCount && samplesPerWindow > 0
+				&& framecnt % static_cast<ulong>(samplesPerWindow) == 0 && !m_IsMTDFrame0
+				&& m_SMTDdCnt + 1 == m_SMTDdnum && m_laserYIdx + 1 == MTDPOINT); ++i, ++framecnt)
 			{
 				if (m_stopRequested)
 				{
 					return;
 				}
-				fileLf.seek(fileLf.pos() + 16);
-				in >> ttval;
-				if (in.status() != QDataStream::Ok)
+				// 整窗仅缺末端点时沿用最后一次实测值，避免漏出整窗。
+				if (i < framenum)
 				{
-					emit error(QStringLiteral("读取激光采样记录失败：\n%1").arg(lf));
-					return;
-				}
-				ceshiInt++;
-				if (ttval < 201) ttval = 200;
-				else if (ttval > 399) ttval = 400;
-				else
-				{
-
-					if (ptcnt < 25)
+					fileLf.seek(fileLf.pos() + 16);
+					in >> ttval;
+					if (in.status() != QDataStream::Ok)
 					{
-						filtersum += ttval;
-
-						++ptcnt;
+						emit error(QStringLiteral("读取激光采样记录失败：\n%1").arg(lf));
+						return;
 					}
-					if (value1M.size() < 500) //记录500-》1m数据 
+					ceshiInt++;
+					if (ttval < 201) ttval = 200;
+					else if (ttval > 399) ttval = 400;
+					else
 					{
+
+						if (ptcnt < 25)
+						{
+							filtersum += ttval;
+
+							++ptcnt;
+						}
+						if (value1M.size() < 500) //记录500-》1m数据
+						{
+							value1M.push_back(ttval);
+						}
+					}
+					if (value1M.size() >= 500)
+					{
+						value1M.remove(0);
 						value1M.push_back(ttval);
 					}
-				}
-				if (value1M.size() >= 500)
-				{
-					value1M.remove(0);
-					value1M.push_back(ttval);
-				}
-				rawLaserValue = ttval;
-				//取25个点，是因为平整度的纵断面原始是50mm的采样间距，构造的激光数字信号是2mm的采样间距，所以取25个点，
-				//先把平整度的纵断面原始激光数据做个去噪，然后得到平整度纵断面数据里面差距最大值作为构造的激光数字信号去噪的差值阈值
-				if (ptcnt >= 25)
-				{
-					filtermean = filtersum / ptcnt;
-					if (qAbs(filtermean - ttval) > threshval)
+					rawLaserValue = ttval;
+					//取25个点，是因为平整度的纵断面原始是50mm的采样间距，构造的激光数字信号是2mm的采样间距，所以取25个点，
+					//先把平整度的纵断面原始激光数据做个去噪，然后得到平整度纵断面数据里面差距最大值作为构造的激光数字信号去噪的差值阈值
+					if (ptcnt >= 25)
 					{
-						ttval = oldttval;
+						filtermean = filtersum / ptcnt;
+						if (qAbs(filtermean - ttval) > threshval)
+						{
+							ttval = oldttval;
+						}
+						filtersum = filtersum + ttval - filtermean;
 					}
-					filtersum = filtersum + ttval - filtermean;
+					QVector<double> tempSort(value1M);
+					std::sort(tempSort.begin(), tempSort.end());
+					if (value1M.size() > 0)
+					{
+						oldttval = tempSort[tempSort.size() / 2];
+					}
+					lasvalStream << QString::number(rawLaserValue, 'g', 17) << QLatin1Char('\t')
+						<< QString::number(ttval, 'g', 17) << QLatin1Char('\n');
+					++lasvalCount;
+					if (lasvalStream.status() != QTextStream::Ok)
+					{
+						emit error(QStringLiteral("写入纹理原始数据失败：\n%1\n%2").arg(lasvalPath, lasvalFile.errorString()));
+						return;
+					}
 				}
-				QVector<double> tempSort(value1M);
-				std::sort(tempSort.begin(), tempSort.end());
-				if (value1M.size() > 0)
-				{
-					oldttval = tempSort[tempSort.size() / 2];
-				}
-				lasvalStream << QString::number(rawLaserValue, 'g', 17) << QLatin1Char('\t')
-					<< QString::number(ttval, 'g', 17) << QLatin1Char('\n');
-				++lasvalCount;
-				if (lasvalStream.status() != QTextStream::Ok)
-				{
-					emit error(QStringLiteral("写入纹理原始数据失败：\n%1\n%2").arg(lasvalPath, lasvalFile.errorString()));
-					return;
-				}
+
 				if (m_IsMTDFrame0)
 				{
 					if (++m_SMTDSubcnt >= m_SMTDSubnum)
@@ -2668,7 +2678,7 @@ void CalculationThread::ComputeMPD(const QString& prj, int side, int featurelen,
 			br.setByteOrder(QDataStream::LittleEndian);
 
 			double tMile = 0;
-			for (int i = 0; i < framenum; ++i, ++framecnt)
+			for (int i = 0; i < framenum; ++i)
 			{
 				if (m_stopRequested)
 				{
@@ -2720,11 +2730,8 @@ void CalculationThread::ComputeMPD(const QString& prj, int side, int featurelen,
 				{
 					oldttval = tempSort[tempSort.size() / 2];
 				}
-				if (framecnt < MPDPointNum)
-				{
-					laserY[framecnt] = ttval;
-				}
-				else
+				laserY[framecnt++] = ttval;
+				if (framecnt == MPDPointNum)
 				{
 					YMax1 = -10000;
 					YMax2 = -10000;
@@ -2770,7 +2777,6 @@ void CalculationThread::ComputeMPD(const QString& prj, int side, int featurelen,
 					}
 
 					framecnt = 0;
-					laserY[framecnt] = ttval;
 				}
 
 			}

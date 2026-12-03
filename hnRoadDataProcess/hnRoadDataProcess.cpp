@@ -5474,52 +5474,134 @@ void hnRoadDataProcess::slot_exportRoutePhotos()
 
 void hnRoadDataProcess::slot_outSimpleProject()
 {
-	if (!m_projects->isOpenProject())
-	{
-		QMessageBox::warning(this, QStringLiteral("提示"), QStringLiteral("请先打开工程。"));
-		return;
-	}
+    const QString title = QStringLiteral("导出简易工程");
+    if (!m_projects->isOpenProject())
+    {
+        QMessageBox::warning(this, title, QStringLiteral("请先打开需要导出的工程。"));
+        return;
+    }
+    hnPro::hnProject* currentProject = hnDataManager::getDataManager()->getCurrentProject();
+    if (currentProject == nullptr)
+    {
+        QMessageBox::warning(this, title, QStringLiteral("当前工程不可用，请重新打开工程。"));
+        return;
+    }
 
-	hnPro::hnProject* currentProject = hnDataManager::getDataManager()->getCurrentProject();
-	if (currentProject == nullptr)
-	{
-		QMessageBox::warning(this, QStringLiteral("提示"), QStringLiteral("当前工程不可用。"));
-		return;
-	}
+    hnProjectDiagnosticService diagnosticService;
+    QString outputDirectory;
+    while (true)
+    {
+        QFileDialog directoryDialog(this, title + QStringLiteral(" — 选择输出目录"));
+        directoryDialog.setOption(QFileDialog::DontUseNativeDialog);
+        directoryDialog.setMinimumWidth(760);
+        directoryDialog.setFileMode(QFileDialog::Directory);
+        directoryDialog.setOption(QFileDialog::ShowDirsOnly);
+        directoryDialog.setLabelText(QFileDialog::Accept, QStringLiteral("选择输出目录"));
+        directoryDialog.setLabelText(QFileDialog::Reject, QStringLiteral("取消"));
+        directoryDialog.setLabelText(QFileDialog::FileName,
+            QStringLiteral("输出目录（路面图最多五张；请勿选择源工程的上级或内部目录）："));
+        if (directoryDialog.exec() != QDialog::Accepted || directoryDialog.selectedFiles().isEmpty())
+        {
+            return;
+        }
+        outputDirectory = directoryDialog.selectedFiles().first();
+        QString error;
+        if (diagnosticService.validateExportDirectory(currentProject, outputDirectory, error))
+        {
+            break;
+        }
+        QMessageBox::warning(this, QStringLiteral("输出目录不可用"), error);
+    }
 
-	hnProjectDiagnosticService diagnosticService;
-	bool includeRawRutData = false;
-	QString rawRutCameraDirectory;
-	if (diagnosticService.hasRawRutData(currentProject, rawRutCameraDirectory))
-	{
-		QMessageBox rawRutQuestion(this);
-		rawRutQuestion.setWindowTitle(QStringLiteral("导出车辙原始数据"));
-		rawRutQuestion.setIcon(QMessageBox::Question);
-		rawRutQuestion.setText(QStringLiteral("检测到工程存在车辙原始数据，是否一并导出？"));
-		rawRutQuestion.setInformativeText(
-			QStringLiteral("选择“是”将导出整个 camera0 目录，文件可能较大，导出时间会相应增加。\n\n%1")
-			.arg(rawRutCameraDirectory));
-		rawRutQuestion.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
-		rawRutQuestion.setDefaultButton(QMessageBox::No);
-		includeRawRutData = rawRutQuestion.exec() == QMessageBox::Yes;
-	}
+    bool includeRawRutData = false;
+    QString rawRutCameraDirectory;
+    if (diagnosticService.hasRawRutData(currentProject, rawRutCameraDirectory))
+    {
+        QMessageBox question(QMessageBox::Question, title,
+            QStringLiteral("是否一并导出车辙原始数据？"),
+            QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel, this);
+        question.setInformativeText(QStringLiteral("选择“是”将复制整个 camera0 目录，文件可能较大。\n"
+            "选择“否”继续导出简易工程，选择“取消”退出。\n\n%1")
+            .arg(QDir::toNativeSeparators(rawRutCameraDirectory)));
+        question.setButtonText(QMessageBox::Yes, QStringLiteral("包含原始数据"));
+        question.setButtonText(QMessageBox::No, QStringLiteral("仅简易工程"));
+        question.setButtonText(QMessageBox::Cancel, QStringLiteral("取消导出"));
+        question.setDefaultButton(QMessageBox::No);
+        const int answer = question.exec();
+        if (answer != QMessageBox::Yes && answer != QMessageBox::No)
+        {
+            return;
+        }
+        includeRawRutData = answer == QMessageBox::Yes;
+    }
 
-	const QString outputDirectory = QFileDialog::getExistingDirectory(this, QStringLiteral("请选择诊断包输出目录"));
-	if (outputDirectory.isEmpty())
-	{
-		return;
-	}
+    QProgressDialog progress(QStringLiteral("正在导出：%1\n输出目录：%2\n请等待导出完成。")
+        .arg(currentProject->getProjectName(), QDir::toNativeSeparators(outputDirectory)), QString(), 0, 0, this);
+    progress.setWindowTitle(title);
+    progress.setWindowModality(Qt::ApplicationModal);
+    progress.setCancelButton(nullptr);
+    progress.setMinimumDuration(0);
+    progress.show();
+    QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+    m_outSimpleProjectAction->setEnabled(false);
+    ProjectDiagnosticResult result;
+    QString packagePath;
+    bool isSuccessful = false;
+    QString exceptionMessage;
+    try
+    {
+        isSuccessful = diagnosticService.exportDiagnosticPackage(currentProject, outputDirectory,
+            result, packagePath, includeRawRutData);
+    }
+    catch (const std::exception& error)
+    {
+        exceptionMessage = QString::fromLocal8Bit(error.what());
+    }
+    catch (...)
+    {
+        exceptionMessage = QStringLiteral("发生未知错误，请检查输出目录权限和磁盘空间。");
+    }
+    m_outSimpleProjectAction->setEnabled(true);
+    progress.close();
 
-	ProjectDiagnosticResult result;
-	QString packagePath;
-	const bool isSuccessful = diagnosticService.exportDiagnosticPackage(
-		currentProject,
-		outputDirectory,
-		result,
-		packagePath,
-		includeRawRutData);
-	QMessageBox::information(this, QStringLiteral("诊断包导出"), isSuccessful ? QStringLiteral("诊断包导出完成：%1").arg(packagePath) : QStringLiteral("诊断包导出失败。"));
-	return;
+    QStringList details;
+    if (!exceptionMessage.isEmpty())
+    {
+        details << exceptionMessage;
+    }
+    for (int index = 0; index < result.issues.size(); ++index)
+    {
+        const ProjectDiagnosticIssue& issue = result.issues.at(index);
+        if (issue.severity != ProjectDiagnosticInfo)
+        {
+            details << issue.message + QStringLiteral("\n") + QDir::toNativeSeparators(issue.path);
+        }
+    }
+    const bool hasIssues = !details.isEmpty();
+    QMessageBox message(this);
+    message.setWindowTitle(title);
+    message.setIcon(!isSuccessful ? QMessageBox::Critical : (hasIssues ? QMessageBox::Warning : QMessageBox::Information));
+    message.setText(!isSuccessful ? QStringLiteral("简易工程导出失败。") :
+        (hasIssues ? QStringLiteral("简易工程已导出，请查看检查提示。") : QStringLiteral("简易工程导出完成。")));
+    message.setInformativeText(isSuccessful ? QStringLiteral("工程：%1\n保存位置：%2")
+        .arg(currentProject->getProjectName(), QDir::toNativeSeparators(packagePath)) :
+        QStringLiteral("工程：%1\n输出目录：%2\n未完成的 .building 目录可能保留，请勿当作完整工程使用。\n请查看详细信息后重试。")
+        .arg(currentProject->getProjectName(), QDir::toNativeSeparators(outputDirectory)));
+    if (hasIssues)
+    {
+        message.setDetailedText(details.join(QStringLiteral("\n\n")));
+    }
+    QPushButton* openButton = nullptr;
+    if (isSuccessful)
+    {
+        openButton = message.addButton(QStringLiteral("打开输出目录"), QMessageBox::ActionRole);
+    }
+    message.addButton(QStringLiteral("确定"), QMessageBox::AcceptRole);
+    message.exec();
+    if (openButton != nullptr && message.clickedButton() == openButton)
+    {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(packagePath));
+    }
 }
 
 #if 0
@@ -7727,6 +7809,7 @@ void hnRoadDataProcess::slot_outputExcel()
 	}
 	hnPro::hnProjectManager* manager = hnApp::hnDataManager::getDataManager()->getProjectManager();
 	auto allPorject = manager->getAllBaseProject();
+	// 零面积问题按报表实际范围检查，不能在报表选择前阻断整批工程。
 	QString compatibilityError;
 	if (!hnOutputExcelDialog::validateProjectCompatibility(allPorject, compatibilityError))
 	{

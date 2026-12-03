@@ -1,4 +1,7 @@
 #include "hnProjectDiagnosticService.h"
+#include "hnMeasurementChannels.h"
+#include "hnSimpleProjectExportPaths.h"
+#include "hnSimpleProjectRoadSamples.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -251,6 +254,30 @@ bool hnProjectDiagnosticService::writeManifest(
     return true;
 }
 
+bool hnProjectDiagnosticService::validateExportDirectory(
+    hnPro::hnProject* project, const QString& targetDirectory, QString& error) const
+{
+    if (project == nullptr)
+    {
+        error = QStringLiteral("当前工程不可用，请重新打开工程。");
+        return false;
+    }
+    QStringList sources;
+    sources << project->getAbsulotelyPath();
+    const hnCommon::PROJECT_TYPE type = project->getProjectType();
+    if (type == hnCommon::PROJECT_2D_TYPE || type == hnCommon::PROJECT_23D_TYPE)
+    {
+        sources << project->get2DProPath();
+    }
+    if (type == hnCommon::PROJECT_XD_3D_TYPE || type == hnCommon::PROJECT_JD_3D_TYPE ||
+        type == hnCommon::PROJECT_23D_TYPE)
+    {
+        sources << QDir(project->get3DProPath()).filePath(project->get3DProName());
+    }
+    hnSimpleProjectExportPaths paths;
+    return paths.validate(sources, targetDirectory, error);
+}
+
 bool hnProjectDiagnosticService::exportDiagnosticPackage(
     hnPro::hnProject* project,
     const QString& targetDirectory,
@@ -264,6 +291,13 @@ bool hnProjectDiagnosticService::exportDiagnosticPackage(
     {
         addIssue(result, ProjectDiagnosticError, QStringLiteral("EXPORT_ARGUMENT_INVALID"),
             QStringLiteral("诊断包输出目录或当前工程无效。"));
+        return false;
+    }
+
+    QString pathError;
+    if (!validateExportDirectory(project, targetDirectory, pathError))
+    {
+        addIssue(result, ProjectDiagnosticError, QStringLiteral("EXPORT_PATH_CONFLICT"), pathError, targetDirectory);
         return false;
     }
 
@@ -306,7 +340,9 @@ bool hnProjectDiagnosticService::exportDiagnosticPackage(
             << QStringLiteral("Setting.ini") << QStringLiteral("ProjectInfo.txt")
             << QStringLiteral("Dmi2Mile.txt") << QStringLiteral("MileStoneCaliInfo.txt")
             << QStringLiteral("GPS2Mile.txt") << QStringLiteral("RoadTypeInfo.txt")
-            << QStringLiteral("2d3dDiffSetting.ini");
+            << QStringLiteral("2d3dDiffSetting.ini") << QStringLiteral("CamSetting.ini")
+            << QStringLiteral("mirroredSetting.ini") << QStringLiteral("RoadImg/LineCamValidArea.ini")
+            << QStringLiteral("RoadImg/Camera0/LineCamSetting.ini");
         for (int fileIndex = 0; fileIndex < required2DFiles.size(); ++fileIndex)
         {
             const QString relativePath = required2DFiles.at(fileIndex);
@@ -327,6 +363,17 @@ bool hnProjectDiagnosticService::exportDiagnosticPackage(
             copyFile(QDir(source2DPath).filePath(relativePath), QDir(destination2DPath).filePath(relativePath), result, false);
         }
 
+        // 修正参数按通道保留，设备未提供修正参数时无需提示缺失。
+        for (int channel = 0; channel < 2; ++channel)
+        {
+            const QString relativePath = QStringLiteral("IRIMTD/DAQ%1/Coeff.dat").arg(channel);
+            const QString sourcePath = QDir(source2DPath).filePath(relativePath);
+            if (QFileInfo(sourcePath).isFile())
+            {
+                copyFile(sourcePath, QDir(destination2DPath).filePath(relativePath), result, true);
+            }
+        }
+
         if (includeRawRutData)
         {
             copyDirectory(
@@ -341,8 +388,14 @@ bool hnProjectDiagnosticService::exportDiagnosticPackage(
         {
             if (project2D->_IsRoad)
             {
-                copyImageSamples(QStringLiteral("路面"), project2D->getRoadPicturePath(),
-                    temporaryDir.filePath(QStringLiteral("诊断样图/路面")), result);
+                hnSimpleProjectRoadSamples sampler;
+                const QString sourceCamera = QDir(source2DPath).filePath(QStringLiteral("RoadImg/Camera0"));
+                const QStringList samples = sampler.select(sourceCamera);
+                for (int sampleIndex = 0; sampleIndex < samples.size(); ++sampleIndex)
+                {
+                    const QString relativePath = QDir(source2DPath).relativeFilePath(samples.at(sampleIndex));
+                    copyFile(samples.at(sampleIndex), QDir(destination2DPath).filePath(relativePath), result, true);
+                }
             }
             if (project2D->_IsStreet)
             {
@@ -634,15 +687,59 @@ void hnProjectDiagnosticService::check2DProject(
             project2D->getRightStreetPicturePath(), project2D->_StreeRightImgDis, expectedLength);
         checkImageSequenceChannel(result, project2DPath, QStringLiteral("StreetImg/Camera1"));
     }
+    const QDir rutRoot(QDir(project2DPath).filePath(QStringLiteral("RUT")));
+    const bool dualRut = project2D->_RutMode == 1;
     if (project2D->_IsRut)
     {
-        checkRequiredFile(result, QDir(project2DPath).filePath(QStringLiteral("RUT/camera0/orirut.txt")),
-            QStringLiteral("RUT_DATA_MISSING"), QStringLiteral("车辙数据文件"), false);
+        const int primary = hnMeasurementChannels::primarySide(rutRoot.absolutePath(),
+            QStringLiteral("camera"), dualRut);
+        for (int side = primary; side <= (dualRut ? 1 : primary); ++side)
+        {
+            checkRequiredFile(result, rutRoot.filePath(QStringLiteral("camera%1/orirut.txt").arg(side)),
+                QStringLiteral("RUT_DATA_MISSING"), QStringLiteral("\u8f66\u8f99\u7ed3\u679c\u6587\u4ef6"), false);
+        }
     }
-    if (project2D->_IsIRIMTD)
+    const QDir measurementRoot(QDir(project2DPath).filePath(QStringLiteral("IRIMTD")));
+    const bool laserLeft = QDir(measurementRoot.filePath(QStringLiteral("Laser0"))).exists();
+    const bool laserRight = QDir(measurementRoot.filePath(QStringLiteral("Laser1"))).exists();
+    const bool laserMiddle = QDir(measurementRoot.filePath(QStringLiteral("Laser2"))).exists();
+    if (laserLeft || laserRight || laserMiddle || project2D->_IsMMTD)
     {
-        checkRequiredFile(result, QDir(project2DPath).filePath(QStringLiteral("IRIMTD/DAQ0/IRI_10m.txt")),
-            QStringLiteral("IRI_DATA_MISSING"), QStringLiteral("IRI 数据文件"), false);
+        const bool mismatch = !project2D->_IsIRIMTD
+            || (project2D->_IsDIRIMTD != (laserLeft && laserRight))
+            || (project2D->_IsMMTD != laserMiddle);
+        if (mismatch)
+        {
+            addIssue(result, ProjectDiagnosticWarning, QStringLiteral("TEXTURE_CHANNELS"),
+                QStringLiteral("\u7eb9\u7406\u901a\u9053\u4e0e Setting.ini \u4e0d\u4e00\u81f4\u3002"), measurementRoot.absolutePath());
+        }
+    }
+    const bool hasLeft = QDir(measurementRoot.filePath(QStringLiteral("DAQ0"))).exists();
+    const bool hasRight = QDir(measurementRoot.filePath(QStringLiteral("DAQ1"))).exists();
+    if (hasLeft || hasRight || project2D->_IsIRIMTD)
+    {
+        const bool mismatch = !project2D->_IsIRIMTD || (!hasLeft && !hasRight)
+            || (project2D->_IsDIRIMTD != (hasLeft && hasRight));
+        const QString sideText = hasLeft && hasRight ? QStringLiteral("\u53cc\u4fa7")
+            : (hasLeft ? QStringLiteral("\u4ec5\u5de6\u4fa7") : (hasRight ? QStringLiteral("\u4ec5\u53f3\u4fa7") : QStringLiteral("\u7f3a\u5c11\u901a\u9053")));
+        addIssue(result, mismatch ? ProjectDiagnosticWarning : ProjectDiagnosticInfo,
+            QStringLiteral("IRI_CHANNELS"), QStringLiteral("\u5e73\u6574\u5ea6\uff1a%1%2")
+                .arg(sideText, mismatch ? QStringLiteral("\uff0c\u4e0e Setting.ini \u4e0d\u4e00\u81f4") : QString()), measurementRoot.absolutePath());
+        if (project2D->_IsIRIMTD)
+        {
+            const int primary = hnMeasurementChannels::primarySide(measurementRoot.absolutePath(),
+                QStringLiteral("DAQ"), project2D->_IsDIRIMTD);
+            for (int side = primary; side <= (project2D->_IsDIRIMTD ? 1 : primary); ++side)
+            {
+                const QDir channel(measurementRoot.filePath(hnMeasurementChannels::daq(side)));
+                checkRequiredFile(result, channel.filePath(QStringLiteral("IRI_10m.txt")),
+                    QStringLiteral("IRI_DATA_MISSING"), QStringLiteral("IRI \u7ed3\u679c\u6587\u4ef6"), false);
+                checkRequiredFile(result, channel.filePath(QStringLiteral("resample.txt")),
+                    QStringLiteral("LP_DATA_MISSING"), QStringLiteral("\u7eb5\u65ad\u9762\u6587\u4ef6"), false);
+                checkRequiredFile(result, channel.filePath(QStringLiteral("Speed_10m.txt")),
+                    QStringLiteral("IRI_SPEED_MISSING"), QStringLiteral("\u68c0\u6d4b\u901f\u5ea6\u6587\u4ef6"), false);
+            }
+        }
     }
 }
 
@@ -873,10 +970,12 @@ bool hnProjectDiagnosticService::copyFile(
             QStringLiteral("无法创建诊断包目标目录。"), destinationDir.absolutePath());
         return false;
     }
-    if (!QFile::copy(sourcePath, destinationPath))
+    QFile sourceFile(sourcePath);
+    if (!sourceFile.copy(destinationPath))
     {
         addIssue(result, ProjectDiagnosticError, QStringLiteral("EXPORT_FILE_COPY_FAILED"),
-            QStringLiteral("无法复制诊断包文件。"), sourcePath);
+            QStringLiteral("无法复制文件：%1\n原因：%2\n目标：%3")
+                .arg(sourcePath, sourceFile.errorString(), destinationPath), sourcePath);
         return false;
     }
     addIssue(result, ProjectDiagnosticInfo, QStringLiteral("EXPORTED_FILE"),
