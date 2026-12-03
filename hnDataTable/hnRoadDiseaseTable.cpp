@@ -1726,7 +1726,8 @@ bool hnRoadDiseaseTable::updateDesignLineMeasurements(const QVector<QPair<hnRoad
 		// 核对读取后的记录未被改动；长度容差兼容既有数据库读取精度。
 		string strSql = "UPDATE [" + strTable + "] SET RealLen=?,ReaWidth=?,Area=? WHERE ID=? AND DrawType=3 AND DiseaseType=0 "
 			"AND RoadStandard=? AND RSurfaceType=? AND Level=? AND abs(Length-?)<=0.0001 "
-			"AND abs(DmiDown-?)<=0.01 AND abs(DmiUp-?)<=0.01 AND coalesce(RealLen,0)=0 AND coalesce(Area,0)=0 AND abs(coalesce(ReaWidth,0)-?)<=0.0001";
+			"AND abs(DmiDown-?)<=0.01 AND abs(DmiUp-?)<=0.01 "
+			"AND coalesce(RealLen,0)+0=? AND coalesce(ReaWidth,0)+0=? AND coalesce(Area,0)+0=?";
 		sqlite3_stmt* pStmt = nullptr;
 		bOk = sqlite3_prepare_v2(pDb, strSql.c_str(), -1, &pStmt, nullptr) == SQLITE_OK &&
 			sqlite3_bind_double(pStmt, 1, measured.dRealLen) == SQLITE_OK &&
@@ -1739,7 +1740,9 @@ bool hnRoadDiseaseTable::updateDesignLineMeasurements(const QVector<QPair<hnRoad
 			sqlite3_bind_double(pStmt, 8, source.dLength) == SQLITE_OK &&
 			sqlite3_bind_double(pStmt, 9, source.dDmiStart) == SQLITE_OK &&
 			sqlite3_bind_double(pStmt, 10, source.dDmiEnd) == SQLITE_OK &&
-			sqlite3_bind_double(pStmt, 11, source.dReaWidth) == SQLITE_OK &&
+			sqlite3_bind_double(pStmt, 11, source.dRealLen) == SQLITE_OK &&
+			sqlite3_bind_double(pStmt, 12, source.dReaWidth) == SQLITE_OK &&
+			sqlite3_bind_double(pStmt, 13, source.dArea) == SQLITE_OK &&
 			sqlite3_step(pStmt) == SQLITE_DONE && sqlite3_changes(pDb) == 1;
 		sqlite3_finalize(pStmt);
 		if (!bOk)

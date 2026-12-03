@@ -2,7 +2,7 @@
 #include "../hnProject/hnProject.h"
 #include "hnDiseaseService.h"
 #include "hnDataManager.h"
-#include "../hnCommon/hnDesignLineMeasure.h"
+#include "hnProjectDesignLineMeasure.h"
 #include <QTemporaryFile>
 
 #include <QDebug>
@@ -180,21 +180,21 @@ void hnDiseaseService::updateLegacyDesignLineMeasurements(QVector<hnRoadDiseaseI
 	{
 		return;
 	}
-	// 识别未计量的旧折线；已有计算结果不因打开工程而覆盖。
+	// 旧零面积和旧的非零结果都按新口径核算；仅把变化的值写回。
 	auto rules = hnApp::hnDataManager::getDataManager()->getTableNamesDiseaseInfoMap(m_project->getBaseStandard(), hnCommon::ROAD_WORK_LARGE_RECT);
 	QVector<int> vecIndexes;
 	QVector<QPair<hnRoadDiseaseInfo, hnRoadDiseaseInfo>> vecChanges;
 	for (int i = 0; i < diseases.size(); i++)
 	{
 		const auto& source = diseases.at(i);
-		if (source.nDrawType != 3 || source.ndiseaseType != 0 || source.dArea != 0.0 || source.dRealLen != 0.0)
+		if (source.nDrawType != 3 || source.ndiseaseType != 0)
 		{
 			continue;
 		}
 		auto measured = source;
-		auto result = hnDesignLineMeasure().measureMatching(measured, rules.value(QString::fromLocal8Bit(source.strDiseaseTableName)));
-		if ((result == hnDesignLineMeasure::Measured || result == hnDesignLineMeasure::BelowThreshold)
-			&& (measured.dRealLen != source.dRealLen || measured.dReaWidth != source.dReaWidth || measured.dArea != source.dArea))
+		auto result = hnProjectDesignLineMeasure().measure(m_project, measured, rules.value(QString::fromLocal8Bit(source.strDiseaseTableName)));
+		hnDesignLineMeasure calculator;
+		if (calculator.hasMeasurements(result) && !calculator.sameMeasurements(source, measured))
 		{
 			vecIndexes.append(i);
 			vecChanges.append(qMakePair(source, measured));

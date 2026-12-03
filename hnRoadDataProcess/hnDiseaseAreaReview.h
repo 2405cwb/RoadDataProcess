@@ -2,7 +2,7 @@
 
 #include "../hnApplication/hnDataManager.h"
 #include "../hnCommon/hnDiseaseAreaRule.h"
-#include "../hnCommon/hnDesignLineMeasure.h"
+#include "../hnApplication/hnProjectDesignLineMeasure.h"
 #include <QString>
 
 // 病害列表、导入汇总和报表前检查共用同一套原因；只读原记录，不用当前参数覆盖历史结果。
@@ -19,33 +19,44 @@ public:
     // 评估已保存的面积及计量证据。无法确认原口径时标记待核对。
     Result inspect(hnPro::hnProject* project, const hnCommon::hnRoadDiseaseInfo& disease) const
     {
-        hnDiseaseAreaRule rule;
-        if (disease.ndiseaseType != 0 || !rule.needsReview(disease.dArea))
+        if (disease.ndiseaseType != 0)
         {
             return { QString(), QString(), false };
         }
 
         const auto mode = project->getBaseDrawType();
-        if (mode == hnCommon::DESIGN && disease.nDrawType == 3 && disease.dArea == 0.0)
+        if (mode == hnCommon::DESIGN && disease.nDrawType == 3)
         {
-            // 正常的零面积只来自有效长度门槛或零纵向投影；其余情况不得带病出 PCI。
+            // 旧成果可能有非零面积；必须确认与当前计量一致，不能用旧面积继续评分。
             const auto rules = hnApp::hnDataManager::getDataManager()->getTableNamesDiseaseInfoMap(project->getBaseStandard(), hnCommon::ROAD_WORK_LARGE_RECT);
             auto measured = disease;
-            auto lineResult = hnDesignLineMeasure().measureMatching(measured, rules.value(QString::fromLocal8Bit(disease.strDiseaseTableName)));
-            if (lineResult == hnDesignLineMeasure::BelowThreshold
-                || (lineResult == hnDesignLineMeasure::Measured && measured.dArea == 0.0))
-            {
-                return { QStringLiteral("不计入"), QStringLiteral("折线未达到面积计入条件。"), false };
-            }
+            auto lineResult = hnProjectDesignLineMeasure().measure(project, measured, rules.value(QString::fromLocal8Bit(disease.strDiseaseTableName)));
             if (lineResult == hnDesignLineMeasure::Unsupported)
             {
-                return { QStringLiteral("待核对"), QStringLiteral("缺少适用的折线计量规则；需面积或板块的病害请改用面状标注。"), true };
+                return { QStringLiteral("待核对"), QStringLiteral("未找到适用的大框计量规则。"), true };
             }
             if (lineResult == hnDesignLineMeasure::Invalid)
             {
-                return { QStringLiteral("计算异常"), QStringLiteral("请检查折线坐标、长度和大框计量参数。"), true };
+                return { QStringLiteral("计算异常"), QStringLiteral("请检查折线坐标、长度和计量参数。"), true };
             }
-            return { QStringLiteral("待核对"), QStringLiteral("折线面积未更新，请检查成果库可写后重新打开工程。"), true };
+            if (!hnDesignLineMeasure().sameMeasurements(disease, measured))
+            {
+                return { QStringLiteral("待核对"), QStringLiteral("折线计量未更新，请检查成果库可写后重新打开工程。"), true };
+            }
+            if (lineResult == hnDesignLineMeasure::BelowThreshold)
+            {
+                return { QStringLiteral("不计入"), QStringLiteral("折线未达到面积计入条件。"), false };
+            }
+            if (lineResult == hnDesignLineMeasure::ZeroArea)
+            {
+                return { QStringLiteral("待核对"), QStringLiteral("外接矩形按大框规则计算的面积为零，请检查尺寸和计量参数。"), true };
+            }
+            return { QString(), QString(), false };
+        }
+        hnDiseaseAreaRule rule;
+        if (!rule.needsReview(disease.dArea))
+        {
+            return { QString(), QString(), false };
         }
         bool bManualBox = disease.nDrawType == 0 && mode == hnCommon::ROAD_WORK_LARGE_RECT;
         bool bGeometry = !disease.vec3dRect.empty();

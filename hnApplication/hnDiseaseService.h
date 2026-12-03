@@ -110,7 +110,7 @@ private:
 	bool isDiseaseInMileRange(const hnCommon::hnRoadDiseaseInfo& disease, double beginMile, double endMile,int split = 10) const;
 
 	QVector<hnCommon::hnRoadDiseaseInfo> getAllDisease();
-	// 首次加载设计工程时补算旧折线，成果库提交后才刷新病害缓存。
+	// 加载设计工程时重算旧折线，成果库提交后才刷新病害缓存。
 	void updateLegacyDesignLineMeasurements(QVector<hnCommon::hnRoadDiseaseInfo>& diseases);
 
 	//0 路面病害
