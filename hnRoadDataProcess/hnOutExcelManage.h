@@ -105,6 +105,9 @@ private:
 	bool exportCZSDPJDJJLB_GZQT(const QString& saveExcelDir, const QString& modelBasePath, double xlslen, hnPro::hnProject*curProject);
 
 	//路面磨耗评价等级记录表   
+	// 按起止桩号和分段长度（米）读取 MTD 并输出路面磨耗 PWI 表。
+	void outPwiReport(const QString& saveExcelDir, const QString& modelBasePath, double xlslen,
+		hnPro::hnProject* curProject, double sMile, double eMile);
 	bool exportLMMHPJDJB(const QString& saveExcelDir, const QString& modelBasePath, double xlslen, hnPro::hnProject*curProject);
 
 	//路面平整度评价等级记录表 

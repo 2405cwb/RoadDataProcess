@@ -12,6 +12,7 @@
 #include "..\HighAccConvertPlane\HighAccuracyPositioning.h"
 #include "..\hnApplication\hnDiseaseService.h"
 #include "hnReportProjectInfo.h"
+#include "hnPwiReportFormula.h"
 #include <algorithm>
 #include "hnCpmsReportWriter.h"
 #include "hnRural5211ReportWriter.h"
@@ -644,21 +645,9 @@ void hnOutExcelManage::outBigRectExcel2018(const QString& saveExcelDir,const QSt
 		}
 		break;
 
-		case 1:		//路面磨耗评价等级统计表
-		{
-			if (curProject->get2DProject()->_IsIRIMTD)
-			{
-				MyQtCommon::MyEquipment setEquip;
-				setEquip.SMTD = true;  //磨耗
-				if (m_xrSetting->outSpeedAndMarkExcel)
-				setEquip.SPEED = true;
-				setEquip.MPD = true;
-				initSegmentInterval(curProject,xlslen, setEquip, sMile, eMile);
-
-				exportLMMHPJDJB(saveExcelDir,modeleBasePath, xlslen, curProject);
-			}
-
-		}
+		case 1:		// 路面磨耗评价等级统计表（PWI）
+			// 磨耗表的取数、错误处理与填表在各规范和模式中保持一致。
+			outPwiReport(saveExcelDir, modeleBasePath, xlslen, curProject, sMile, eMile);
 		break;
 		case 2:		//路面平整度评价等级记录表
 		{
@@ -851,20 +840,9 @@ void hnOutExcelManage::outExcelSmallRectDegreeRoad2018(const QString& saveExcelD
 		}
 		break;
 
-		case 1:		//路面磨耗评价等级统计表
-		{
-			if (curProject->get2DProject()->_IsIRIMTD)
-			{
-				MyQtCommon::MyEquipment setEquip;
-				setEquip.SMTD = true;  //磨耗
-				if (m_xrSetting->outSpeedAndMarkExcel)
-				setEquip.SPEED = true;
-				initSegmentInterval(curProject,xlslen, setEquip, sMile, eMile);
-
-				exportLMMHPJDJB(saveExcelDir,modeleBasePath, xlslen, curProject);
-			}
-
-		}
+		case 1:		// 路面磨耗评价等级统计表（PWI）
+			// 磨耗表的取数、错误处理与填表在各规范和模式中保持一致。
+			outPwiReport(saveExcelDir, modeleBasePath, xlslen, curProject, sMile, eMile);
 		break;
 		case 2:		//路面平整度评价等级记录表
 		{
@@ -1145,21 +1123,9 @@ void hnOutExcelManage::outDesignExcel2018(const QString& saveExcelDir, const QSt
 		}
 		break;
 
-		case 1:		//路面磨耗评价等级统计表
-		{
-			if (curProject->get2DProject()->_IsIRIMTD)
-			{
-				MyQtCommon::MyEquipment setEquip;
-				setEquip.SMTD = true;  //磨耗
-				if (m_xrSetting->outSpeedAndMarkExcel)
-				setEquip.SPEED = true;
-				setEquip.MPD = true;
-				initSegmentInterval(curProject,xlslen, setEquip, sMile, eMile);
-
-				exportLMMHPJDJB(saveExcelDir,modeleBasePath, xlslen, curProject);
-			}
-
-		}
+		case 1:		// 路面磨耗评价等级统计表（PWI）
+			// 磨耗表的取数、错误处理与填表在各规范和模式中保持一致。
+			outPwiReport(saveExcelDir, modeleBasePath, xlslen, curProject, sMile, eMile);
 		break;
 		case 2:		//路面平整度评价等级记录表
 		{
@@ -1451,19 +1417,9 @@ void hnOutExcelManage::outExcelCityRoad(const QString& saveExcelDir, const QStri
 		//	exportLMZHexcel(modeleBasePath, xlslen);
 		//}
 		//break;  
-		case 5:	//路面构造深度MPD评价等级统计表 磨耗
-		{
-			if (curProject->get2DProject()->_IsIRIMTD)
-			{
-
-				MyQtCommon::MyEquipment setEquip;
-				setEquip.MPD = true;
-				if (m_xrSetting->outSpeedAndMarkExcel)
-				setEquip.SPEED = true;
-				initSegmentInterval(curProject,xlslen, setEquip, sMile, eMile);
-				exportGZSD_MPD_PJDJJLB(saveExcelDir, modeleBasePath, xlslen, curProject);
-			}
-		}
+		case 5:		// 路面磨耗评价等级统计表（PWI）
+			// 磨耗表的取数、错误处理与填表在各规范和模式中保持一致。
+			outPwiReport(saveExcelDir, modeleBasePath, xlslen, curProject, sMile, eMile);
 		break;
 		case  6:
 		{
@@ -1728,19 +1684,9 @@ void hnOutExcelManage::outExcelDesignCityRoad(const QString& saveExcelDir, const
 		//	exportLMZHexcel(modeleBasePath, xlslen);
 		//}
 		//break;  
-		case 5:	//路面构造深度MPD评价等级统计表 磨耗
-		{
-			if (curProject->get2DProject()->_IsIRIMTD)
-			{
-
-				MyQtCommon::MyEquipment setEquip;
-				setEquip.MPD = true;
-				if (m_xrSetting->outSpeedAndMarkExcel)
-				setEquip.SPEED = true;
-				initSegmentInterval(curProject,xlslen, setEquip, sMile, eMile);
-				exportGZSD_MPD_PJDJJLB(saveExcelDir, modeleBasePath, xlslen, curProject);
-			}
-		}
+		case 5:		// 路面磨耗评价等级统计表（PWI）
+			// 磨耗表的取数、错误处理与填表在各规范和模式中保持一致。
+			outPwiReport(saveExcelDir, modeleBasePath, xlslen, curProject, sMile, eMile);
 		break;
 		case  6:
 		{
@@ -2261,10 +2207,9 @@ bool hnOutExcelManage::exportLMZHexcel(const QString& saveExcelDir, const QStrin
 		//PBI评价 
 		xlsx.write(QString("L%1").arg(rowCount), nowExcelMile.getPbiEvaluateStr("K", rowCount), xlsx.cellAt("L3")->format());
 
-		//PWI
-		double p2i = nowExcelMile.getPwiValue();
-		xlsx.write(QString("M%1").arg(rowCount), p2i, xlsx.cellAt("M3")->format());
-		//PBI评价 
+		// PWI 分数和等级必须使用同一组 MTD 数据，不混用独立 MPD 指标。
+		xlsx.write(QString("M%1").arg(rowCount), nowExcelMile.getPwiValueStr(), xlsx.cellAt("M3")->format());
+		// PWI 评价
 		xlsx.write(QString("N%1").arg(rowCount), nowExcelMile.getPwiEvaluateStr(), xlsx.cellAt("N3")->format());
 		//PWI评价 
 		QString pqiStr = nowExcelMile.getPqiValue(rowCount, "E", "G", "I", "K", "M");
@@ -2821,105 +2766,173 @@ bool hnOutExcelManage::exportCZSDPJDJJLB_GZQT(const QString& saveExcelDir, const
 	return true;
 }
 
-bool hnOutExcelManage::exportLMMHPJDJB(const QString& saveExcelDir, const QString& modelBasePath, double xlslen, hnPro::hnProject*curProject)
+void hnOutExcelManage::outPwiReport(const QString& saveExcelDir, const QString& modelBasePath, double xlslen,
+	hnPro::hnProject* curProject, double sMile, double eMile)
 {
-	QString tableName = QString::fromLocal8Bit("路面磨耗评价等级记录表.xlsx");
-	QString xlsxTemplatePath = QApplication::applicationDirPath() + modelBasePath + tableName;
+	// 与二维相同，项目须具备构造深度检测数据；独立的 MPD 数据不参与磨耗表。
+	QString qstrError = QStringLiteral("%1：路面磨耗表缺少有效的 MTD 数据或分段结果。").arg(curProject->get2DProName());
+	if (!curProject->get2DProject()->_IsIRIMTD)
+	{
+		if (!m_xrSetting->ExcelErrorMessageList.contains(qstrError))
+		{
+			m_xrSetting->ExcelErrorMessageList.append(qstrError);
+		}
+		return;
+	}
 
-	QFile file(xlsxTemplatePath);
-	if (!file.exists())
+	MyQtCommon::MyEquipment equipment;
+	equipment.SMTD = true;
+	equipment.SPEED = m_xrSetting->outSpeedAndMarkExcel;
+	if (!initSegmentInterval(curProject, xlslen, equipment, sMile, eMile))
 	{
+		// 取数失败时不生成带零值的报表，保留已有的分段错误供用户核查。
+		m_outExcelMileManage->reportExcelError(qstrError);
+		return;
+	}
+	exportLMMHPJDJB(saveExcelDir, modelBasePath, xlslen, curProject);
+}
+
+bool hnOutExcelManage::exportLMMHPJDJB(const QString& saveExcelDir, const QString& modelBasePath, double xlslen, hnPro::hnProject* curProject)
+{
+	// 继续使用当前规范和模式的外部模板，出表时纠正旧模板表头，无需更新客户已有模板。
+	QString qstrTemplate = QApplication::applicationDirPath() + modelBasePath + QStringLiteral("路面磨耗评价等级记录表.xlsx");
+	QString qstrFileName = curProject->get2DProName() + "_" + addMetersToTable(xlslen, QStringLiteral("PWI.xlsx"));
+	if (!QFileInfo::exists(qstrTemplate))
+	{
+		m_outExcelMileManage->reportExcelError(QStringLiteral("缺少路面磨耗报表模板：%1").arg(qstrTemplate));
 		return false;
 	}
-	//加载表格模板
-	Document xlsx(xlsxTemplatePath);
-	//给table名字 加米
-	tableName =  addMetersToTable(xlslen, tableName);
-	tableName = m_outExcelMileManage->getProject()->get2DProName() + "_" + tableName;
-	if (!xlsx.selectSheet("Sheet1"))
+
+	Document xlsx(qstrTemplate);
+	if (!xlsx.selectSheet(QStringLiteral("Sheet1")) || !xlsx.cellAt("J4") || !xlsx.cellAt("M4"))
 	{
+		m_outExcelMileManage->reportExcelError(QStringLiteral("路面磨耗报表模板格式无效：%1").arg(qstrTemplate));
 		return false;
 	}
-	//获取内容的样式
-	hnXlsxInterface xlsxInterface;
-	//获取工程信息
+
+	bool bCity = curProject->getBaseStandard() == HnProjectEnums::CityRoad;
+	QStringList qstrHeaders = QStringList() << QStringLiteral("左MTD") << QStringLiteral("右MTD") << QStringLiteral("基准MTD");
+	for (int i = 0; i < qstrHeaders.size(); i++)
+	{
+		xlsx.write(2, i + 5, qstrHeaders.at(i), xlsx.cellAt(2, i + 5)->format());
+	}
+	// 城镇道路单独保留二维报表中的道路等级；把可选的车速、备注顺移。
+	int nSpeedColumn = 12;
+	if (bCity)
+	{
+		nSpeedColumn = 13;
+		xlsx.write("N2", QStringLiteral("备注"), xlsx.cellAt("M2")->format());
+		xlsx.write("M2", QStringLiteral("车速"), xlsx.cellAt("L2")->format());
+		xlsx.write("L2", QStringLiteral("道路等级"), xlsx.cellAt("K2")->format());
+		xlsx.setColumnWidth(12, 14.0);
+		xlsx.setColumnWidth(14, 24.0);
+	}
+
+	QVector<hnOutExcelMile> vecMiles = m_outExcelMileManage->getRoadMessageVec();
 	auto projectInfo = curProject->getCurProSetInfo();
-	//下面这些从第n行开始
-	int rowCount = 4;
-	//获得每一行的数据
-	QVector<hnOutExcelMile> excelMiles = m_outExcelMileManage->getRoadMessageVec();
-	//auto nowProject = p_OutExcelMileManage->getProject();
-	//nowProject.getCurProSetInfo()
-	Format format;
-	QXlsx::Cell* cell;
-
-
-	for (int i = 0; i < excelMiles.size(); ++i, rowCount++)
+	QVector<QXlsx::Format> vecFormats;
+	for (int nColumn = 1; nColumn <= 13; nColumn++)
 	{
-		auto nowExcelMile = excelMiles.at(i);
-		//开始桩号	
-		double sMile = nowExcelMile.getStartMile();
-		format = xlsx.cellAt("A4")->format();
-		xlsx.write(QString("A%1").arg(rowCount), QString::fromLocal8Bit(projectInfo.strNumber), format);
-		format = xlsx.cellAt("B4")->format();
-		xlsx.write(QString("B%1").arg(rowCount), sMile, format);
-		//结束桩号	
-		double eMile = nowExcelMile.getEndMile();
-		xlsx.write(QString("C%1").arg(rowCount), eMile, format);
-		//车道	
-		format = xlsx.cellAt("D4")->format();
-		QString RoadNum = QString::fromLocal8Bit(projectInfo.strRoadNO);
-		xlsx.write(QString("D%1").arg(rowCount), RoadNum, format);
-		//左 
-		format = xlsx.cellAt("E4")->format();
-		auto lValue = nowExcelMile.getLeftMtdValue();
-		xlsx.write(QString("E%1").arg(rowCount), lValue, format);
-		//右 
-		auto rValue = nowExcelMile.getRightMtdValue();
-		xlsx.write(QString("F%1").arg(rowCount), rValue, xlsx.cellAt("F4")->format());
-		//代表 
-		auto cValue = nowExcelMile.getCenterMtdValue();
-		xlsx.write(QString("G%1").arg(rowCount), cValue, xlsx.cellAt("G4")->format());
-
-		xlsx.write(QString("H%1").arg(rowCount), nowExcelMile.getMtdWrValue(), xlsx.cellAt("H4")->format());
-
-		xlsx.write(QString("I%1").arg(rowCount), nowExcelMile.getPwiValueStr(), xlsx.cellAt("I4")->format());
-		xlsx.write(QString("J%1").arg(rowCount), nowExcelMile.getPwiEvaluateStr(), xlsx.cellAt("J4")->format());
-		//路面材质
-		QString roadType = nowExcelMile.RoadSurface == ROAD_SURFACE_TYPE::ROAD_LQ_SURFACE ? QStringLiteral("沥青") :
-			nowExcelMile.RoadSurface == ROAD_SURFACE_TYPE::ROAD_SN_SURFACE ? QStringLiteral("水泥") : QString("");
-		xlsx.write(QString("K%1").arg(rowCount), roadType, xlsx.cellAt("K4")->format());
-		if (m_ledger || m_xrSetting->outSpeedAndMarkExcel)
+		QXlsx::Cell* pCell = xlsx.cellAt(4, nColumn);
+		if (!pCell)
 		{
-			//车速 
-			xlsx.write(QString("L%1").arg(rowCount), (m_ledger && !m_xrSetting->outSpeedAndMarkExcel ? QVariant() : QVariant(nowExcelMile.getSpeed())), xlsx.cellAt("L4")->format());
-			//备注
-			auto markFormat = xlsx.cellAt("M4")->format();
-			markFormat.setTextWrap(true);
-			QString mark = nowExcelMile.getUnitStr();
-			xlsx.write(QString("M%1").arg(rowCount), mark, markFormat);
-
+			m_outExcelMileManage->reportExcelError(QStringLiteral("路面磨耗报表模板的数据行不完整：%1").arg(qstrTemplate));
+			return false;
+		}
+		vecFormats.append(pCell->format());
+	}
+	// 数字显示按设置保留小数，单元格内不提前舍入 WR 和 PWI。
+	QString qstrNumberFormat = QStringLiteral("0");
+	if (m_xrSetting->sheetRoundingOffNum > 0)
+	{
+		qstrNumberFormat += "." + QString(m_xrSetting->sheetRoundingOffNum, '0');
+	}
+	vecFormats[7].setNumberFormat(qstrNumberFormat);
+	vecFormats[8].setNumberFormat(qstrNumberFormat);
+	bool bReverse = !m_ledger && m_xrSetting->outExcelNeedSort && projectInfo.nLineType == -1;
+	hnPwiReportFormula formula;
+	for (int i = 0; i < vecMiles.size(); i++)
+	{
+		int nIndex = i;
+		if (bReverse)
+		{
+			nIndex = vecMiles.size() - i - 1;
+		}
+		hnOutExcelMile& mile = vecMiles[nIndex];
+		int nRow = i + 4;
+		double dStart = mile.getStartMile();
+		double dEnd = mile.getEndMile();
+		if (bReverse)
+		{
+			qSwap(dStart, dEnd);
+		}
+		xlsx.write(nRow, 1, QString::fromLocal8Bit(projectInfo.strNumber), vecFormats.at(0));
+		xlsx.write(nRow, 2, dStart, vecFormats.at(1));
+		xlsx.write(nRow, 3, dEnd, vecFormats.at(2));
+		xlsx.write(nRow, 4, QString::fromLocal8Bit(projectInfo.strRoadNO), vecFormats.at(3));
+		xlsx.write(nRow, 5, mile.getLeftMtdValue(), vecFormats.at(4));
+		xlsx.write(nRow, 6, mile.getRightMtdValue(), vecFormats.at(5));
+		xlsx.write(nRow, 7, mile.getCenterMtdValue(), vecFormats.at(6));
+		// 公式逐列引用同一行的 MTD、WR、PWI，与二维的计算链一致。
+		if (!mile.getPwiValueStr().isEmpty())
+		{
+			hnRoadTypeSetInfo parameters = mile.getRoadTypeSetInfo();
+			xlsx.write(nRow, 8, formula.wearRate(nRow), vecFormats.at(7));
+			xlsx.write(nRow, 9, formula.score(QString("H%1").arg(nRow), parameters), vecFormats.at(8));
+			xlsx.write(nRow, 10, formula.grade(QString("I%1").arg(nRow), parameters), vecFormats.at(9));
+		}
+		xlsx.write(nRow, 11, roadSurfaceName(mile.RoadSurface), vecFormats.at(10));
+		if (bCity)
+		{
+			xlsx.write(nRow, 12, mile.RoadDegreestr, vecFormats.at(10));
+		}
+		if (m_xrSetting->outSpeedAndMarkExcel)
+		{
+			xlsx.write(nRow, nSpeedColumn, mile.getSpeed(), vecFormats.at(11));
+			xlsx.write(nRow, nSpeedColumn + 1, mile.getUnitStr(), vecFormats.at(12));
 		}
 	}
-	if (!m_ledger && m_xrSetting->outExcelNeedSort)
+	if (!m_xrSetting->outSpeedAndMarkExcel)
 	{
-		if (projectInfo.nLineType == -1)
-		{
-			xlsx.swapColumns(4, 2, 3);
-			xlsx.reverseRowsFrom(2, 13, 4);
-		}
+		xlsx.setColumnHidden(nSpeedColumn, nSpeedColumn + 1, true);
 	}
-
-	if (!m_ledger && !m_xrSetting->outSpeedAndMarkExcel)
-	{
-		xlsx.deleteLastColumn(12);
-		xlsx.deleteLastColumn(12);
-	}
-	//工程信息
 	exportProjectInfoSheet(xlsx, curProject);
-	//保存表格
-	if (!saveExcel(saveExcelDir, tableName, xlsx))
+
+	// 城镇道路按评定里程汇总优良中次差，分母含全部已导出路段。
+	if (bCity)
 	{
+		if (!xlsx.addSheet(QStringLiteral("评价等级汇总")) || !xlsx.selectSheet(QStringLiteral("评价等级汇总")))
+		{
+			m_outExcelMileManage->reportExcelError(QStringLiteral("无法生成路面磨耗评价等级汇总。"));
+			return false;
+		}
+		QXlsx::Format heading = vecFormats.at(10);
+		heading.setFontBold(true);
+		QXlsx::Format ratio;
+		ratio.setNumberFormat(QStringLiteral("0.00%"));
+		xlsx.setColumnWidth(1, 14.0);
+		xlsx.setColumnWidth(2, 18.0);
+		xlsx.setColumnWidth(3, 14.0);
+		xlsx.write("A1", QStringLiteral("评价等级"), heading);
+		xlsx.write("B1", QStringLiteral("里程（m）"), heading);
+		xlsx.write("C1", QStringLiteral("占比"), heading);
+		QStringList qstrGrades = QStringList() << QStringLiteral("优") << QStringLiteral("良") << QStringLiteral("中") << QStringLiteral("次") << QStringLiteral("差");
+		int nLast = qMax(4, vecMiles.size() + 3);
+		for (int i = 0; i < qstrGrades.size(); i++)
+		{
+			int nRow = i + 2;
+			xlsx.write(nRow, 1, qstrGrades.at(i));
+			xlsx.write(nRow, 2, QString("=ABS(SUMIF(Sheet1!J4:J%1,A%2,Sheet1!C4:C%1)-SUMIF(Sheet1!J4:J%1,A%2,Sheet1!B4:B%1))").arg(nLast).arg(nRow));
+			xlsx.write(nRow, 3, QString("=IF(B$7=0,0,B%1/B$7)").arg(nRow), ratio);
+		}
+		xlsx.write("A7", QStringLiteral("合计"), heading);
+		xlsx.write("B7", QString("=ABS(SUM(Sheet1!C4:C%1)-SUM(Sheet1!B4:B%1))").arg(nLast));
+		xlsx.write("C7", QStringLiteral("=SUM(C2:C6)"), ratio);
+	}
+	xlsx.selectSheet(QStringLiteral("Sheet1"));
+	if (!saveExcel(saveExcelDir, qstrFileName, xlsx))
+	{
+		m_outExcelMileManage->reportExcelError(QStringLiteral("路面磨耗报表保存失败：%1").arg(qstrFileName));
 		return false;
 	}
 	return true;

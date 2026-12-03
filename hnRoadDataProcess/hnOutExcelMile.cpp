@@ -1,6 +1,7 @@
 #pragma  once
 #include "hnOutExcelMile.h"
 #include "DrPciCalculator.h"
+#include "hnPwiReportFormula.h"
 #include "../hnApplication/hnDataManager.h"
 #include "../hnCommon/hnTypeDefs.h"
 #include "../hnQtCommon/MyCommonMethods.h"
@@ -637,44 +638,25 @@ QString hnOutExcelMile::getIriExcelStr()
 
  QString hnOutExcelMile::getPwiValueStr()
  {
-	 PwiValueStr.clear();
+	 // 未取得 MTD 时不生成评分；评分使用未再舍入的磨耗率。
 	 if (!m_hasMtdValue)
 	 {
-		 return PwiValueStr;
+		 return QString();
 	 }
-	 double wr = getMtdWrValue(); 
-	 double a1 = m_roadTypeSetInfo.dPWI_a1; 
-	 if (a1 == 0)
-	 {
-		 //不存在车辙
-		 a1 = 1;
-	 }
-	 PwiValueStr = QStringLiteral("=100-%1*POWER(%2,%3)").arg(QString::number(m_roadTypeSetInfo.dPWI_a0)).arg(QString::number(wr)).arg(QString::number(a1));
-	 return PwiValueStr;
-	
+	 return hnPwiReportFormula().score(QString::number(getMtdWrValue(), 'g', 15), m_roadTypeSetInfo);
  }
 
  double hnOutExcelMile::getMtdWrValue()
  {
-	 if (this->getCenterMtdValue() == 0)
+	 // 与二维报表一致：采用落表的三项 MTD 算 WR，WR 不在评分前再次舍入。
+	 double dCenter = getCenterMtdValue();
+	 double dMinSide = qMin(getLeftMtdValue(), getRightMtdValue());
+	 if (dCenter <= 0.0 || dCenter <= dMinSide)
 	 {
-		 return 0;
+		 return 0.0;
 	 }
-	 double wr = 0;
-	 //"=IF(F%1-MIN(D%1,E%1)>0, 100*(F%1-MIN(D%1,E%1))/F%1,0)"
-
-	 if (CenterMtdValue != 0)
-	 {
-		 double minValue = qMin(LeftMtdValue, RightMtdValue);
-		 if (CenterMtdValue - minValue > 0)
-		 {
-			 wr = MyCommonMethods::rountToNDecimalPlaces((CenterMtdValue - minValue) * 100 / CenterMtdValue, m_xrSetting->sheetRoundingOffNum);
-		 }
-	 }
-	 return wr;
+	 return (dCenter - dMinSide) * 100.0 / dCenter;
  }
-
- 
 
  double hnOutExcelMile::getRepresentSMtdValue()
  {
@@ -709,23 +691,14 @@ QString hnOutExcelMile::getIriExcelStr()
 
  QString hnOutExcelMile::getPwiEvaluateStr()
  {
-	 PwiEvaluateStr.clear();
-	 if (!m_hasMtdValue)
+	 // 其他报表复用相同的 PWI 分数表达式和阈值，避免单独计算出不同等级。
+	 QString qstrScore = getPwiValueStr();
+	 if (qstrScore.isEmpty())
 	 {
-		 return PwiEvaluateStr;
+		 return QString();
 	 }
-	 double wr = getMtdWrValue(); 
-	 double pwiValue = 100 - m_roadTypeSetInfo.dPWI_a0*pow(wr, m_roadTypeSetInfo.dPWI_a1);
-	 
-	 
-	 QStringList levels = QString::fromLocal8Bit(m_roadTypeSetInfo.strRDILevel).split(' ');
-	 if (levels.size() > 4)
-	 {
-		 PwiEvaluateStr = QStringLiteral("=IF(%1>=%2,\"优\",IF(%1>=%3,\"良\",IF(%1>=%4,\"中\",IF(%1>=%5,\"次\",\"差\"))))").arg(QString::number(pwiValue)).arg(levels.at(0)).arg(levels.at(1)).arg(levels.at(2)).arg(levels.at(3));
-	 }
-	 return PwiEvaluateStr;
+	 return hnPwiReportFormula().grade(qstrScore.mid(1), m_roadTypeSetInfo);
  }
-
 
  QString hnOutExcelMile::getMpdValueStr(QString colStr, int row)
  {
