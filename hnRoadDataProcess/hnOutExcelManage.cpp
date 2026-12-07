@@ -1,5 +1,6 @@
 ﻿#include "hnCityReportRules.h"
 #include "hnOutExcelManage.h"
+#include "hnStreetDiseaseImageExporter.h"
 #include <QApplication>
 #include <QEventLoop>
 #include <QMessageBox> 
@@ -535,6 +536,35 @@ void hnOutExcelManage::OutExcelManager(const QString& excelDir,
 		QProgressDialog* process
 	)
 	{
+		// 景观明细独立于规范模板和人工、自动化、设计模式。
+		if (key == hnStreetDiseaseImageExporter::DetailReportKey)
+		{
+			QString qstrTask = QStringLiteral("正在生成：景观病害明细表及照片");
+			updateExportProgress(process, progressValue, qstrTask);
+			hnStreetDiseaseImageExporter exporter;
+			// 台账按各段的并集筛选，不把两个台账段之间的空档计入明细。
+			QVector<QPair<double, double>> ranges;
+			if (m_ledger)
+			{
+				for (const hnLedgerRow& row : m_ledger->rowsFor(curProject))
+				{
+					ranges.append(qMakePair(row.start, row.end));
+				}
+			}
+			else
+			{
+				ranges.append(qMakePair(sMile, eMile));
+			}
+			hnStreetDiseaseImageExporter::Result result = exporter.exportDetailReport(curProject, excelDir, ranges);
+			if (!result.success)
+			{
+				m_xrSetting->ExcelErrorMessageList.append(result.error);
+			}
+			m_xrSetting->ExcelErrorMessageList.append(result.details);
+			progressValue++;
+			updateExportProgress(process, progressValue, qstrTask);
+			return;
+		}
 		PROJECT_TYPE projectType = curProject->getProjectType();
 		for each (double  splitValue in splits)
 		{

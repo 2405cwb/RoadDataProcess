@@ -5,6 +5,7 @@
 #include <QPainter>
 #include <QPen>
 #include <QRect>
+#include <QVector>
 
 namespace hnApp
 {
@@ -28,8 +29,10 @@ inline QRect orientedBounds(const QRect& raw, const QSize& rawSize, bool rotated
         QPoint(rawSize.height() - 1 - raw.top(), raw.right())).normalized();
 }
 
-inline void draw(QPainter& painter, const QSize& imageSize, const QRect& imageRect, const QString& name)
+// 批量标图时可记录已占用的文字位置；交互显示仍使用默认位置。
+inline void drawWithLabels(QPainter& painter, const QSize& imageSize, const QRect& imageRect, const QString& name, QVector<QRect>* occupied)
 {
+    // 病害框使用原图坐标，并裁切到可显示范围。
     const QRect frame = imageRect.normalized().intersected(QRect(QPoint(0, 0), imageSize));
     if (frame.width() < 2 || frame.height() < 2) return;
     painter.save();
@@ -51,7 +54,51 @@ inline void draw(QPainter& painter, const QSize& imageSize, const QRect& imageRe
     int y = frame.top() - height - stroke;
     if (y < 0) y = frame.top() + stroke;
     if (y + height > imageSize.height()) y = qMax(0, frame.bottom() - height);
-    const QRect label(x, y, width, height);
+    QRect label(x, y, width, height);
+    if (occupied)
+    {
+        // 同一照片的相邻框可能共享标签位置，优先在原位附近逐行寻找空位。
+        const int step = height + stroke;
+        const int maxY = imageSize.height() - height;
+        bool placed = false;
+        for (int offset = 0; offset <= maxY && !placed; offset += step)
+        {
+            for (int candidateY : {y - offset, y + offset})
+            {
+                if (candidateY < 0 || candidateY > maxY)
+                {
+                    continue;
+                }
+                QRect candidate(x, candidateY, width, height);
+                bool blocked = false;
+                for (const QRect& previous : *occupied)
+                {
+                    if (candidate.intersects(previous))
+                    {
+                        blocked = true;
+                        break;
+                    }
+                }
+                if (!blocked)
+                {
+                    label = candidate;
+                    placed = true;
+                    break;
+                }
+            }
+        }
+        occupied->append(label);
+        if (label.y() != y)
+        {
+            // 标签移位时用引线保持与原有病害框的对应关系。
+            int labelY = label.bottom();
+            if (label.top() > frame.top())
+            {
+                labelY = label.top();
+            }
+            painter.drawLine(frame.topLeft(), QPoint(label.left(), labelY));
+        }
+    }
     painter.setPen(Qt::NoPen);
     painter.setBrush(QColor(125, 0, 0, 205));
     painter.drawRect(label);
@@ -59,6 +106,12 @@ inline void draw(QPainter& painter, const QSize& imageSize, const QRect& imageRe
     painter.drawText(label.adjusted(padding, 0, -padding, 0), Qt::AlignVCenter | Qt::TextSingleLine,
         metrics.elidedText(name, Qt::ElideRight, qMax(0, width - padding * 2)));
     painter.restore();
+}
+
+inline void draw(QPainter& painter, const QSize& imageSize, const QRect& imageRect, const QString& name)
+{
+    // 默认调用只绘制单个标签，保留原交互叠加位置。
+    drawWithLabels(painter, imageSize, imageRect, name, nullptr);
 }
 
 inline void drawPointLabel(QPainter& painter, const QSize& imageSize, const QString& name)

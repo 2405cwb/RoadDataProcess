@@ -1,6 +1,7 @@
 ﻿#include "../hnQtCommon/hnWindowUiState.h"
 #include "../hnQtCommon/hnProgressStyle.h"
 #include "hnOutputExcelDialog.h"
+#include "hnStreetDiseaseImageExporter.h"
 #include "hnReportExportResultDlg.h"
 #include "../hnProject/hnProjectManager.h"
 #include <QButtonGroup>
@@ -523,11 +524,18 @@ void hnOutputExcelDialog::setModelChooseForm()
 		ui.checkBox_4->setChecked(false);
 		ui.checkBox_6->setChecked(false);
 	}
-	if (m_nowStandard == HnProjectEnums::CityRoad)
+	// 逐条明细使用成果库，不依赖当前规范的景观分段模板。
+	ui.checkBox_3->setVisible(cpmsStreetAvailable);
+	ui.checkBox_4->setVisible(cpmsStreetAvailable);
+	ui.checkBox_5->setVisible(cpmsStreetAvailable);
+	ui.checkBox_6->setVisible(cpmsStreetAvailable);
+	for (int i = 0; i < hnStreetDiseaseImageExporter::DetailReportKey; i++)
 	{
-		ui.groupBox_11->setEnabled(false);
-		ui.groupBox_11->setVisible(false);
-
+		QLayoutItem* item = ui.street_gridLayout->itemAtPosition(i, 1);
+		if (item && item->widget())
+		{
+			item->widget()->setVisible(cpmsStreetAvailable);
+		}
 	}
 	// connect(btnGroup, SIGNAL(buttonClicked(int)), this, SLOT(onModelClicked(int)));
 	connect(p_modelGroup, SIGNAL(buttonClicked(QAbstractButton *)), this, SLOT(onModelClicked(QAbstractButton *)));
@@ -554,12 +562,28 @@ void hnOutputExcelDialog::getUserSelectExcelName(QGridLayout* grid, QMap<int, QV
 	for (int i = 0; i < grid->rowCount(); ++i)
 	{
 		//获取第一列单选框
-		QCheckBox * cheBt = qobject_cast<QCheckBox*> (grid->itemAtPosition(i, 0)->widget());
-		if (cheBt&&cheBt->isChecked())
+		QLayoutItem* item = grid->itemAtPosition(i, 0);
+		if (!item)
+		{
+			continue;
+		}
+		QCheckBox* cheBt = qobject_cast<QCheckBox*>(item->widget());
+		if (cheBt && cheBt->isChecked() && cheBt->isEnabled() && !cheBt->isHidden())
 		{
 
 			//如果被选中 获取第二列中的Combox内容
-			QComboBox * comBt = qobject_cast<QComboBox*> (grid->itemAtPosition(i, 1)->widget());
+			// 明细不需要间距，计为一项；其余报表仍读取原分段参数。
+			if (cheBt == ui.streetDiseaseDetail)
+			{
+				selectMessage.insert(hnStreetDiseaseImageExporter::DetailReportKey, QVector<double>(1, 0.0));
+				continue;
+			}
+			QLayoutItem* interval = grid->itemAtPosition(i, 1);
+			QComboBox* comBt = nullptr;
+			if (interval)
+			{
+				comBt = qobject_cast<QComboBox*>(interval->widget());
+			}
 			if (comBt)
 			{
 				QString currentText = comBt->currentText();
@@ -704,11 +728,22 @@ void hnOutputExcelDialog::onOkButton()
     }
 	m_xrSetting->ExcelErrorMessageList.clear();
 	setSetting();
+	// 单独导出景观明细不依赖路面宽度和标准模板，不写入工程报表参数。
+	QMap<int, QVector<double>> StreetSelectMsg;
+	getUserSelectExcelName(ui.street_gridLayout, StreetSelectMsg);
+	bool bDetailOnly = StreetSelectMsg.size() == 1 && StreetSelectMsg.contains(hnStreetDiseaseImageExporter::DetailReportKey);
+	for (auto it = m_ItemWidgetMap.constBegin(); bDetailOnly && it != m_ItemWidgetMap.constEnd(); it++)
+	{
+		if (it.key()->isShow && it.value().first->isChecked())
+		{
+			bDetailOnly = false;
+		}
+	}
 	hnReportProjectInfo::Data commonReportProjectInfo;
 	reportCommonProjectInfoFromUi(ui, commonReportProjectInfo);
 	QMap<hnPro::hnProject*, double> projectWidths;
 	int invalidWidthRow = -1;
-	if (isSingleProject)
+	if (!bDetailOnly && isSingleProject)
 	{
 		bool widthOk = false;
 		const double width = ui.lineEdit_7->text().trimmed().toDouble(&widthOk);
@@ -721,7 +756,7 @@ void hnOutputExcelDialog::onOkButton()
 		}
 		projectWidths.insert(m_currentPorject, width);
 	}
-	else if (!projectRoadWidthsFromUi(projectWidths, invalidWidthRow))
+	else if (!bDetailOnly && !projectRoadWidthsFromUi(projectWidths, invalidWidthRow))
 	{
 		QMessageBox::critical(this, QStringLiteral("参数错误"),
 			invalidWidthRow >= 0
@@ -749,9 +784,7 @@ void hnOutputExcelDialog::onOkButton()
 	//出表
 	//获得用户选中的节点
 	QString selectModelTxt = "";
-	saveConfig(); 
-	QMap<int, QVector<double>>StreetSelectMsg;
-	getUserSelectExcelName(ui.street_gridLayout, StreetSelectMsg);
+	saveConfig();
 	for (auto btn : p_modelGroup->buttons())
 	{
 		QRadioButton* raBt = qobject_cast<QRadioButton*>(btn);
@@ -760,7 +793,7 @@ void hnOutputExcelDialog::onOkButton()
 			selectModelTxt = raBt->text();
 		}
 	}
-	if (selectModelTxt.isEmpty() || m_UserSelectCount <= 0)
+	if ((!bDetailOnly && selectModelTxt.isEmpty()) || m_UserSelectCount <= 0)
 	{
 		QMessageBox::warning(this, QStringLiteral("请选择报表"), QStringLiteral("请先选择报表模板，并至少勾选一项报表。"));
 		ui.tabWidget->setCurrentWidget(ui.tab_3);
@@ -771,6 +804,10 @@ void hnOutputExcelDialog::onOkButton()
 	auto allProject = manager->getAllBaseProject(); 
 	for (auto project : allProject)
 	{
+		if (bDetailOnly)
+		{
+			break;
+		}
 		hnReportProjectInfo::Data projectReportInfo = commonReportProjectInfo;
 		projectReportInfo.roadWidth = project->isLineCameraProject()
 			? project->effectiveRoadWidth()
@@ -892,7 +929,12 @@ void hnOutputExcelDialog::onOkButton()
 
         try
         {
-            startOutExcelManager(saveExcelDir, selectModelTxt, m_currentPorject, m_progressValue, m_progressDialog);
+            if (!bDetailOnly)
+            {
+                startOutExcelManager(saveExcelDir, selectModelTxt, m_currentPorject, m_progressValue, m_progressDialog);
+            }
+            // 景观报表复用同一项目范围、进度和异常结果。
+            startOutExcelManager_Street(saveExcelDir, selectModelTxt, allProject, StreetSelectMsg, m_progressValue, m_progressDialog);
         }
         catch (const std::exception& error)
         {
@@ -904,12 +946,12 @@ void hnOutputExcelDialog::onOkButton()
             return;
         }
 
-		startOutExcelManager_Street(saveExcelDir,selectModelTxt, allProject, StreetSelectMsg,	m_progressValue, m_progressDialog);
 
 
 
 
-		if (!m_ledgerMode->isChecked() && m_xrSetting->outMarkInfoFile)
+
+		if (!bDetailOnly && !m_ledgerMode->isChecked() && m_xrSetting->outMarkInfoFile)
 		{
 		  auto marks = 	m_currentPorject->getCurrentMarkVector();
 			QString markFilePath = m_currentPorject->get2DProject()->getFullRoadTypeMarkFilePath();
@@ -989,7 +1031,7 @@ void hnOutputExcelDialog::saveConfig()
 	QMap<int, QVector<double>>StreetSelectMsg;
 	getUserSelectExcelName(ui.street_gridLayout, StreetSelectMsg);
  
-	if (m_ledgerMode->isChecked()) StreetSelectMsg.clear();
+	// 台账保留明细，旧分段景观报表仍不参与台账出表。
 	for (auto item : StreetSelectMsg)
 	{
 		m_UserSelectCount += item.size();
@@ -1554,9 +1596,13 @@ void hnOutputExcelDialog::startOutExcelManager_Street(const QString& excelDir,
 	int & progressValue,
 	QProgressDialog* process)
 {
-	//景观出表
-    if (m_ledgerMode->isChecked()) return;
-    hnOutExcelManage exportManager;
+	// 旧分段报表在台账模式下已禁用，明细按台账各段的并集导出。
+    const hnLedgerReportPlan* ledger = nullptr;
+    if (m_ledgerMode->isChecked())
+    {
+        ledger = &m_ledgerPlan;
+    }
+    hnOutExcelManage exportManager(ledger);
 	for (auto it = streetSelect.begin(); it != streetSelect.end(); ++it)
 	{
 		int key = it.key();
@@ -1754,12 +1800,19 @@ void hnOutputExcelDialog::refreshLedgerOptions()
         item.value().second->setEnabled(projectTypeSupported && !ledger && !cityDistance);
         item.value().second->setToolTip(ledger ? QStringLiteral("分段由台账起终点决定，固定间距不生效。") : QString());
     }
-    // 台账模式不混用原景观、CPMS 专用出口及用户截取范围。
+    // 台账保留景观逐条明细，不混用原景观分段报表或用户截取范围。
     for (int i = 0; i < ui.street_gridLayout->count(); i++)
     {
         QWidget* widget = ui.street_gridLayout->itemAt(i)->widget();
-        if (widget) widget->setEnabled(!ledger);
+        if (widget)
+        {
+            widget->setEnabled(!ledger);
+        }
     }
+    // 单三维工程没有二维景观影像；标准范围和台账范围均可导出明细。
+    bool bHas2d = m_nowProjectType == PROJECT_TYPE::PROJECT_23D_TYPE || m_nowProjectType == PROJECT_TYPE::PROJECT_2D_TYPE;
+    ui.streetDiseaseDetail->setEnabled(bHas2d);
+    ui.groupBox_11->setVisible(bHas2d);
     ui.cityReportGroup->setEnabled(!ledger);
     ui.tab_2->setEnabled(!ledger);
     ui.okButton->setEnabled(!ledger || m_ledgerValid);
