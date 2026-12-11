@@ -10,6 +10,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFileDialog>
+#include <QTemporaryDir>
 #include <QHeaderView>
 #include <QLabel>
 #include <QMessageBox>
@@ -31,6 +33,102 @@ bool hnGpsMatchContext::report(int value, const QString& message)
 {
     if (progress) progress(value, message);
     return !cancelled || !cancelled();
+}
+
+void hnGpsMatchResult::offerExceptionTrack(const QStringList& rows, double dProjectDmi, bool bPartial,
+    const QString& qstrReason, const QString& qstrSync, const QString& qstrGps)
+{
+    // 每个工程保留一个有实际位移的候选；完整超差优先于部分轨迹。
+    if (rows.size() < 2 || !(dProjectDmi > 0) || !qIsFinite(dProjectDmi) ||
+        (!exceptionRows.isEmpty() && (bPartial || !exceptionPartial)))
+    {
+        return;
+    }
+    QRegularExpression whitespace(QStringLiteral("\\s+"));
+    double dFirst = 0, dLast = 0, dFirstLon = 0, dFirstLat = 0;
+    bool bMovement = false;
+    for (int i = 0; i < rows.size(); i++)
+    {
+        const QStringList fields = rows.at(i).split(whitespace, QString::SkipEmptyParts);
+        if (fields.size() < 6)
+        {
+            return;
+        }
+        bool bLon = false, bLat = false, bDmi = false;
+        double dLon = fields.at(1).toDouble(&bLon), dLat = fields.at(2).toDouble(&bLat);
+        double dDmi = fields.at(4).toDouble(&bDmi);
+        if (!bLon || !bLat || !bDmi || !qIsFinite(dLon) || !qIsFinite(dLat) || !qIsFinite(dDmi) ||
+            qAbs(dLon) > 180 || qAbs(dLat) > 90 || dDmi < 0 || dDmi > dProjectDmi + 0.001 || (i > 0 && dDmi <= dLast))
+        {
+            return;
+        }
+        if (i == 0)
+        {
+            dFirst = dDmi;
+            dFirstLon = dLon;
+            dFirstLat = dLat;
+        }
+        else
+        {
+            bMovement |= dLon != dFirstLon || dLat != dFirstLat;
+        }
+        dLast = dDmi;
+    }
+    if (!bMovement)
+    {
+        return;
+    }
+    exceptionRows = rows;
+    exceptionPartial = bPartial;
+    QString qstrRisk = QStringLiteral("轨迹长度偏差超过 ±5%，提交可能被退回。");
+    if (bPartial)
+    {
+        qstrRisk = QStringLiteral("这是部分轨迹，不代表工程全程；提交可能被退回。");
+    }
+    exceptionNote = qstrReason + QStringLiteral("\n工程行驶里程 %1 米；轨迹覆盖累计里程 %2 至 %3 米（%4 米），共 %5 条。\n同步来源：%6；GPS 来源：%7。\n%8\n另存不改变原匹配结果；此文件不代表预检通过。")
+        .arg(dProjectDmi, 0, 'f', 2).arg(dFirst, 0, 'f', 2).arg(dLast, 0, 'f', 2).arg(dLast - dFirst, 0, 'f', 2)
+        .arg(rows.size()).arg(qstrSync, qstrGps, qstrRisk);
+}
+
+bool hnGpsMatchResult::saveExceptionTrack(const QString& qstrParent, QString& qstrTarget, QString& qstrError) const
+{
+    // 只接受失败且未取消的单个工程；必须另存到工程之外，不覆盖任何已有成果。
+    QString qstrProject = QFileInfo(projectRoot).canonicalFilePath();
+    QString qstrRoot = QFileInfo(qstrParent).canonicalFilePath();
+    if (success || cancelled || exceptionRows.isEmpty() || qstrProject.isEmpty() || qstrRoot.isEmpty() ||
+        qstrRoot.compare(qstrProject, Qt::CaseInsensitive) == 0 ||
+        qstrRoot.startsWith(qstrProject + QLatin1Char('/'), Qt::CaseInsensitive))
+    {
+        qstrError = QStringLiteral("没有可导出的异常轨迹，或所选位置位于工程目录内。");
+        return false;
+    }
+    QDir parent(qstrRoot);
+    QTemporaryDir temporary(parent.filePath(QStringLiteral(".gps-export-XXXXXX")));
+    if (!temporary.isValid())
+    {
+        qstrError = QStringLiteral("无法创建导出目录。");
+        return false;
+    }
+    // 轨迹和说明都写好后再改成可见的目标目录；失败自动清理临时文件。
+    QDir pending(temporary.path());
+    QSaveFile track(pending.filePath(QStringLiteral("GPS2Mile.txt")));
+    QSaveFile note(pending.filePath(QStringLiteral("异常说明.txt")));
+    QByteArray trackBytes = (exceptionRows.join(QLatin1Char('\n')) + QLatin1Char('\n')).toUtf8();
+    QByteArray noteBytes = (QStringLiteral("工程：%1\n").arg(QFileInfo(qstrProject).fileName()) + exceptionNote).toUtf8();
+    if (!track.open(QIODevice::WriteOnly) || track.write(trackBytes) != trackBytes.size() || !track.commit() ||
+        !note.open(QIODevice::WriteOnly) || note.write(noteBytes) != noteBytes.size() || !note.commit())
+    {
+        qstrError = QStringLiteral("无法写入轨迹或异常说明。");
+        return false;
+    }
+    QString qstrName = QStringLiteral("GPS异常导出-") + QUuid::createUuid().toString().mid(1, 12);
+    if (!parent.rename(QFileInfo(temporary.path()).fileName(), qstrName))
+    {
+        qstrError = QStringLiteral("无法保存异常轨迹目录。");
+        return false;
+    }
+    qstrTarget = parent.filePath(qstrName);
+    return true;
 }
 
 QString hnGpsMatchResult::summary(bool includeProcess) const
@@ -193,7 +291,8 @@ hnGpsMatchingDialog::hnGpsMatchingDialog(const QVector<hnPro::hnProject*>& proje
     : QDialog(parent), m_projects(projects), m_results(projects.size()), m_runner(runner),
       m_equipment(new QComboBox(this)), m_table(new QTableWidget(projects.size(), 6, this)),
       m_details(new QPlainTextEdit(this)), m_showProcess(new QCheckBox(QStringLiteral("显示匹配过程"), this)), m_status(new QLabel(this)), m_progress(new QProgressBar(this)),
-      m_start(new QPushButton(QStringLiteral("开始匹配"), this)), m_close(new QPushButton(QStringLiteral("关闭"), this))
+      m_start(new QPushButton(QStringLiteral("开始匹配"), this)), m_close(new QPushButton(QStringLiteral("关闭"), this)),
+      m_pExceptionExport(new QPushButton(QStringLiteral("导出当前轨迹（含异常）"), this))
 {
     setWindowTitle(QStringLiteral("GPS 桩号匹配"));
     setFont(QFont(QStringLiteral("Microsoft YaHei"), 10));
@@ -257,7 +356,9 @@ hnGpsMatchingDialog::hnGpsMatchingDialog(const QVector<hnPro::hnProject*>& proje
     QPushButton* open = new QPushButton(QStringLiteral("打开工程目录"), this);
     QPushButton* copy = new QPushButton(QStringLiteral("复制结果"), this);
     QHBoxLayout* buttons = new QHBoxLayout;
-    buttons->addWidget(open); buttons->addWidget(copy); buttons->addStretch();
+    // 只为当前选中的失败工程提供另存，正常成果仍沿用原入口。
+    m_pExceptionExport->setEnabled(false);
+    buttons->addWidget(open); buttons->addWidget(copy); buttons->addWidget(m_pExceptionExport); buttons->addStretch();
     buttons->addWidget(m_start); buttons->addWidget(m_close);
     m_start->setStyleSheet(QStringLiteral("background:#2878c8;color:white;border:0;border-radius:4px;"));
     layout->addLayout(buttons);
@@ -265,6 +366,7 @@ hnGpsMatchingDialog::hnGpsMatchingDialog(const QVector<hnPro::hnProject*>& proje
     connect(m_close, &QPushButton::clicked, this, &hnGpsMatchingDialog::closeOrCancel);
     connect(open, &QPushButton::clicked, this, &hnGpsMatchingDialog::openProjectDirectory);
     connect(copy, &QPushButton::clicked, this, &hnGpsMatchingDialog::copyResults);
+    connect(m_pExceptionExport, &QPushButton::clicked, this, &hnGpsMatchingDialog::exportExceptionTrack);
     connect(m_showProcess, &QCheckBox::toggled, this, &hnGpsMatchingDialog::showDetails);
     connect(m_table, &QTableWidget::itemSelectionChanged, this, [this]()
     {
@@ -278,6 +380,9 @@ hnGpsMatchingDialog::hnGpsMatchingDialog(const QVector<hnPro::hnProject*>& proje
 void hnGpsMatchingDialog::showDetails()
 {
     const int row = m_table->currentRow();
+    // 批次运行中或没有有效异常候选时，不启用另存。
+    m_pExceptionExport->setEnabled(!m_busy && row >= 0 && row < m_results.size() &&
+        !m_results[row].success && !m_results[row].cancelled && !m_results[row].exceptionRows.isEmpty());
     if (row < 0 || row >= m_projects.size())
     {
         m_showProcess->setEnabled(false);
@@ -313,6 +418,7 @@ void hnGpsMatchingDialog::startMatching()
         if (m_table->item(i, 0)->checkState() == Qt::Checked) selected.append(i);
     if (selected.isEmpty()) { m_status->setText(QStringLiteral("请至少勾选一个工程。")); return; }
     m_busy = true; m_cancelled = false; m_completed = 0; m_total = selected.size();
+    m_pExceptionExport->setEnabled(false);
     m_equipment->setEnabled(false); m_start->setEnabled(false); m_table->setEnabled(false);
     m_showProcess->setChecked(false);
     m_showProcess->setEnabled(false);
@@ -402,6 +508,13 @@ void hnGpsMatchingDialog::startMatching()
             hnGpsMatchResult recovered = m_runner(m_projects[row], equipment, &context);
             // 保留常规尝试的轮次；应急成功时在原候选轮标记实际采用的结果。
             recovered.rounds = m_results[row].rounds;
+            // 应急确认后若仍失败，保留原来可手动另存的常规候选。
+            if (!recovered.success && recovered.exceptionRows.isEmpty())
+            {
+                recovered.exceptionRows = m_results[row].exceptionRows;
+                recovered.exceptionPartial = m_results[row].exceptionPartial;
+                recovered.exceptionNote = m_results[row].exceptionNote;
+            }
             m_results[row] = recovered;
         }
         catch (...)
@@ -474,6 +587,64 @@ void hnGpsMatchingDialog::openProjectDirectory()
     const int row = m_table->currentRow();
     if (row >= 0) QDesktopServices::openUrl(QUrl::fromLocalFile(m_projects[row]->get2DProPath()));
 }
+void hnGpsMatchingDialog::exportExceptionTrack()
+{
+    // 先说明缺口和提交风险，默认取消；确认后才要求选择独立目录。
+    int nRow = m_table->currentRow();
+    if (m_busy || nRow < 0 || nRow >= m_results.size())
+    {
+        return;
+    }
+    const hnGpsMatchResult& result = m_results.at(nRow);
+    if (result.success || result.cancelled || result.exceptionRows.isEmpty())
+    {
+        return;
+    }
+    QString qstrCaption = QStringLiteral("导出未通过轨迹");
+    if (result.exceptionPartial)
+    {
+        qstrCaption = QStringLiteral("导出已覆盖区间");
+    }
+    QDialog confirm(this);
+    confirm.setWindowTitle(QStringLiteral("确认异常轨迹导出"));
+    confirm.resize(640, 265);
+    QVBoxLayout* pLayout = new QVBoxLayout(&confirm);
+    QLabel* pNote = new QLabel(QStringLiteral("工程：%1\n\n%2").arg(m_projects.at(nRow)->get2DProName(), result.exceptionNote), &confirm);
+    pNote->setWordWrap(true);
+    pNote->setTextFormat(Qt::PlainText);
+    pLayout->addWidget(pNote);
+    QHBoxLayout* pActions = new QHBoxLayout;
+    QPushButton* pCancel = new QPushButton(QStringLiteral("取消"), &confirm);
+    QPushButton* pAccept = new QPushButton(qstrCaption, &confirm);
+    pAccept->setAutoDefault(false);
+    pCancel->setDefault(true);
+    pActions->addStretch();
+    pActions->addWidget(pCancel);
+    pActions->addWidget(pAccept);
+    pLayout->addLayout(pActions);
+    connect(pCancel, &QPushButton::clicked, &confirm, &QDialog::reject);
+    connect(pAccept, &QPushButton::clicked, &confirm, &QDialog::accept);
+    pCancel->setFocus();
+    if (confirm.exec() != QDialog::Accepted)
+    {
+        return;
+    }
+    QString qstrParent = QFileDialog::getExistingDirectory(this, QStringLiteral("选择异常轨迹另存目录"));
+    if (qstrParent.isEmpty())
+    {
+        return;
+    }
+    QString qstrTarget, qstrError;
+    if (result.saveExceptionTrack(qstrParent, qstrTarget, qstrError))
+    {
+        QMessageBox::information(this, QStringLiteral("GPS 轨迹导出"), QStringLiteral("异常轨迹及说明已另存到：%1").arg(qstrTarget));
+    }
+    else
+    {
+        QMessageBox::warning(this, QStringLiteral("GPS 轨迹导出"), qstrError);
+    }
+}
+
 void hnGpsMatchingDialog::copyResults()
 {
     QStringList results;

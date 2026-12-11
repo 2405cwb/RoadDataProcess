@@ -5,6 +5,7 @@
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QFileInfo>
+#include <QFileDialog>
 #include <QHeaderView>
 #include <QLabel>
 #include <QMessageBox>
@@ -19,6 +20,7 @@
 #include <QDir>
 #include <QFile>
 #include <QTextStream>
+#include <QTimer>
 #include <QSaveFile>
 #include <QRegularExpression>
 #include <QtMath>
@@ -146,6 +148,20 @@ int main(int argc, char** argv)
         CHECK(bMatched == (nCase == 0));
         CHECK(QFile::exists(dir.filePath(QStringLiteral("GPS2Mile.txt"))) == bMatched);
         CHECK(bMatched || context.error.contains(QStringLiteral("GPS 定位未覆盖同步时刻")));
+        if (!bMatched)
+        {
+            // 越界定位不能自动发布，但手动另存可得到真实覆盖的两条坐标和风险说明。
+            CHECK(context.partialTrack.size() == 2);
+            hnGpsMatchResult candidate;
+            candidate.projectRoot = coverage.path();
+            candidate.offerExceptionTrack(context.partialTrack, 4, true, context.error, QStringLiteral("路面"), QStringLiteral("gps.txt"));
+            QTemporaryDir exportRoot;
+            QString qstrTarget, qstrError;
+            CHECK(!candidate.saveExceptionTrack(coverage.path(), qstrTarget, qstrError));
+            CHECK(exportRoot.isValid() && candidate.saveExceptionTrack(exportRoot.path(), qstrTarget, qstrError));
+            CHECK(MyCommonMethods::ReadAllLines(QDir(qstrTarget).filePath(QStringLiteral("GPS2Mile.txt"))) == context.partialTrack);
+            CHECK(QFile::exists(QDir(qstrTarget).filePath(QStringLiteral("异常说明.txt"))) && !candidate.success);
+        }
     }
     hnGpsEmergencyRecoveryTool tool;
     // 同一 100 米工程，测试精确 ±5%、略超限和成果累计里程不完整。
@@ -165,6 +181,17 @@ int main(int argc, char** argv)
         track.close();
         QString qstrNote;
         CHECK(tool.checkProjectTrack(track.fileName(), 100, qstrNote) == (nCase < 2));
+        if (nCase == 2 || nCase == 3)
+        {
+            QTemporaryDir exportRoot;
+            hnGpsMatchResult candidate;
+            candidate.projectRoot = lengthCase.path();
+            candidate.offerExceptionTrack(MyCommonMethods::ReadAllLines(track.fileName()), 100, false, qstrNote,
+                QStringLiteral("路面"), QStringLiteral("gps.txt"));
+            QString qstrTarget, qstrError;
+            CHECK(!candidate.exceptionPartial && candidate.saveExceptionTrack(exportRoot.path(), qstrTarget, qstrError));
+            CHECK(QFile::exists(QDir(qstrTarget).filePath(QStringLiteral("异常说明.txt"))) && !candidate.success);
+        }
     }
 
     QVector<hnGpsEmergencyPoint> gps, sync;
@@ -302,6 +329,53 @@ int main(int argc, char** argv)
                 << result.matchedRows << '\t' << result.firstPile << '\t' << result.lastPile << '\n';
             QFile detail(output.filePath(tag + QStringLiteral(".log")));
             CHECK(detail.open(QIODevice::WriteOnly) && detail.write(result.summary().toUtf8()) > 0);
+            if (tag.startsWith(QStringLiteral("C771")))
+            {
+                CHECK(!result.success && result.exceptionPartial && result.exceptionRows.size() == 240);
+                CHECK(!QFile::exists(root.filePath(QStringLiteral("GPS2Mile.txt"))));
+                QString qstrTarget, qstrError;
+                CHECK(result.saveExceptionTrack(output.absolutePath(), qstrTarget, qstrError));
+
+                // 使用实际窗口入口确认：匹配失败后可用，风险确认默认取消。
+                QVector<hnPro::hnProject*> projects;
+                projects.append(&project);
+                hnGpsMatchingDialog dialog(projects, 1, [&result](hnPro::hnProject*, int, hnGpsMatchContext*) { return result; });
+                QPushButton* pStart = nullptr;
+                QPushButton* pExport = nullptr;
+                for (QPushButton* pButton : dialog.findChildren<QPushButton*>())
+                {
+                    if (pButton->text() == QStringLiteral("开始匹配")) pStart = pButton;
+                    if (pButton->text() == QStringLiteral("导出当前轨迹（含异常）")) pExport = pButton;
+                }
+                CHECK(pStart && pExport && !pExport->isEnabled());
+                dialog.show();
+                pStart->click();
+                CHECK(pExport->isEnabled());
+                bool bWarningChecked = false;
+                QTimer::singleShot(0, &dialog, [&bWarningChecked, &output]()
+                {
+                    for (QWidget* pWindow : QApplication::topLevelWidgets())
+                    {
+                        if (pWindow->windowTitle() != QStringLiteral("确认异常轨迹导出") || !pWindow->isVisible()) continue;
+                        bool bRiskShown = false;
+                        for (QLabel* pLabel : pWindow->findChildren<QLabel*>())
+                        {
+                            bRiskShown |= pLabel->text().contains(QStringLiteral("提交可能被退回"));
+                        }
+                        for (QPushButton* pButton : pWindow->findChildren<QPushButton*>())
+                        {
+                            if (pButton->text() != QStringLiteral("取消")) continue;
+                            bWarningChecked = pButton->isDefault() && bRiskShown;
+                            pWindow->grab().save(output.filePath(QStringLiteral("异常轨迹确认.png")));
+                            pButton->click();
+                            return;
+                        }
+                    }
+                });
+                pExport->click();
+                CHECK(bWarningChecked && !QFile::exists(root.filePath(QStringLiteral("GPS2Mile.txt"))));
+                dialog.close();
+            }
             if (result.success)
                 CHECK(QFile::copy(root.filePath(QStringLiteral("GPS2Mile.txt")), output.filePath(tag + QStringLiteral(".txt"))));
         }

@@ -6013,6 +6013,17 @@ hnGpsMatchResult hnRoadDataProcess::MappingGPS2Mile(hnPro::hnProject* project, Q
 								break;
 							}
 							context->error = qstrLengthCheck;
+							if (!context->emergencyUsed && qstrLengthCheck.startsWith(QStringLiteral("工程里程校验未通过：")))
+							{
+								result.offerExceptionTrack(MyCommonMethods::ReadAllLines(stageDir.filePath(QStringLiteral("GPS2Mile.txt"))),
+									project->getCurProSetInfo().dEndEnclMile, false, qstrLengthCheck, moduleName, projectDir.relativeFilePath(gps));
+							}
+						}
+						else if (!context->partialTrack.isEmpty())
+						{
+							// 匹配失败时只暂存候选；不会将缺失首尾的结果提交到工程目录。
+							result.offerExceptionTrack(context->partialTrack, project->getCurProSetInfo().dEndEnclMile,
+								true, QStringLiteral("工程首尾缺少 GPS 定位，未覆盖区间没有外推。"), moduleName, projectDir.relativeFilePath(gps));
 						}
 						currentAttempt.note = context->error.isEmpty() ?
 							QStringLiteral("无法完成时间与里程匹配。") : context->error;
@@ -6729,6 +6740,7 @@ bool hnRoadDataProcess::GetGPSMileMapping(hnPro::hnProject* project, QString gps
 {
 	if (context)
 	{
+		context->partialTrack.clear();
 		context->synchronizedGpsLength = 0.0;
 		context->outsideGpsRows = 0;
 	}
@@ -6949,6 +6961,9 @@ bool hnRoadDataProcess::GetGPSMileMapping(hnPro::hnProject* project, QString gps
 			if (point.seconds < begin || point.seconds > end) ++context->outsideGpsRows;
 		}
 	}
+	// 标记缺失首尾；若有效点中间不连续，则连异常成果也不输出。
+	QString qstrCoverageIssue;
+	bool bPastCoverage = false;
 	int emergencySegment = 1;
 	int gpsSegment = 1;
 	bool orderedGps = true;
@@ -7021,14 +7036,36 @@ bool hnRoadDataProcess::GetGPSMileMapping(hnPro::hnProject* project, QString gps
 		}
 		if (!bFound)
 		{
-			// 不写入不完整的匹配成果；上层仍可尝试其他通道且保留原有成果。
-			if (context)
+			if (qstrCoverageIssue.isEmpty())
 			{
-				context->error = QStringLiteral("GPS 定位未覆盖同步时刻 %1 UTC（累计里程 %2 米），不能插值。")
+				qstrCoverageIssue = QStringLiteral("GPS 定位未覆盖同步时刻 %1 UTC（累计里程 %2 米），不能插值。")
 					.arg(time.time().toString(QStringLiteral("HH:mm:ss.zzz"))).arg(GPSMileList[i]._dmi, 0, 'f', 2);
 			}
+			if (context)
+			{
+				context->error = qstrCoverageIssue;
+			}
+			bool bOutside = time < GPSInfoList.first()._utctime || time > GPSInfoList.last()._utctime ||
+				(time == GPSInfoList.last()._utctime && microseconds != 0);
+			if (!bOutside)
+			{
+				return false;
+			}
+			bPastCoverage |= !GPSMileStrList.isEmpty();
+		}
+		else if (bPastCoverage)
+		{
 			return false;
 		}
+	}
+
+	if (!qstrCoverageIssue.isEmpty())
+	{
+		if (context && GPSMileStrList.size() >= 2)
+		{
+			context->partialTrack = QStringList(GPSMileStrList);
+		}
+		return false;
 	}
 
 	if (GPSMileStrList.size() == GPSMileList.size())

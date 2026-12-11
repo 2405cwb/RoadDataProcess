@@ -37,6 +37,7 @@ struct hnGpsMatchContext
     QStringList warnings;
     double synchronizedGpsLength = 0.0;
     int outsideGpsRows = 0;
+    QStringList partialTrack;
     bool emergencyApproved = false, emergencyUsed = false;
     QSharedPointer<hnGpsEmergencyPlan> emergencyPlan, approvedPlan;
     bool report(int, const QString&) { return true; }

@@ -36,6 +36,13 @@ struct hnGpsMatchResult
     QString triggerModule, triggerPath, gpsModule, gpsPath, backupPath, error;
     QString projectRoot, lengthCheck, lengthScope;
     QStringList outputs, warnings;
+    // 异常候选独立于正式成果，只允许另存。
+    QStringList exceptionRows;
+    QString exceptionNote;
+    bool exceptionPartial = false;
+    void offerExceptionTrack(const QStringList& rows, double dProjectDmi, bool bPartial, const QString& qstrReason,
+        const QString& qstrSync, const QString& qstrGps);
+    bool saveExceptionTrack(const QString& qstrParent, QString& qstrTarget, QString& qstrError) const;
     QVector<hnGpsMatchRound> rounds;
     int matchedRows = 0;
     int validGpsRows = 0;
@@ -53,7 +60,7 @@ struct hnGpsMatchContext
     std::function<bool()> cancelled;
     QString error;
     QString triggerPath, outputRoot;
-    QStringList warnings;
+    QStringList warnings, partialTrack;
     bool emergencyApproved = false;
     bool emergencyUsed = false;
     QSharedPointer<hnGpsEmergencyPlan> approvedPlan, emergencyPlan;
@@ -91,6 +98,7 @@ private:
     void closeOrCancel();
     void openProjectDirectory();
     void copyResults();
+    void exportExceptionTrack();
     QVector<hnPro::hnProject*> m_projects;
     QVector<hnGpsMatchResult> m_results;
     Runner m_runner;
@@ -102,6 +110,7 @@ private:
     QProgressBar* m_progress;
     QPushButton* m_start;
     QPushButton* m_close;
+    QPushButton* m_pExceptionExport;
     bool m_busy = false;
     bool m_cancelled = false;
     QString m_lastStage;
