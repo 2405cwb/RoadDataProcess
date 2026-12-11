@@ -75,6 +75,7 @@
 #include "../hnDxfIO/hnOutputXR.h" 
 #include "../hnQtCommon/GPSInfo.h"
 #include "../hnQtCommon/TempGpsStrs.h"
+#include "hnGpsLowSpeedReviewTool.h"
 #include "../hnCommon/hnDecimalTriggerParser.h"
 #include "../hnQtCommon/SynTrigInfo.h" 
 #include "../hnQtCommon/DataIdx.h"
@@ -5994,10 +5995,23 @@ hnGpsMatchResult hnRoadDataProcess::MappingGPS2Mile(hnPro::hnProject* project, Q
 							double mapped = 0.0;
 							hnGpsMatchResult candidate;
 							candidate.warnings = context->warnings;
-							if (candidate.inspectOutputs(staging.path()) &&
-								(!context->emergencyUsed || emergencyTool.lengthFile(stageDir.filePath(QStringLiteral("GPSInfo.txt")), raw)) &&
-								emergencyTool.lengthFile(stageDir.filePath(QStringLiteral("GPS2Mile.txt")), mapped) &&
-								raw > 0 && mapped >= raw * 0.9 && mapped <= raw * 1.1)
+							// 普通长度校验先行；格式错误、应急结果及异通道 GPS 不进入低速复核。
+							QString qstrRawTrack = stageDir.filePath(QStringLiteral("GPSInfo.txt"));
+							QString qstrMatchedTrack = stageDir.filePath(QStringLiteral("GPS2Mile.txt"));
+							bool bLengthsReady = candidate.inspectOutputs(staging.path()) &&
+								(!context->emergencyUsed || emergencyTool.lengthFile(qstrRawTrack, raw)) &&
+								emergencyTool.lengthFile(qstrMatchedTrack, mapped) && raw > 0;
+							bool bRegularPass = bLengthsReady && mapped >= raw * 0.9 && mapped <= raw * 1.1;
+							bool bReviewPass = false;
+							hnGpsLowSpeedReviewTool::Result reviewResult;
+							if (bLengthsReady && !bRegularPass && !context->emergencyUsed && module == QStringLiteral("Road") &&
+								QDir::cleanPath(gps).compare(QFileInfo(trigger).dir().filePath(QStringLiteral("gps.txt")), Qt::CaseInsensitive) == 0)
+							{
+								hnGpsLowSpeedReviewTool reviewTool;
+								bReviewPass = reviewTool.review(trigger, qstrRawTrack, qstrMatchedTrack,
+									project->getCurProSetInfo().dEndEnclMile, reviewResult);
+							}
+							if (bRegularPass || bReviewPass)
 							{
 								result.triggerModule = moduleName;
 								result.triggerPath = trigger;
@@ -6016,6 +6030,16 @@ hnGpsMatchResult hnRoadDataProcess::MappingGPS2Mile(hnPro::hnProject* project, Q
 									{
 										result.lengthScope = QStringLiteral("长度校验已排除同步范围外的 %1 条 GPS 定位记录。")
 											.arg(context->outsideGpsRows);
+									}
+									// 只记录复核依据；提交的仍是已经生成的原匹配成果。
+									if (bReviewPass)
+									{
+										result.warnings.append(QStringLiteral("长度校验经低速漂移复核通过；匹配坐标与桩号不变。"));
+										result.lengthCheck += QStringLiteral(" 低速漂移复核：有效行驶区间原始轨迹 %1 米，匹配轨迹 %2 米，差异 %3%。")
+											.arg(reviewResult.dRawLength, 0, 'f', 2).arg(reviewResult.dMatchedLength, 0, 'f', 2)
+											.arg((reviewResult.dMatchedLength - reviewResult.dRawLength) / reviewResult.dRawLength * 100.0, 0, 'f', 2);
+										result.lengthScope += QStringLiteral("仅在长度校验中排除 %1 个低速区间（UTC）：%2。")
+											.arg(reviewResult.qstrExcluded.size()).arg(reviewResult.qstrExcluded.join(QStringLiteral("、")));
 									}
 									lengthNote = result.lengthCheck + result.lengthScope;
 								}

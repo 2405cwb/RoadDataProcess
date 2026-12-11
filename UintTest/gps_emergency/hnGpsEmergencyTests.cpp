@@ -35,6 +35,7 @@
 #include "../../hnQtCommon/TempGpsStrs.h"
 #include "../../hnQtCommon/DataIdx.h"
 #include "../../hnRoadDataProcess/hnGpsMatchingDialog.h"
+#include "../../hnRoadDataProcess/hnGpsLowSpeedReviewTool.h"
 
 namespace hnPro
 {
@@ -104,6 +105,91 @@ int main(int argc, char** argv)
 {
     QApplication app(argc, argv);
     int count = 0;
+    // 用固定行驶路段加停车区间，覆盖真实绕回、定位缺测、虚构触发及跨午夜。
+    const QStringList qstrReviewCases = QStringList() << QStringLiteral("drift") << QStringLiteral("excursion")
+        << QStringLiteral("gap") << QStringLiteral("missing-trigger") << QStringLiteral("normal") << QStringLiteral("midnight");
+    for (const QString& qstrCase : qstrReviewCases)
+    {
+        QTemporaryDir reviewRoot;
+        CHECK(reviewRoot.isValid());
+        QDir reviewDir(reviewRoot.path());
+        QFile trigger(reviewDir.filePath(QStringLiteral("trigger.txt")));
+        QFile rawTrack(reviewDir.filePath(QStringLiteral("GPSInfo.txt")));
+        QFile matchedTrack(reviewDir.filePath(QStringLiteral("GPS2Mile.txt")));
+        CHECK(trigger.open(QIODevice::WriteOnly) && rawTrack.open(QIODevice::WriteOnly) && matchedTrack.open(QIODevice::WriteOnly));
+        QTextStream triggerOut(&trigger), rawOut(&rawTrack), matchedOut(&matchedTrack);
+        rawOut.setRealNumberPrecision(13);
+        matchedOut.setRealNumberPrecision(13);
+        QTime start(7, 0);
+        if (qstrCase == QStringLiteral("midnight"))
+        {
+            start = QTime(23, 59, 20);
+        }
+        int nPause = 70;
+        if (qstrCase == QStringLiteral("normal"))
+        {
+            nPause = 0;
+        }
+        // 帧 30 到 31 之间仅前进 2 米；异动样本在此期间真实离开并返回。
+        for (int i = 0; i <= 100; i++)
+        {
+            int nSecond = i;
+            if (i > 30)
+            {
+                nSecond += nPause;
+            }
+            QString qstrTime = start.addSecs(nSecond).toString(QStringLiteral("HHmmsszzz"));
+            if (!(qstrCase == QStringLiteral("missing-trigger") && i == 31))
+            {
+                triggerOut << "%XRC," << QStringLiteral("%1").arg(i, 8, 16, QLatin1Char('0')) << ',' << qstrTime << ','
+                    << QStringLiteral("%1").arg(i * 2000, 8, 16, QLatin1Char('0')) << ",0,0,0\n";
+            }
+            matchedOut << qstrTime << " 103.35 " << 30.0 + i * 2.0 / 111195.0 << " 0 " << i * 2 << ' ' << i * 2 << '\n';
+        }
+        for (int i = 0; i <= 100 + nPause; i++)
+        {
+            bool bParked = i > 30 && i <= 30 + nPause;
+            int nFrame = i;
+            if (bParked)
+            {
+                nFrame = 30;
+            }
+            else if (i > 30)
+            {
+                nFrame -= nPause;
+            }
+            if (qstrCase == QStringLiteral("gap") && bParked && i >= 44 && i <= 56)
+            {
+                continue;
+            }
+            double dLon = 103.35;
+            if (bParked && i % 2)
+            {
+                dLon += 0.00003;
+            }
+            if (qstrCase == QStringLiteral("excursion") && bParked)
+            {
+                dLon += qMax(0.0, 1.0 - qAbs(i - 65) / 12.0) * 0.0003;
+            }
+            rawOut << start.addSecs(i).toString(QStringLiteral("HHmmsszzz")) << ' ' << dLon << ' '
+                << 30.0 + nFrame * 2.0 / 111195.0 << " 0\n";
+        }
+        triggerOut.flush();
+        rawOut.flush();
+        matchedOut.flush();
+        trigger.close();
+        rawTrack.close();
+        matchedTrack.close();
+        hnGpsLowSpeedReviewTool reviewTool;
+        hnGpsLowSpeedReviewTool::Result reviewResult;
+        bool bReviewPassed = reviewTool.review(trigger.fileName(), rawTrack.fileName(), matchedTrack.fileName(), 200, reviewResult);
+        CHECK(bReviewPassed == (qstrCase == QStringLiteral("drift") || qstrCase == QStringLiteral("midnight")));
+        if (bReviewPassed)
+        {
+            CHECK(reviewResult.qstrExcluded.size() == 1 && qAbs(reviewResult.dRawLength - 198.0) < 0.01);
+            CHECK(qAbs(reviewResult.dMatchedLength - 198.0) < 0.01);
+        }
+    }
     hnGpsEmergencyRecoveryTool tool;
     QVector<hnGpsEmergencyPoint> gps, sync;
     for (int i = 0; i <= 120; i++)
