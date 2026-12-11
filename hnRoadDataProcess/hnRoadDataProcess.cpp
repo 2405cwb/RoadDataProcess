@@ -7035,30 +7035,32 @@ bool hnRoadDataProcess::GetGPSMileMapping(hnPro::hnProject* project, QString gps
 			while (gpsSegment > 1 && GPSInfoList.at(gpsSegment - 1)._utctime > time) --gpsSegment;
 			while (gpsSegment < gps_len - 1 && GPSInfoList.at(gpsSegment)._utctime <= time) ++gpsSegment;
 		}
-		bool isfind = false;
+		// 只在相邻有效定位之间插值，最后一个实测时刻可以精确取值。
+		// 毫秒相同时仍需检查微秒余数，避免线阵时间已越过右边界却被当成相等。
+		bool bFound = false;
 		const int endSegment = orderedGps ? gpsSegment + 1 : gps_len;
-		for (j = gpsSegment; j < endSegment; ++j)
+		for (j = gpsSegment; j < endSegment; j++)
 		{
-			if (GPSInfoList.at(j - 1)._utctime <= time && GPSInfoList.at(j)._utctime > time)
+			const GPSInfo& left = GPSInfoList.at(j - 1);
+			const GPSInfo& right = GPSInfoList.at(j);
+			if (left._utctime < right._utctime && left._utctime <= time &&
+				(time < right._utctime || (time == right._utctime && microseconds == 0)))
 			{
-				GPSMileList[i]._gpsinfo = interpolate(GPSInfoList.at(j - 1), GPSInfoList.at(j));
+				GPSMileList[i]._gpsinfo = interpolate(left, right);
 				GPSMileStrList.append(GPSMileList[i]);
-				isfind = true;
+				bFound = true;
 				break;
 			}
 		}
-		if (!isfind)
+		if (!bFound)
 		{
-			if (GPSInfoList[0]._utctime > GPSMileList[i]._gpsinfo._utctime)
+			// 不写入不完整的匹配成果；上层仍可尝试其他通道且保留原有成果。
+			if (context)
 			{
-				GPSMileList[i]._gpsinfo = interpolate(GPSInfoList.at(0), GPSInfoList.at(1));
-				GPSMileStrList.append(GPSMileList[i]);
+				context->error = QStringLiteral("GPS 定位未覆盖同步时刻 %1 UTC（累计里程 %2 米），不能插值。")
+					.arg(time.time().toString(QStringLiteral("HH:mm:ss.zzz"))).arg(GPSMileList[i]._dmi, 0, 'f', 2);
 			}
-			else if (GPSInfoList.last()._utctime <= GPSMileList[i]._gpsinfo._utctime)
-			{
-				GPSMileList[i]._gpsinfo = interpolate(GPSInfoList.at(gps_len - 2), GPSInfoList.last());
-				GPSMileStrList.append(GPSMileList[i]);
-			}
+			return false;
 		}
 	}
 

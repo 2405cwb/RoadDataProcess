@@ -190,6 +190,49 @@ int main(int argc, char** argv)
             CHECK(qAbs(reviewResult.dMatchedLength - 198.0) < 0.01);
         }
     }
+    // 精确首尾可以取值；首尾任一越界（含线阵 1 微秒）均不写匹配成果。
+    for (int nCase = 0; nCase < 4; nCase++)
+    {
+        QTemporaryDir coverage;
+        CHECK(coverage.isValid());
+        QDir dir(coverage.path());
+        QFile gpsFile(dir.filePath(QStringLiteral("gps.txt")));
+        QFile syncFile(dir.filePath(QStringLiteral("GPSTime2Dmi.txt")));
+        CHECK(gpsFile.open(QIODevice::WriteOnly) && syncFile.open(QIODevice::WriteOnly));
+        QTextStream gpsOut(&gpsFile), syncOut(&syncFile);
+        for (int i = 0; i <= 5; i++)
+        {
+            gpsOut << "$GPGGA," << QTime(7, 0, 2 + i).toString(QStringLiteral("HHmmss"))
+                << ".00,3020." << QStringLiteral("%1").arg(51000 + i * 100, 5, 10, QLatin1Char('0'))
+                << ",N,10321.41888,E,1,09,0.96,545.4,M,-29.9,M,,*74\n";
+        }
+        QString qstrFirst = QStringLiteral("070002000"), qstrLast = QStringLiteral("070007000");
+        if (nCase == 1)
+        {
+            qstrFirst = QStringLiteral("070001999");
+        }
+        if (nCase == 2)
+        {
+            qstrLast = QStringLiteral("070007001");
+        }
+        if (nCase == 3)
+        {
+            qstrLast = QStringLiteral("070007000001");
+        }
+        syncOut << qstrFirst << " 0\n070004500 2\n" << qstrLast << " 4\n";
+        gpsOut.flush();
+        syncOut.flush();
+        gpsFile.close();
+        syncFile.close();
+        hnPro::hnProject project;
+        project.root = coverage.path();
+        hnRoadDataProcess runner;
+        hnGpsMatchContext context;
+        bool bMatched = runner.GetGPSMileMapping(&project, gpsFile.fileName(), &context);
+        CHECK(bMatched == (nCase == 0));
+        CHECK(QFile::exists(dir.filePath(QStringLiteral("GPS2Mile.txt"))) == bMatched);
+        CHECK(bMatched || context.error.contains(QStringLiteral("GPS 定位未覆盖同步时刻")));
+    }
     hnGpsEmergencyRecoveryTool tool;
     QVector<hnGpsEmergencyPoint> gps, sync;
     for (int i = 0; i <= 120; i++)
