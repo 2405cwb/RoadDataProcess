@@ -75,7 +75,6 @@
 #include "../hnDxfIO/hnOutputXR.h" 
 #include "../hnQtCommon/GPSInfo.h"
 #include "../hnQtCommon/TempGpsStrs.h"
-#include "hnGpsLowSpeedReviewTool.h"
 #include "../hnCommon/hnDecimalTriggerParser.h"
 #include "../hnQtCommon/SynTrigInfo.h" 
 #include "../hnQtCommon/DataIdx.h"
@@ -5991,27 +5990,12 @@ hnGpsMatchResult hnRoadDataProcess::MappingGPS2Mile(hnPro::hnProject* project, Q
 						context->emergencyUsed = false;
 						if (GetGPSMileMapping(project, gps, context))
 						{
-							double raw = context->synchronizedGpsLength;
-							double mapped = 0.0;
+							// 成果先满足格式和工程里程校验；原始 GPS 长度不再参与通过判定。
 							hnGpsMatchResult candidate;
 							candidate.warnings = context->warnings;
-							// 普通长度校验先行；格式错误、应急结果及异通道 GPS 不进入低速复核。
-							QString qstrRawTrack = stageDir.filePath(QStringLiteral("GPSInfo.txt"));
-							QString qstrMatchedTrack = stageDir.filePath(QStringLiteral("GPS2Mile.txt"));
-							bool bLengthsReady = candidate.inspectOutputs(staging.path()) &&
-								(!context->emergencyUsed || emergencyTool.lengthFile(qstrRawTrack, raw)) &&
-								emergencyTool.lengthFile(qstrMatchedTrack, mapped) && raw > 0;
-							bool bRegularPass = bLengthsReady && mapped >= raw * 0.9 && mapped <= raw * 1.1;
-							bool bReviewPass = false;
-							hnGpsLowSpeedReviewTool::Result reviewResult;
-							if (bLengthsReady && !bRegularPass && !context->emergencyUsed && module == QStringLiteral("Road") &&
-								QDir::cleanPath(gps).compare(QFileInfo(trigger).dir().filePath(QStringLiteral("gps.txt")), Qt::CaseInsensitive) == 0)
-							{
-								hnGpsLowSpeedReviewTool reviewTool;
-								bReviewPass = reviewTool.review(trigger, qstrRawTrack, qstrMatchedTrack,
-									project->getCurProSetInfo().dEndEnclMile, reviewResult);
-							}
-							if (bRegularPass || bReviewPass)
+							QString qstrLengthCheck = QStringLiteral("匹配轨迹格式无效。");
+							if (candidate.inspectOutputs(staging.path()) && emergencyTool.checkProjectTrack(
+								stageDir.filePath(QStringLiteral("GPS2Mile.txt")), project->getCurProSetInfo().dEndEnclMile, qstrLengthCheck))
 							{
 								result.triggerModule = moduleName;
 								result.triggerPath = trigger;
@@ -6022,33 +6006,13 @@ hnGpsMatchResult hnRoadDataProcess::MappingGPS2Mile(hnPro::hnProject* project, Q
 								result.firstPile = candidate.firstPile;
 								result.lastPile = candidate.lastPile;
 								result.warnings = candidate.warnings;
-								if (!context->emergencyUsed)
-								{
-									result.lengthCheck = QStringLiteral("同步范围内原始轨迹 %1 米，匹配轨迹 %2 米，差异 %3%。")
-										.arg(raw, 0, 'f', 2).arg(mapped, 0, 'f', 2).arg((mapped - raw) / raw * 100.0, 0, 'f', 2);
-									if (context->outsideGpsRows > 0)
-									{
-										result.lengthScope = QStringLiteral("长度校验已排除同步范围外的 %1 条 GPS 定位记录。")
-											.arg(context->outsideGpsRows);
-									}
-									// 只记录复核依据；提交的仍是已经生成的原匹配成果。
-									if (bReviewPass)
-									{
-										result.warnings.append(QStringLiteral("长度校验经低速漂移复核通过；匹配坐标与桩号不变。"));
-										result.lengthCheck += QStringLiteral(" 低速漂移复核：有效行驶区间原始轨迹 %1 米，匹配轨迹 %2 米，差异 %3%。")
-											.arg(reviewResult.dRawLength, 0, 'f', 2).arg(reviewResult.dMatchedLength, 0, 'f', 2)
-											.arg((reviewResult.dMatchedLength - reviewResult.dRawLength) / reviewResult.dRawLength * 100.0, 0, 'f', 2);
-										result.lengthScope += QStringLiteral("仅在长度校验中排除 %1 个低速区间（UTC）：%2。")
-											.arg(reviewResult.qstrExcluded.size()).arg(reviewResult.qstrExcluded.join(QStringLiteral("、")));
-									}
-									lengthNote = result.lengthCheck + result.lengthScope;
-								}
+								result.lengthCheck = qstrLengthCheck;
+								lengthNote = qstrLengthCheck;
 								result.emergencyPlan.clear();
 								matched = true;
 								break;
 							}
-							context->error = QStringLiteral("轨迹长度或结果格式校验未通过。参考轨迹 %1 米，匹配轨迹 %2 米。")
-								.arg(raw, 0, 'f', 2).arg(mapped, 0, 'f', 2);
+							context->error = qstrLengthCheck;
 						}
 						currentAttempt.note = context->error.isEmpty() ?
 							QStringLiteral("无法完成时间与里程匹配。") : context->error;
@@ -6109,16 +6073,19 @@ hnGpsMatchResult hnRoadDataProcess::MappingGPS2Mile(hnPro::hnProject* project, Q
 			if (!result.error.isEmpty()) break;
             if (context->emergencyUsed)
             {
-                double raw = 0, mapped = 0;
-                if (!emergencyTool.lengthFile(QDir(baseProjectPath).filePath(QStringLiteral("GPSInfo.txt")), raw)
-                    || !emergencyTool.lengthFile(QDir(baseProjectPath).filePath(QStringLiteral("GPS2Mile.txt")), mapped)
-                    || raw <= 0 || mapped < raw * 0.9 || mapped > raw * 1.1)
-                { result.error = QStringLiteral("应急恢复后的轨迹长度未通过检查。"); break; }
+                // 应急成果写出后同样用工程里程复核，失败仍走事务回退。
+                QString qstrLengthCheck;
+                if (!emergencyTool.checkProjectTrack(projectDir.filePath(QStringLiteral("GPS2Mile.txt")),
+                    project->getCurProSetInfo().dEndEnclMile, qstrLengthCheck))
+                {
+                    result.error = qstrLengthCheck;
+                    break;
+                }
                 QString high = QDir(baseProjectPath).filePath(QStringLiteral("HighGps2Mile.txt"));
                 if (QFile::exists(high) && !QFile::remove(high)) { result.error = QStringLiteral("无法移除旧高精度结果，应急恢复取消。"); break; }
-                QString note = QStringLiteral("应急估算恢复（用户已确认）。时间偏移 %1 秒，拟合 RMS %2 米、最大误差 %3 米（不是定位精度）。原始轨迹 %4 米，恢复后 %5 米。请核对图像与轨迹，并联系售后检查设备授时模块。原结果备份：%6")
+                QString note = QStringLiteral("应急估算恢复（用户已确认）。时间偏移 %1 秒，拟合 RMS %2 米、最大误差 %3 米（不是定位精度）。%4 请核对图像与轨迹，并联系售后检查设备授时模块。原结果备份：%5")
                     .arg(context->approvedPlan->offsetSeconds, 0, 'f', 3).arg(context->approvedPlan->rmsMeters, 0, 'f', 2)
-                    .arg(context->approvedPlan->maxMeters, 0, 'f', 2).arg(raw, 0, 'f', 2).arg(mapped, 0, 'f', 2).arg(result.backupPath);
+                    .arg(context->approvedPlan->maxMeters, 0, 'f', 2).arg(qstrLengthCheck).arg(result.backupPath);
                 QSaveFile audit(QDir(baseProjectPath).filePath(QStringLiteral("GenerateGPSMessage.txt")));
                 if (!audit.open(QIODevice::WriteOnly | QIODevice::Text)) { result.error = QStringLiteral("无法保存应急恢复说明。"); break; }
                 QByteArray bytes = note.toUtf8();

@@ -27,6 +27,8 @@ public:
         const QVector<hnGpsEmergencyPoint>& sync, QString& qstrError) const;
     bool hashFile(const QString& qstrPath, QByteArray& hash) const;
     bool lengthFile(const QString& qstrPath, double& dLength) const;
+    // 以工程行驶里程为基准，验证同一份最终匹配成果。
+    bool checkProjectTrack(const QString& qstrPath, double dProjectDmi, QString& qstrNote) const;
     double lengthInWindow(const QVector<hnGpsEmergencyPoint>& gps, double begin, double end) const;
     QString syncFolder(const QString& qstrRoot, const QString& qstrModule) const;
 private:

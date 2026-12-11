@@ -320,10 +320,8 @@
     <ClCompile Include="hnRoutePhotoExportService.cpp" />
     <ClCompile Include="hnGpsMatchingDialog.cpp" />
     <ClCompile Include="hnGpsEmergencyRecoveryTool.cpp" />
-    <ClCompile Include="hnGpsLowSpeedReviewTool.cpp" />
     <ClInclude Include="hnGpsMatchingDialog.h" />
     <ClInclude Include="hnGpsEmergencyRecoveryTool.h" />
-    <ClInclude Include="hnGpsLowSpeedReviewTool.h" />
     <ClInclude Include="..\hnCommon\hnDecimalTriggerParser.h" />
     <ClCompile Include="hnRoutePhotoExportDialog.cpp" />
     <ClInclude Include="hnRoutePhotoExportService.h" />

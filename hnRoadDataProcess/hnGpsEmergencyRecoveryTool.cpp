@@ -180,6 +180,80 @@ bool hnGpsEmergencyRecoveryTool::lengthFile(const QString& qstrPath, double& dLe
     return bPrevious && stream.status() == QTextStream::Ok;
 }
 
+bool hnGpsEmergencyRecoveryTool::checkProjectTrack(const QString& qstrPath, double dProjectDmi, QString& qstrNote) const
+{
+    // 工程行驶里程是验收分母，不使用原始 GPS 折线长度或起终桩号之差。
+    if (!(dProjectDmi > 0) || !qIsFinite(dProjectDmi))
+    {
+        qstrNote = QStringLiteral("工程行驶里程无效。");
+        return false;
+    }
+    QFile file(qstrPath);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+    {
+        qstrNote = QStringLiteral("匹配轨迹无法读取。");
+        return false;
+    }
+    QTextStream stream(&file);
+    QRegularExpression whitespace(QStringLiteral("\\s+"));
+    hnGpsEmergencyPoint previous = {};
+    double dLength = 0.0;
+    int nCount = 0;
+    while (!stream.atEnd())
+    {
+        const QStringList fields = stream.readLine().trimmed().split(whitespace, QString::SkipEmptyParts);
+        if (fields.isEmpty())
+        {
+            continue;
+        }
+        if (fields.size() < 6)
+        {
+            qstrNote = QStringLiteral("匹配轨迹包含无效的坐标或累计里程。");
+            return false;
+        }
+        bool bLon = false, bLat = false, bDmi = false;
+        hnGpsEmergencyPoint point = {};
+        point.longitude = fields.at(1).toDouble(&bLon);
+        point.latitude = fields.at(2).toDouble(&bLat);
+        point.mile = fields.at(4).toDouble(&bDmi);
+        if (!bLon || !bLat || !bDmi || !qIsFinite(point.longitude) || !qIsFinite(point.latitude) ||
+            !qIsFinite(point.mile) || qAbs(point.longitude) > 180 || qAbs(point.latitude) > 90)
+        {
+            qstrNote = QStringLiteral("匹配轨迹包含无效的坐标或累计里程。");
+            return false;
+        }
+        // 确认文件从工程起点开始，累计里程不回退；不以不足全程的结果通过校验。
+        if ((nCount == 0 && qAbs(point.mile) > 0.001) || (nCount > 0 && point.mile <= previous.mile))
+        {
+            qstrNote = QStringLiteral("匹配轨迹累计里程未从工程起点连续递增。");
+            return false;
+        }
+        if (nCount > 0)
+        {
+            dLength += distance(previous, point);
+        }
+        previous = point;
+        nCount++;
+    }
+    if (stream.status() != QTextStream::Ok || nCount < 2 || qAbs(previous.mile - dProjectDmi) > 0.001 ||
+        !(dLength > 0) || !qIsFinite(dLength))
+    {
+        qstrNote = QStringLiteral("匹配轨迹不足，或累计里程未覆盖工程终点。");
+        return false;
+    }
+
+    // 原始精度判定，显示时才保留两位小数；与二维一样包含恰好 5%。
+    double dDifference = dLength - dProjectDmi;
+    bool bPassed = qAbs(dDifference) <= dProjectDmi * 0.05 + 1e-8;
+    qstrNote = QStringLiteral("工程行驶里程 %1 米，匹配轨迹 %2 米，差异 %3%（限值 ±5%）。")
+        .arg(dProjectDmi, 0, 'f', 2).arg(dLength, 0, 'f', 2).arg(dDifference / dProjectDmi * 100.0, 0, 'f', 2);
+    if (!bPassed)
+    {
+        qstrNote.prepend(QStringLiteral("工程里程校验未通过："));
+    }
+    return bPassed;
+}
+
 // 只在正常目录不存在时使用旧版留下的 SYN_ERROR，不混用新旧采集文件。
 QString hnGpsEmergencyRecoveryTool::syncFolder(const QString& qstrRoot, const QString& qstrModule) const
 {
