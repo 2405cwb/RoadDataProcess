@@ -5,7 +5,6 @@
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QFileInfo>
-#include <QFileDialog>
 #include <QHeaderView>
 #include <QLabel>
 #include <QMessageBox>
@@ -155,12 +154,11 @@ int main(int argc, char** argv)
             hnGpsMatchResult candidate;
             candidate.projectRoot = coverage.path();
             candidate.offerExceptionTrack(context.partialTrack, 4, true, context.error, QStringLiteral("路面"), QStringLiteral("gps.txt"));
-            QTemporaryDir exportRoot;
-            QString qstrTarget, qstrError;
-            CHECK(!candidate.saveExceptionTrack(coverage.path(), qstrTarget, qstrError));
-            CHECK(exportRoot.isValid() && candidate.saveExceptionTrack(exportRoot.path(), qstrTarget, qstrError));
-            CHECK(MyCommonMethods::ReadAllLines(QDir(qstrTarget).filePath(QStringLiteral("GPS2Mile.txt"))) == context.partialTrack);
-            CHECK(QFile::exists(QDir(qstrTarget).filePath(QStringLiteral("异常说明.txt"))) && !candidate.success);
+            // 缺段候选在确认后可直接生成标准文件，失败状态仍保留。
+            QString qstrBackup, qstrError;
+            CHECK(candidate.writeExceptionTrack(qstrBackup, qstrError));
+            CHECK(MyCommonMethods::ReadAllLines(dir.filePath(QStringLiteral("GPS2Mile.txt"))) == context.partialTrack);
+            CHECK(QFile::exists(dir.filePath(QStringLiteral("GenerateGPSMessage.txt"))) && !candidate.success);
         }
     }
     hnGpsEmergencyRecoveryTool tool;
@@ -183,14 +181,15 @@ int main(int argc, char** argv)
         CHECK(tool.checkProjectTrack(track.fileName(), 100, qstrNote) == (nCase < 2));
         if (nCase == 2 || nCase == 3)
         {
-            QTemporaryDir exportRoot;
             hnGpsMatchResult candidate;
             candidate.projectRoot = lengthCase.path();
             candidate.offerExceptionTrack(MyCommonMethods::ReadAllLines(track.fileName()), 100, false, qstrNote,
                 QStringLiteral("路面"), QStringLiteral("gps.txt"));
-            QString qstrTarget, qstrError;
-            CHECK(!candidate.exceptionPartial && candidate.saveExceptionTrack(exportRoot.path(), qstrTarget, qstrError));
-            CHECK(QFile::exists(QDir(qstrTarget).filePath(QStringLiteral("异常说明.txt"))) && !candidate.success);
+            // 全程超差也走工程内写入，并可从备份还原旧轨迹。
+            QString qstrBackup, qstrError;
+            CHECK(!candidate.exceptionPartial && candidate.writeExceptionTrack(qstrBackup, qstrError));
+            CHECK(QFile::exists(QDir(qstrBackup).filePath(QStringLiteral("GPS2Mile.txt"))) &&
+                QFile::exists(QDir(lengthCase.path()).filePath(QStringLiteral("GenerateGPSMessage.txt"))) && !candidate.success);
         }
     }
 
@@ -333,10 +332,7 @@ int main(int argc, char** argv)
             {
                 CHECK(!result.success && result.exceptionPartial && result.exceptionRows.size() == 240);
                 CHECK(!QFile::exists(root.filePath(QStringLiteral("GPS2Mile.txt"))));
-                QString qstrTarget, qstrError;
-                CHECK(result.saveExceptionTrack(output.absolutePath(), qstrTarget, qstrError));
-
-                // 使用实际窗口入口确认：匹配失败后可用，风险确认默认取消。
+                // 使用实际窗口入口确认：匹配失败后可用，默认取消不写入工程。
                 QVector<hnPro::hnProject*> projects;
                 projects.append(&project);
                 hnGpsMatchingDialog dialog(projects, 1, [&result](hnPro::hnProject*, int, hnGpsMatchContext*) { return result; });
@@ -345,7 +341,7 @@ int main(int argc, char** argv)
                 for (QPushButton* pButton : dialog.findChildren<QPushButton*>())
                 {
                     if (pButton->text() == QStringLiteral("开始匹配")) pStart = pButton;
-                    if (pButton->text() == QStringLiteral("导出当前轨迹（含异常）")) pExport = pButton;
+                    if (pButton->text() == QStringLiteral("写入异常轨迹")) pExport = pButton;
                 }
                 CHECK(pStart && pExport && !pExport->isEnabled());
                 dialog.show();
@@ -356,7 +352,7 @@ int main(int argc, char** argv)
                 {
                     for (QWidget* pWindow : QApplication::topLevelWidgets())
                     {
-                        if (pWindow->windowTitle() != QStringLiteral("确认异常轨迹导出") || !pWindow->isVisible()) continue;
+                        if (pWindow->windowTitle() != QStringLiteral("确认写入异常轨迹") || !pWindow->isVisible()) continue;
                         bool bRiskShown = false;
                         for (QLabel* pLabel : pWindow->findChildren<QLabel*>())
                         {
@@ -374,6 +370,24 @@ int main(int argc, char** argv)
                 });
                 pExport->click();
                 CHECK(bWarningChecked && !QFile::exists(root.filePath(QStringLiteral("GPS2Mile.txt"))));
+                // 实点确认按钮后直接写入工程，不经过目录选择，仍保留批量失败状态。
+                QTimer::singleShot(0, &dialog, []()
+                {
+                    for (QWidget* pWindow : QApplication::topLevelWidgets())
+                    {
+                        if (pWindow->windowTitle() != QStringLiteral("确认写入异常轨迹") || !pWindow->isVisible()) continue;
+                        for (QPushButton* pButton : pWindow->findChildren<QPushButton*>())
+                        {
+                            if (pButton->text() != QStringLiteral("确认写入")) continue;
+                            pButton->click();
+                            return;
+                        }
+                    }
+                });
+                pExport->click();
+                CHECK(!pExport->isEnabled());
+                CHECK(MyCommonMethods::ReadAllLines(root.filePath(QStringLiteral("GPS2Mile.txt"))) == result.exceptionRows);
+                CHECK(QFile::exists(root.filePath(QStringLiteral("GenerateGPSMessage.txt"))) && !result.success);
                 dialog.close();
             }
             if (result.success)

@@ -36,13 +36,13 @@ struct hnGpsMatchResult
     QString triggerModule, triggerPath, gpsModule, gpsPath, backupPath, error;
     QString projectRoot, lengthCheck, lengthScope;
     QStringList outputs, warnings;
-    // 异常候选独立于正式成果，只允许另存。
+    // 异常候选须手动确认，不能自动发布或冒充校验通过。
     QStringList exceptionRows;
     QString exceptionNote;
     bool exceptionPartial = false;
     void offerExceptionTrack(const QStringList& rows, double dProjectDmi, bool bPartial, const QString& qstrReason,
         const QString& qstrSync, const QString& qstrGps);
-    bool saveExceptionTrack(const QString& qstrParent, QString& qstrTarget, QString& qstrError) const;
+    bool writeExceptionTrack(QString& qstrBackup, QString& qstrError) const;
     QVector<hnGpsMatchRound> rounds;
     int matchedRows = 0;
     int validGpsRows = 0;
@@ -75,6 +75,9 @@ class hnGpsMatchBackup
 public:
     bool prepare(const QString& root, QString& error);
     bool restore(QString& error);
+    // 确认写入异常轨迹时，只备份并回退受影响的成果文件。
+    bool prepareFiles(const QString& root, const QStringList& names, QString& error);
+    bool restoreFiles(const QStringList& names, QString& error);
     QString path() const { return m_backupPath; }
 private:
     QString m_root, m_backupPath;
