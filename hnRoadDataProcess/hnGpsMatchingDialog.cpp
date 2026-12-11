@@ -640,11 +640,17 @@ void hnGpsMatchingDialog::exportExceptionTrack()
     {
         return;
     }
+    // 弹窗只说问题和风险，完整诊断保留在写入说明中。
+    QString qstrProblem = QStringLiteral("GPS 轨迹长度和工程里程差得太多。");
+    if (result.exceptionPartial)
+    {
+        qstrProblem = QStringLiteral("GPS 轨迹不完整。");
+    }
     QDialog confirm(this);
     confirm.setWindowTitle(QStringLiteral("确认写入异常轨迹"));
-    confirm.resize(640, 265);
+    confirm.resize(420, 151);
     QVBoxLayout* pLayout = new QVBoxLayout(&confirm);
-    QLabel* pNote = new QLabel(QStringLiteral("工程：%1\n\n%2").arg(m_projects.at(nRow)->get2DProName(), result.exceptionNote), &confirm);
+    QLabel* pNote = new QLabel(qstrProblem + QStringLiteral("\n\n继续会替换工程里的 GPS 轨迹。\n提交可能被退回，相关后果由您自行承担。"), &confirm);
     pNote->setWordWrap(true);
     pNote->setTextFormat(Qt::PlainText);
     pLayout->addWidget(pNote);

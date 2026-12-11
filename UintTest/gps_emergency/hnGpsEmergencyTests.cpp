@@ -356,7 +356,8 @@ int main(int argc, char** argv)
                         bool bRiskShown = false;
                         for (QLabel* pLabel : pWindow->findChildren<QLabel*>())
                         {
-                            bRiskShown |= pLabel->text().contains(QStringLiteral("提交可能被退回"));
+                            // 文案只保留本次问题和确认风险，不显示诊断细节。
+                            bRiskShown |= pLabel->text() == QStringLiteral("GPS 轨迹不完整。\n\n继续会替换工程里的 GPS 轨迹。\n提交可能被退回，相关后果由您自行承担。");
                         }
                         for (QPushButton* pButton : pWindow->findChildren<QPushButton*>())
                         {
