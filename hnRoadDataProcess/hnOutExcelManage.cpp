@@ -755,17 +755,15 @@ void hnOutExcelManage::outBigRectExcel2018(const QString& saveExcelDir,const QSt
 		case 7:		//路面综合评价等级表
 		{
 			MyQtCommon::MyEquipment setEquip;
+			// 综合表不使用独立 MPD 和几何线形，分段后再决定车辙、跳车和磨耗。
+			setEquip.PQI = true;
 			setEquip.ROAD = true;
-			if (m_xrSetting->outSpeedAndMarkExcel)
-			setEquip.STREET = true;
-			setEquip.RUT = true;
 			setEquip.IRI = true;
-			setEquip.JUMP = true;
-			setEquip.MPD = true;
-			setEquip.JHXX = true;
-			setEquip.SMTD = true;
-			setEquip.SPEED = true;
-			initSegmentInterval(curProject,xlslen, setEquip, sMile, eMile);
+			setEquip.SPEED = m_xrSetting->outSpeedAndMarkExcel;
+			if (!initSegmentInterval(curProject, xlslen, setEquip, sMile, eMile))
+			{
+				return;
+			}
 			exportLMZHexcel(saveExcelDir,modeleBasePath, xlslen, curProject);
 		}
 		break;
@@ -944,17 +942,15 @@ void hnOutExcelManage::outExcelSmallRectDegreeRoad2018(const QString& saveExcelD
 		{
 
 			MyQtCommon::MyEquipment setEquip;
+			// 综合表不使用独立 MPD 和几何线形，分段后再决定车辙、跳车和磨耗。
+			setEquip.PQI = true;
 			setEquip.ROAD = true;
-			setEquip.STREET = true;
-			setEquip.RUT = true;
 			setEquip.IRI = true;
-			setEquip.JUMP = true;
-			setEquip.MPD = true;
-			setEquip.JHXX = true;
-			setEquip.SMTD = true;
-			if (m_xrSetting->outSpeedAndMarkExcel)
-			setEquip.SPEED = true;
-			initSegmentInterval(curProject,xlslen, setEquip, sMile, eMile);
+			setEquip.SPEED = m_xrSetting->outSpeedAndMarkExcel;
+			if (!initSegmentInterval(curProject, xlslen, setEquip, sMile, eMile))
+			{
+				return;
+			}
 			exportLMZHexcel(saveExcelDir,modeleBasePath, xlslen, curProject);
 		}
 		break;
@@ -1234,17 +1230,15 @@ void hnOutExcelManage::outDesignExcel2018(const QString& saveExcelDir, const QSt
 		case 7:		//路面综合评价等级表
 		{
 			MyQtCommon::MyEquipment setEquip;
+			// 综合表不使用独立 MPD 和几何线形，分段后再决定车辙、跳车和磨耗。
+			setEquip.PQI = true;
 			setEquip.ROAD = true;
-			setEquip.STREET = true;
-			setEquip.RUT = true;
 			setEquip.IRI = true;
-			setEquip.JUMP = true;
-			setEquip.MPD = true;
-			setEquip.JHXX = true;
-			setEquip.SMTD = true;
-			if (m_xrSetting->outSpeedAndMarkExcel)
-			setEquip.SPEED = true;
-			initSegmentInterval(curProject,xlslen, setEquip, sMile, eMile);
+			setEquip.SPEED = m_xrSetting->outSpeedAndMarkExcel;
+			if (!initSegmentInterval(curProject, xlslen, setEquip, sMile, eMile))
+			{
+				return;
+			}
 			exportLMZHexcel(saveExcelDir, modeleBasePath, xlslen, curProject);
 		}
 		break;
@@ -2220,23 +2214,29 @@ bool hnOutExcelManage::exportLMZHexcel(const QString& saveExcelDir, const QStrin
 
 		QString grade = nowExcelMile.getIriEvaluateStr("G", rowCount);
 		xlsx.write(QString("H%1").arg(rowCount), grade, xlsx.cellAt("H3")->format());
-		//RDI 
-		//评价等级
+		if (curProject->getBaseStandard() != HnProjectEnums::DegreeRoad2018 || nowExcelMile.RoadGrad <= 1)
+		{
+			//RDI
+			//评价等级
 
-		xlsx.write(QString("I%1").arg(rowCount), nowExcelMile.getRutExcelStr(), xlsx.cellAt("I3")->format());
-		grade = nowExcelMile.getRutEvaluateStr("I", rowCount);
-		xlsx.write(QString("J%1").arg(rowCount), grade, xlsx.cellAt("J3")->format());
+			xlsx.write(QString("I%1").arg(rowCount), nowExcelMile.getRutExcelStr(), xlsx.cellAt("I3")->format());
+			grade = nowExcelMile.getRutEvaluateStr("I", rowCount);
+			xlsx.write(QString("J%1").arg(rowCount), grade, xlsx.cellAt("J3")->format());
 
-		//PBI
-		QString pbi = nowExcelMile.getPBIScore();
-		xlsx.write(QString("K%1").arg(rowCount), pbi, xlsx.cellAt("K3")->format());
-		//PBI评价 
-		xlsx.write(QString("L%1").arg(rowCount), nowExcelMile.getPbiEvaluateStr("K", rowCount), xlsx.cellAt("L3")->format());
+			//PBI
+			QString pbi = nowExcelMile.getPBIScore();
+			xlsx.write(QString("K%1").arg(rowCount), pbi, xlsx.cellAt("K3")->format());
+			//PBI评价
+			xlsx.write(QString("L%1").arg(rowCount), nowExcelMile.getPbiEvaluateStr("K", rowCount), xlsx.cellAt("L3")->format());
+		}
 
-		// PWI 分数和等级必须使用同一组 MTD 数据，不混用独立 MPD 指标。
-		xlsx.write(QString("M%1").arg(rowCount), nowExcelMile.getPwiValueStr(), xlsx.cellAt("M3")->format());
-		// PWI 评价
-		xlsx.write(QString("N%1").arg(rowCount), nowExcelMile.getPwiEvaluateStr(), xlsx.cellAt("N3")->format());
+		if (curProject->getBaseStandard() != HnProjectEnums::DegreeRoad2018 || (nowExcelMile.RoadGrad <= 1 && !(m_xrSetting->roadSnKcShowExcel && nowExcelMile.RoadSurface == hnCommon::ROAD_SURFACE_TYPE::ROAD_SN_SURFACE)))
+		{
+			// PWI 分数和等级必须使用同一组 MTD 数据，不混用独立 MPD 指标。
+			xlsx.write(QString("M%1").arg(rowCount), nowExcelMile.getPwiValueStr(), xlsx.cellAt("M3")->format());
+			// PWI 评价
+			xlsx.write(QString("N%1").arg(rowCount), nowExcelMile.getPwiEvaluateStr(), xlsx.cellAt("N3")->format());
+		}
 		//PWI评价 
 		QString pqiStr = nowExcelMile.getPqiValue(rowCount, "E", "G", "I", "K", "M");
 		//PQI

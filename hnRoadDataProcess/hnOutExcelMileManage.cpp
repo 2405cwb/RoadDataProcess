@@ -186,7 +186,7 @@ hnOutExcelMileManage::hnOutExcelMileManage(HnProjectEnums::StandardParmTypeEnum 
 
 	//添加车辙病害
 	// 二维由 1 米区间判车辙病害；不能用 10 米平均值掩盖短车辙。
-	if (m_equipMentList.ROAD && (m_standard == HnProjectEnums::DegreeRoad2018 || m_standard == HnProjectEnums::CityRoad) &&
+	if (m_equipMentList.ROAD && (!m_equipMentList.PQI || m_project->get2DProject()->_IsRut) && (m_standard == HnProjectEnums::DegreeRoad2018 || m_standard == HnProjectEnums::CityRoad) &&
 		(m_xrSetting->czDisOutSelectExcel == 1 || m_xrSetting->czDisOutSelectExcel == 2))
 	{
 		QVector<hnOutExcelMile> vecCells;
@@ -238,6 +238,12 @@ hnOutExcelMileManage::hnOutExcelMileManage(HnProjectEnums::StandardParmTypeEnum 
 
 		m_pbState = writePbiValue(m_roadSplit_pwi10m_Vec);
 		m_dataCompletion = m_dataCompletion && m_pbState;
+		// 跳车为必需项时提示缺失，不能将空数据写为满分。
+		if (m_equipMentList.PQI && !m_pbState)
+		{
+			reportExcelError(m_project->get2DProName() + QStringLiteral("：综合评价缺少跳车数据。"));
+			return;
+		}
 
 		handelPbiValues(m_roadSplietVec, m_roadSplit_pwi10m_Vec);
 		writeSpeedValue(m_roadSplit_pwi10m_Vec, 10);
@@ -409,6 +415,29 @@ bool hnOutExcelMileManage::handelRoadSplietVec(QVector<hnOutExcelMile>& miles)
 	bool hasLeftIRI = false;
 	bool hasRightIRI = false;
 
+
+	// 台账与普通分段共用这一判断，不能用首段等级代替整条路线。
+	if (m_equipMentList.PQI)
+	{
+		for (const hnOutExcelMile& mile : miles)
+		{
+			if (mile.RoadGrad <= 1)
+			{
+				m_equipMentList.RUT = true;
+				m_equipMentList.JUMP = true;
+				// 刻槽水泥路段的综合评分不引用磨耗。
+				if (!(m_xrSetting->roadSnKcShowExcel && mile.RoadSurface == hnCommon::ROAD_SURFACE_TYPE::ROAD_SN_SURFACE))
+				{
+					m_equipMentList.SMTD = true;
+				}
+			}
+		}
+		if (!m_project->get2DProject()->_IsIRIMTD || (m_equipMentList.RUT && !m_project->get2DProject()->_IsRut))
+		{
+			reportExcelError(m_project->get2DProName() + QStringLiteral("：综合评价缺少平整度或所需的车辙数据。"));
+			return false;
+		}
+	}
 	// 台账只提供分段边界，指标统一使用普通报表的计算路径。
 	if (m_project->get2DProject()->_IsIRIMTD && m_equipMentList.IRI)
 	{
@@ -987,6 +1016,18 @@ bool hnOutExcelMileManage::appendRutDiseases(QVector<hnOutExcelMile>& vecCells)
 	if (vecEligible.isEmpty())
 	{
 		return true;
+	}
+	// 综合表可按配置从已有车辙提取病害；缺文件时不补造病害，必需的 RDI 另行校验。
+	if (m_equipMentList.PQI)
+	{
+		QString qstrRutRoot = m_project->get2DProject()->getBasePath() + QStringLiteral("/Rut");
+		bool bDual = m_project->get2DProject()->_RutMode == 1;
+		int nSide = hnMeasurementChannels::primarySide(qstrRutRoot, QStringLiteral("camera"), bDual);
+		if (!QFile::exists(qstrRutRoot + QStringLiteral("/camera%1/orirut.txt").arg(nSide)) ||
+			(bDual && !QFile::exists(qstrRutRoot + QStringLiteral("/camera1/orirut.txt"))))
+		{
+			return true;
+		}
 	}
 	QVector<double> vecMax, vecLeft, vecRight;
 	if (!readRutDiseaseDepths(vecEligible, vecMax, vecLeft, vecRight))
@@ -3014,6 +3055,12 @@ bool hnOutExcelMileManage::writeMtdValue()
 				}
 			}
 		}
+	}
+	// 综合评价中的磨耗必须同时具备左右轮迹及中线，不能用缺测值计算满分。
+	if (m_equipMentList.PQI && (lValue.isEmpty() || rValue.isEmpty() || cValue.isEmpty()))
+	{
+		reportExcelError(m_project->get2DProName() + QStringLiteral("：综合评价缺少左、右或中线构造深度数据。"));
+		return false;
 	}
 	if (!hasValue)
 	{

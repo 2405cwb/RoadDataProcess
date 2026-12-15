@@ -25,6 +25,7 @@ namespace MyQtCommon
 				SPEED = false;
 				
 				GPS = false;
+				PQI = false;
 		}
 		//平整度
 		bool IRI;
@@ -47,6 +48,8 @@ namespace MyQtCommon
 
 		//定位信息
 		bool GPS;
+		// 综合评价按实际路段等级选择指标。
+		bool PQI;
 
 	}MyEquipment;
 }
