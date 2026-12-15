@@ -328,6 +328,31 @@ int main(int argc, char** argv)
                 << result.matchedRows << '\t' << result.firstPile << '\t' << result.lastPile << '\n';
             QFile detail(output.filePath(tag + QStringLiteral(".log")));
             CHECK(detail.open(QIODevice::WriteOnly) && detail.write(result.summary().toUtf8()) > 0);
+            // 用批次中的部分轨迹验证单工程结束后的默认展示和手动收起。
+            if (!result.success && result.exceptionPartial && !result.emergencyPlan)
+            {
+                hnGpsMatchingDialog dialog(QVector<hnPro::hnProject*>() << &project, 1, [&result](hnPro::hnProject*, int, hnGpsMatchContext*)
+                {
+                    return result;
+                });
+                dialog.show();
+                for (QPushButton* pButton : dialog.findChildren<QPushButton*>())
+                {
+                    if (pButton->text() == QStringLiteral("开始匹配"))
+                    {
+                        pButton->click();
+                    }
+                }
+                QCheckBox* pProcess = dialog.findChild<QCheckBox*>();
+                QPlainTextEdit* pDetails = dialog.findChild<QPlainTextEdit*>();
+                CHECK(pProcess && pDetails && pProcess->isEnabled() && pProcess->isChecked());
+                CHECK(pDetails->toPlainText().contains(QStringLiteral("有效定位：")));
+                CHECK(dialog.grab().save(output.filePath(tag + QStringLiteral(".png"))));
+                pProcess->click();
+                CHECK(!pDetails->toPlainText().contains(QStringLiteral("匹配过程")));
+                pProcess->click();
+                CHECK(pDetails->toPlainText().contains(QStringLiteral("第 1 轮")));
+            }
             if (tag.startsWith(QStringLiteral("C771")))
             {
                 CHECK(!result.success && result.exceptionPartial && result.exceptionRows.size() == 240);

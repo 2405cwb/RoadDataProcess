@@ -95,6 +95,7 @@ protected:
     void reject() override;
 private:
     void startMatching();
+    void resetDetails(); // 切换工程或批次结束时按匹配结果决定是否展开。
     void showDetails();
     void refreshResult(int row);
     void updateProgress(int value, const QString& message);

@@ -408,13 +408,30 @@ hnGpsMatchingDialog::hnGpsMatchingDialog(const QVector<hnPro::hnProject*>& proje
     connect(copy, &QPushButton::clicked, this, &hnGpsMatchingDialog::copyResults);
     connect(m_pExceptionExport, &QPushButton::clicked, this, &hnGpsMatchingDialog::exportExceptionTrack);
     connect(m_showProcess, &QCheckBox::toggled, this, &hnGpsMatchingDialog::showDetails);
-    connect(m_table, &QTableWidget::itemSelectionChanged, this, [this]()
-    {
-        m_showProcess->setChecked(false);
-        showDetails();
-    });
+    // 仅切换工程时恢复默认展开状态，手动收起不受详情刷新影响。
+    connect(m_table, &QTableWidget::itemSelectionChanged, this, &hnGpsMatchingDialog::resetDetails);
     if (!projects.isEmpty()) m_table->selectRow(0);
     ensurePolished();
+}
+
+void hnGpsMatchingDialog::resetDetails()
+{
+    // 失败时直接展示逐轮原因；成功、取消和没有尝试记录的工程只显示摘要。
+    int nRow = m_table->currentRow();
+    bool bExpand = false;
+    if (!m_busy && nRow >= 0 && nRow < m_results.size())
+    {
+        const hnGpsMatchResult& result = m_results.at(nRow);
+        bExpand = !result.success && !result.cancelled && !result.emergencyPlan && !result.rounds.isEmpty();
+    }
+
+    // 状态改变会触发 toggled，状态相同时需主动刷新当前工程。
+    if (m_showProcess->isChecked() == bExpand)
+    {
+        showDetails();
+        return;
+    }
+    m_showProcess->setChecked(bExpand);
 }
 
 void hnGpsMatchingDialog::showDetails()
@@ -579,7 +596,8 @@ void hnGpsMatchingDialog::startMatching()
     m_status->setText(QStringLiteral("%1：成功 %2，失败 %3，取消 / 未执行 %4。选中工程可查看详细结果。")
         .arg(m_cancelled ? QStringLiteral("任务已取消") : QStringLiteral("匹配结束")).arg(succeeded).arg(failed).arg(m_total - succeeded - failed));
     m_progress->setValue(m_cancelled ? m_completed * 100 / m_total : 100);
-    showDetails();
+    // 单工程结束时选中行没有变化，也要应用失败展开规则。
+    resetDetails();
 }
 
 // 统一刷新两阶段结果，客户可在同一列表查看正常/应急状态和备份。

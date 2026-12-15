@@ -6055,6 +6055,11 @@ hnGpsMatchResult hnRoadDataProcess::MappingGPS2Mile(hnPro::hnProject* project, Q
             {
                 if (result.emergencyPlan)
                     result.error = QStringLiteral("常规匹配未通过。");
+                // 保留具体错误；只有存在部分轨迹时才提示定位覆盖不足。
+                else if (result.error.isEmpty() && result.exceptionPartial)
+                {
+                    result.error = QStringLiteral("有效 GPS 定位仅覆盖部分工程里程。");
+                }
                 else if (result.error.isEmpty())
                     result.error = result.rounds.isEmpty() ? QStringLiteral("缺少可用的同步记录。") :
                         QStringLiteral("没有可用的同步与 GPS 组合。");
@@ -7038,8 +7043,11 @@ bool hnRoadDataProcess::GetGPSMileMapping(hnPro::hnProject* project, QString gps
 		{
 			if (qstrCoverageIssue.isEmpty())
 			{
-				qstrCoverageIssue = QStringLiteral("GPS 定位未覆盖同步时刻 %1 UTC（累计里程 %2 米），不能插值。")
-					.arg(time.time().toString(QStringLiteral("HH:mm:ss.zzz"))).arg(GPSMileList[i]._dmi, 0, 'f', 2);
+				// 同时列出有效定位首尾，便于对照首次无法插值的同步点。
+				QString qstrClock = QStringLiteral("HH:mm:ss.zzz");
+				qstrCoverageIssue = QStringLiteral("GPS 定位未覆盖同步时刻 %1 UTC（累计里程 %2 米），不能插值。有效定位：%3 至 %4 UTC。")
+					.arg(time.time().toString(qstrClock)).arg(GPSMileList[i]._dmi, 0, 'f', 2)
+					.arg(GPSInfoList.first()._utctime.time().toString(qstrClock), GPSInfoList.last()._utctime.time().toString(qstrClock));
 			}
 			if (context)
 			{
