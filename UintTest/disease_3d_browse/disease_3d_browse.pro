@@ -1,4 +1,5 @@
 QT += core gui testlib concurrent
+msvc:QMAKE_CXXFLAGS += /utf-8
 CONFIG += console release no_batch
 CONFIG -= app_bundle debug
 TARGET = hn3dDiseaseBrowseTests

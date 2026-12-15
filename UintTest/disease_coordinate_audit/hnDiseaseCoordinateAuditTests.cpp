@@ -51,6 +51,8 @@ class hn2d3dPixBaseWidget
 public:
     int m_pixHeight = 2000;
     bool m_isVMirrored = false;
+    WidgetType m_widgetType = WIDGET_2D;
+    bool m_bRoadYForward = false;
     double sdkPixPointToEncoderMile(const pixImagePoint& point) const
     { return point.pixName.toDouble() + (m_pixHeight - point.pixPoint.y()) * 0.001; }
     double caculateLineDiseaseLenth(QVector<pixImagePoint> points, WidgetType type);
@@ -125,6 +127,8 @@ int main(int argc, char** argv)
     if (qAbs(length - 0.24) > 1e-9) failures++;
     double begin = line.calculateLineDiseaseBeginMile(points);
     double end = line.calculateLineDiseaseEndMile(points);
+    // 反向采集的帧在校准方向拼接时，跨缝仍取连续里程。
+    line.m_bRoadYForward = true;
     line.m_isVMirrored = true;
     // 绘制端传入的是显示坐标；图块内容翻转不能改变显示接缝的里程。
     if (qAbs(line.caculateLineDiseaseLenth(points, WIDGET_2D) - length) > 1e-9)
@@ -139,6 +143,7 @@ int main(int argc, char** argv)
         if (qAbs(line.caculateLineDiseaseLenth(points, WIDGET_2D) - 2.0 * adjacent * 0.001) > 1e-9) failures++;
     }
     // 反向绘制、横向线和空输入均保留正确的范围语义。
+    line.m_bRoadYForward = false;
     line.m_isVMirrored = false;
     points.clear();
     points << pixImagePoint{QStringLiteral("100"), QPoint(100, 1000)}

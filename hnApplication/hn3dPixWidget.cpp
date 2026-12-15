@@ -3063,7 +3063,11 @@ bool hn3dPixWidget::mapSdkPointTo2d(const QString& pixName, const QPoint& point,
 	int y = qRound(projectSetInfo.picPixelY - (target2dMile - bottom2dMile) / projectSetInfo.dRadioY);
 	x = qBound(0, x, qMax(0, projectSetInfo.picPixelX - 1));
 	y = qBound(0, y, qMax(0, projectSetInfo.picPixelY - 1));
-
+	// 从里程方向返回二维原图方向，目标视图的显示镜像只在绘制时应用。
+	if (m_bRoadYForward)
+	{
+		y = projectSetInfo.picPixelY - 1 - y;
+	}
 
 	out.x = x;
 	out.y = y;
@@ -3435,12 +3439,21 @@ hnCommon::hnRoadDiseaseInfo hn3dPixWidget::caculateBigFrameDiseaseAttribute(cons
 		{
 			strcpy(disease.strRoadStandard, HnProjectEnums::roadTypeEnumToQString(firstHnMile.roadStandard).toLocal8Bit().data()); 
 		} 
-		//中心里程
-		disease.dMileage = this->calculateBigFrameCenterMile(diseaseRect) + encoderMileDiff;
-		//开始里程
-		disease.dDmiStart = this->calculateBigFrameBeginMile(diseaseRect) + encoderMileDiff;
-		//结束里程
-		disease.dDmiEnd = this->calculateBigFrameEndMile(diseaseRect) + encoderMileDiff;
+		// SDK 返回显示点。按原图方向确定两端，避免翻转时起止里程颠倒。
+		if (hasSdkImageView())
+		{
+			double dFirst = sdkDiseasePointToEncoderMile(m_diseaseStartPoint) + encoderMileDiff;
+			double dLast = sdkDiseasePointToEncoderMile(m_diseaseEndPoint) + encoderMileDiff;
+			disease.dDmiStart = qMin(dFirst, dLast);
+			disease.dDmiEnd = qMax(dFirst, dLast);
+			disease.dMileage = (dFirst + dLast) * 0.5;
+		}
+		else
+		{
+			disease.dMileage = this->calculateBigFrameCenterMile(diseaseRect) + encoderMileDiff;
+			disease.dDmiStart = this->calculateBigFrameBeginMile(diseaseRect) + encoderMileDiff;
+			disease.dDmiEnd = this->calculateBigFrameEndMile(diseaseRect) + encoderMileDiff;
+		}
 	}
 	//  单三维
 	else
@@ -4356,6 +4369,11 @@ hnCommon::hnRoadDiseaseInfo hn3dPixWidget::caculateLittleFrameDiseaseAttribute(c
 		disease.dDmiStart = this->calculateLittleFrameBeginMile(diseaseRects) + encoderMileDiff;
 		//结束里程
 		disease.dDmiEnd = this->calculateLittleFrameEndMile(diseaseRects) + encoderMileDiff;
+		// 翻转后小框在画布上的先后顺序不代表采集顺序。
+		if (hasSdkImageView())
+		{
+			updateNewCellMileage(disease, encoderMileDiff);
+		}
 	}
 	else
 	{

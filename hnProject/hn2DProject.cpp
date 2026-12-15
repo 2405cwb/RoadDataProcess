@@ -195,7 +195,13 @@ namespace hnPro
 
 		QSettings settings(fileName, QSettings::IniFormat);
 		settings.beginGroup("CONFIG");
-		settings.setValue("VMirrored", strMirrored);
+		// 旧工程以原有拼接方向标定里程。首次修改显示方向前保留原图行号的递增方向。
+		QString qstrDirection = QStringLiteral("RoadYIncreasesWithMileage");
+		if (!settings.contains(qstrDirection))
+		{
+			settings.setValue(qstrDirection, settings.value(QStringLiteral("VMirrored"), false).toBool());
+		}
+		settings.setValue(QStringLiteral("VMirrored"), strMirrored);
 		settings.endGroup();
 		settings.sync();
 

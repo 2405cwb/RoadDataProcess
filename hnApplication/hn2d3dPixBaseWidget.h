@@ -721,6 +721,10 @@ protected:
 	QStringList m_cachedVisibleLittleFramePixNames;
 protected:
 	WidgetType m_widgetType;
+	// 二维原图行号是否沿里程增加，与当前显示镜像无关。
+	bool m_bRoadYForward;
+	void loadRoadMileageDirection();
+	void updateNewCellMileage(hnRoadDiseaseInfo& disease, double dOffset) const;
 
 	TiledGraphicsView* m_sdkImageView = nullptr;
 	TunnelViewerController* m_sdkImageController = nullptr;

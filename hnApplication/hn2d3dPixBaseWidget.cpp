@@ -10,6 +10,7 @@
 #include <QPainter>
 #include <QWheelEvent>
 #include <QFileInfo>
+#include <QSettings>
 #include <QCursor>
 #include <QToolTip>
 #include <QDateTime>
@@ -70,8 +71,9 @@ static bool isSdkNavigationKey(int key)
 }
 
 
-hn2d3dPixBaseWidget::hn2d3dPixBaseWidget(QWidget *parent) : hnBrowsePixWidget(parent)
+hn2d3dPixBaseWidget::hn2d3dPixBaseWidget(QWidget *parent) : hnBrowsePixWidget(parent), m_bRoadYForward(false)
 {
+	// 未加载工程时按普通原图方向初始化，不保留绘制状态。
 	this->m_workMode = WorkMode::NO_MODE;
 	this->m_isRightDeleteMouseDown = false;
 	this->m_isEndAddPoint = false;
@@ -270,6 +272,63 @@ void hn2d3dPixBaseWidget::renderSdkInspectionView(const QPoint& viewportPoint)
 
 }
 
+void hn2d3dPixBaseWidget::updateNewCellMileage(hnRoadDiseaseInfo& disease, double dOffset) const
+{
+	// 小框可跨多张图，按每个原图顶点的实际里程取范围，不依赖画布上下顺序。
+	if (m_pixHeight <= 0 || m_heightScale <= 0.0)
+	{
+		return;
+	}
+	double dBegin = (std::numeric_limits<double>::max)();
+	double dEnd = -dBegin;
+	if (m_widgetType == WIDGET_2D)
+	{
+		for (const auto& rect : disease.vec2dRect)
+		{
+			for (const auto& point : { rect.p0, rect.p1, rect.p2, rect.p3 })
+			{
+				double dMile = point.m_dmi + (point.y + 1) * m_heightScale;
+				dBegin = qMin(dBegin, dMile);
+				dEnd = qMax(dEnd, dMile);
+			}
+		}
+	}
+	else
+	{
+		// 三维索引以帧底为起点，最后统一加上二三维里程差。
+		for (const auto& rect : disease.vec3dRect)
+		{
+			for (const auto& point : { rect.p0, rect.p1, rect.p2, rect.p3 })
+			{
+				double dMile = point.bottomEncoderMile + (m_pixHeight - point.y) * m_heightScale;
+				dBegin = qMin(dBegin, dMile);
+				dEnd = qMax(dEnd, dMile);
+			}
+		}
+	}
+	if (dEnd > dBegin)
+	{
+		disease.dDmiStart = dBegin + dOffset;
+		disease.dDmiEnd = dEnd + dOffset;
+		disease.dMileage = (dBegin + dEnd) * 0.5 + dOffset;
+	}
+}
+
+void hn2d3dPixBaseWidget::loadRoadMileageDirection()
+{
+	// 两个视图读取同一份二维原图方向，切换工程时不能沿用上一个工程的设置。
+	m_bRoadYForward = false;
+	auto project = hnApp::hnDataManager::getDataManager()->getCurrentProject();
+	if (!project || !project->get2DProject() || !project->get3DProject())
+	{
+		return;
+	}
+
+	// 尚未切换过显示方向的旧工程沿用原有拼接标定，读取时不改工程。
+	QSettings settings(QDir(project->get2DProPath()).filePath(QStringLiteral("mirroredSetting.ini")), QSettings::IniFormat);
+	m_bRoadYForward = settings.value(QStringLiteral("CONFIG/RoadYIncreasesWithMileage"), settings.value(QStringLiteral("CONFIG/VMirrored"), false)).toBool();
+}
+
 void hn2d3dPixBaseWidget::loadSdkVerticalImageSequence(const QStringList& pixNames)
 {
 	if (pixNames.isEmpty())
@@ -277,6 +336,8 @@ void hn2d3dPixBaseWidget::loadSdkVerticalImageSequence(const QStringList& pixNam
 		return;
 	}
 
+	// 在加载图片时确定原图方向，避免逐顶点读取配置。
+	loadRoadMileageDirection();
 	ensureSdkImageView();
 	clearSdkLittleFrameRenderCache();
     m_sdkImageView->beginPerformanceRecording(
@@ -491,9 +552,15 @@ extern "C" __declspec(dllexport) void hnDiseaseSeamGeometryV2()
 
 double hn2d3dPixBaseWidget::sdkDiseasePointToEncoderMile(const pixImagePoint& point) const
 {
-	// 病害绘制点使用拼接画布的显示坐标。镜像只改变图块内容，
-	// 只翻转单帧内部的 Y 会把跨缝的两个点换到各自帧的远端。
-	return sdkPixPointToEncoderMile(point);
+	// 标定方向下沿用拼接坐标，保留接缝端点；翻转浏览时先恢复标定行号。
+	bool bReverse = m_widgetType == WIDGET_2D && m_bRoadYForward;
+	if (m_isVMirrored == bReverse)
+	{
+		return sdkPixPointToEncoderMile(point);
+	}
+	pixImagePoint calibrated = point;
+	calibrated.pixPoint.setY(qMax(0, m_pixHeight - 1 - point.pixPoint.y()));
+	return sdkPixPointToEncoderMile(calibrated);
 }
 
 double hn2d3dPixBaseWidget::sdkAnchorToEncoderMile(const TiledViewAnchor& anchor) const

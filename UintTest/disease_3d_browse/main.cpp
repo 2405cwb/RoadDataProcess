@@ -6,6 +6,9 @@
 #include <climits>
 #include <sqlite3.h>
 #include <QTemporaryDir>
+#include <QSettings>
+#include <QDir>
+#include <limits>
 #include <QFileInfo>
 #include <QtConcurrent>
 #include <QThreadPool>
@@ -33,6 +36,7 @@ struct hn2dRectI { hn2dPointWithMileI p0, p1, p2, p3; };
 struct hn3dRectI { hn3dPointWithMileI p0, p1, p2, p3; };
 struct hnRoadDiseaseInfo
 {
+    double dMileage = 0, dDmiStart = 0, dDmiEnd = 0;
     int nID = 1;
     char strDiseaseTableName[32] = "DisJL";
     std::vector<hn2dRectI> vec2dRect;
@@ -45,8 +49,9 @@ struct Project3d
 {
     bool horizontal = false, vertical = false;
     int getImagePixelWidth() const { return 1024; }
-    int getImagePixelHeight() const { return 4096; }
-    double getImageHeightScale() const { return 8.0 / 4096; }
+    int height = 4096;
+    int getImagePixelHeight() const { return height; }
+    double getImageHeightScale() const { return 8.0 / height; }
     bool getIsHMirrored() const { return horizontal; }
     bool getIsVMirrored() const { return vertical; }
     double getMileByImage(const QString& name) const { return name.toDouble(); }
@@ -55,6 +60,8 @@ struct Project
 {
     Project3d image;
     Project3d image2d;
+    QString root;
+    QString get2DProPath() const { return root; }
     Project3d* get3DProject() { return &image; }
     Project3d* get2DProject() { return &image2d; }
     hnProjectSetInfo settings;
@@ -81,17 +88,30 @@ struct hnDataManager
     bool isOpenProject() const { return available; }
     GeometryService* getDiseaseService() { return &geometry; }
 };
+namespace hnApp { using ::hnDataManager; }
+struct hn2DProject
+{
+    QString m_strProjectPath;
+    void checkMirroredFile(const QString&) {}
+    void setIsVMirrored(bool);
+};
 struct hn2d3dCoordinates
 {
     int single2dXToSingle3dX(int x) const { return x; }
     int single3dXToSingle2dX(int x) const { return x; }
 };
+enum WidgetType { WIDGET_2D, WIDGET_3D };
 struct pixImagePoint { QString pixName; QPoint pixPoint; };
 enum class hn3dImageMode { Gray, RGB };
 enum SdkLittleFrameRenderMode { SdkLittleFrameRenderDenseRect, SdkLittleFrameRenderSparseCells };
 struct hn2d3dPixBaseWidget
 {
     int m_pixHeight = 2048;
+    WidgetType m_widgetType = WIDGET_2D;
+    double m_heightScale = 0.002;
+    void loadRoadMileageDirection();
+    void updateNewCellMileage(hnRoadDiseaseInfo&, double) const;
+    bool m_bRoadYForward = false;
     bool m_isVMirrored = false;
     double sdkPixPointToEncoderMile(const pixImagePoint& point) const
     { return 16.0 + (m_pixHeight - point.pixPoint.y()) * 2.0 / m_pixHeight; }
@@ -134,6 +154,7 @@ struct hn3dPixWidget : hn2d3dPixBaseWidget
 
 struct hn2dPixWidget
 {
+    bool m_bRoadYForward = false;
     bool m_isHMirrored = false, m_isVMirrored = false;
     int m_pixWidth = 1024, m_pixHeight = 4096;
     QMap<QString, hnMile> m_pixNameHnMileMap;
@@ -454,8 +475,118 @@ private slots:
         manager->project.mileDiff = 0;
     }
 
+    void calibrationSurvivesReopen()
+    {
+        // 首次打开不写旧工程；显示方向改变后，新建的视图仍按原方向换算。
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        auto& project = hnDataManager::getDataManager()->project;
+        project.root = folder.path();
+        hn2DProject road;
+        road.m_strProjectPath = project.root;
+        QSettings settings(project.root + QStringLiteral("/mirroredSetting.ini"), QSettings::IniFormat);
+        settings.setValue(QStringLiteral("CONFIG/VMirrored"), true);
+        settings.sync();
+        hn2d3dPixBaseWidget original;
+        original.loadRoadMileageDirection();
+        QVERIFY(original.m_bRoadYForward);
+        QVERIFY(!settings.contains(QStringLiteral("CONFIG/RoadYIncreasesWithMileage")));
+        for (bool flip : { false, true, false })
+        {
+            road.setIsVMirrored(flip);
+            hn2d3dPixBaseWidget reopened;
+            reopened.loadRoadMileageDirection();
+            QVERIFY(reopened.m_bRoadYForward);
+            reopened.m_isVMirrored = flip;
+            reopened.m_pixHeight = 2603;
+            pixImagePoint point{QStringLiteral("frame"), QPoint(100, 1583)};
+            if (flip) point.pixPoint.setY(2602 - 1583);
+            QCOMPARE(reopened.sdkDiseasePointToEncoderMile(point), 16.0 + 1584 * 2.0 / 2603);
+        }
+        project.root.clear();
+    }
+
+    void cellRangesFromStoredPixels()
+    {
+        // 双向绘制以各自原图顶点计算范围，不依赖屏幕上下顺序。
+        hn2d3dPixBaseWidget view;
+        hnRoadDiseaseInfo disease;
+        hn2dRectI cell;
+        cell.p0 = cell.p1 = {100, 1290, 52};
+        cell.p2 = cell.p3 = {100, 1875, 52};
+        disease.vec2dRect.push_back(cell);
+        view.m_pixHeight = 2603;
+        view.m_heightScale = 2.0 / 2603;
+        view.m_bRoadYForward = true;
+        view.updateNewCellMileage(disease, 0);
+        QCOMPARE(disease.dMileage, 52.0 + 1583.5 * 2.0 / 2603);
+        hn3dRectI cloud;
+        cloud.p0 = cloud.p1 = {100, 616, 0, 32};
+        cloud.p2 = cloud.p3 = {100, 841, 0, 32};
+        disease.vec3dRect.push_back(cloud);
+        view.m_widgetType = WIDGET_3D;
+        view.m_pixHeight = 4000;
+        view.m_heightScale = 0.002;
+        view.updateNewCellMileage(disease, 14.673476757587398);
+        QVERIFY(qAbs(disease.dMileage - 53.21667) < 0.002);
+    }
+
+    void reverseAcquisitionBothDirections()
+    {
+        // K1114: 原图第 1290 至 1875 行在翻转后对应同一条白色标线。
+        auto& project = hnDataManager::getDataManager()->project;
+        project.settings.picPixelY = 2603;
+        project.settings.dRadioY = 2.0 / 2603;
+        project.image.height = 4000;
+        project.mileDiff = 14.673476757587398;
+        hn2dPixWidget road;
+        hn3dPixWidget cloud;
+        road.m_pixHeight = 2603;
+        cloud.m_pixHeight = 4000;
+        road.m_bRoadYForward = cloud.m_bRoadYForward = true;
+        hnMile frame;
+        frame.dEnclMile = 52;
+        road.m_pixNameHnMileMap.insert(QStringLiteral("52"), frame);
+        cloud.m_2dMileVector.clear();
+        cloud.m_2dMileVector.append(frame);
+        for (int flags = 0; flags < 16; flags++)
+        {
+            road.m_isHMirrored = (flags & 1) != 0;
+            road.m_isVMirrored = (flags & 2) != 0;
+            cloud.m_isHMirrored = (flags & 4) != 0;
+            cloud.m_isVMirrored = (flags & 8) != 0;
+            for (int row : { 1290, 1583, 1875 })
+            {
+                QPoint pixel(100, row);
+                if (road.m_isHMirrored) pixel.setX(923);
+                if (road.m_isVMirrored) pixel.setY(2602 - row);
+                hn3dPointWithMileI mapped;
+                QVERIFY(road.mapSdkPointTo3d(QStringLiteral("52"), pixel, mapped));
+                QCOMPARE(mapped.bottomEncoderMile, 32);
+                QCOMPARE(mapped.x, 100);
+                QCOMPARE(mapped.y, qRound((40.0 - (52.0 + (row + 1) * 2.0 / 2603 - project.mileDiff)) * 500));
+                if (row == 1583)
+                {
+                    QVERIFY(mapped.y >= 611 && mapped.y <= 839);
+                }
+                QPoint display(mapped.x, mapped.y);
+                if (cloud.m_isHMirrored) display.setX(1023 - mapped.x);
+                if (cloud.m_isVMirrored) display.setY(3999 - mapped.y);
+                hn2dPointWithMileI back;
+                QVERIFY(cloud.mapSdkPointTo2d(QStringLiteral("GREY32"), display, back));
+                QCOMPARE(back.m_dmi, 52);
+                QCOMPARE(back.x, 100);
+                QVERIFY(qAbs(back.y - row) <= 1);
+            }
+        }
+        project.settings = hnProjectSetInfo();
+        project.image.height = 4096;
+        project.mileDiff = 0;
+    }
+
     void verticalMirrorDoesNotChangeSavedDiseaseMileage()
     {
+        // 同一原图点在不同显示方向下应保持里程不变。
         hn2d3dPixBaseWidget view;
         pixImagePoint point{QStringLiteral("frame"), QPoint(100, 500)};
         const double expected = view.sdkDiseasePointToEncoderMile(point);

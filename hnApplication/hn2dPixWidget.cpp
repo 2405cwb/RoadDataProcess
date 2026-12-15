@@ -3180,8 +3180,13 @@ bool hn2dPixWidget::mapSdkPointTo3d(const QString& pixName, const QPoint& point,
 	if (m_isHMirrored) sourcePoint.setX(m_pixWidth - 1 - sourcePoint.x());
 	if (m_isVMirrored) sourcePoint.setY(m_pixHeight - 1 - sourcePoint.y());
 	const hnProjectSetInfo projectSetInfo = dataManager->getCurrentProject()->getCurProSetInfo();
-	const double point2dMile = mileIter.value().dEnclMile +
-		(m_pixHeight - sourcePoint.y()) * projectSetInfo.dRadioY;
+	// 原图纵坐标先换到采集里程方向，不能把反向采集的帧再次上下颠倒。
+	int nMileageY = sourcePoint.y();
+	if (m_bRoadYForward)
+	{
+		nMileageY = m_pixHeight - 1 - nMileageY;
+	}
+	double point2dMile = mileIter.value().dEnclMile + (m_pixHeight - nMileageY) * projectSetInfo.dRadioY;
 	const double target3dMile = qMax(0.0, point2dMile - dataManager->getCurrentProject()->get2d3dMileDiff());
 	const double image3dHeightScale = dataManager->getCurrentProject()->get3DProject()->getImageHeightScale();
 	if (image3dHeightScale <= 0.0)
@@ -4332,6 +4337,11 @@ hnRoadDiseaseInfo hn2dPixWidget::caculateLittleFrameDiseaseAttribute(const QVect
 	disease.dDmiEnd = this->calculateLittleFrameEndMile(diseaseRects);
 	// 使用已保存的原图几何，覆盖首帧兼容坐标计算失败得到的零里程。
 	hnCommon::hnLittleFrameMileRange().update(disease, m_pixHeight, m_heightScale);
+	// 原图从上往下采集的工程，按实际行方向修正新画小框的范围。
+	if (m_bRoadYForward)
+	{
+		updateNewCellMileage(disease, 0.0);
+	}
 
 	strcpy(disease.strDiseaseTableName, diseaseSetInfo.strDBTableName);
 	strcpy(disease.strDisName, diseaseSetInfo.strDiseaseTypeName);

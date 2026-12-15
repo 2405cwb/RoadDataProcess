@@ -34,6 +34,12 @@ try {
     $baseEnd = $base.IndexOf('double hn2d3dPixBaseWidget::sdkAnchorToEncoderMile(', $baseStart)
     if ($baseStart -lt 0 -or $baseEnd -le $baseStart) { throw 'Production disease mileage method not found' }
     $mapping += $base.Substring($baseStart, $baseEnd-$baseStart)
+    $directionStart = $base.IndexOf('void hn2d3dPixBaseWidget::updateNewCellMileage(')
+    $directionEnd = $base.IndexOf('void hn2d3dPixBaseWidget::loadSdkVerticalImageSequence(', $directionStart)
+    $road = [IO.File]::ReadAllText((Join-Path $root 'hnProject/hn2DProject.cpp'), [Text.Encoding]::GetEncoding(936))
+    $setterStart = $road.IndexOf('void hn2DProject::setIsVMirrored(')
+    $setterEnd = $road.IndexOf('void hn2DProject::getPixEncoderMile(', $setterStart)
+    $mapping += $base.Substring($directionStart, $directionEnd-$directionStart) + $road.Substring($setterStart, $setterEnd-$setterStart)
     [IO.File]::WriteAllText((Join-Path $build 'production-mapping.inc'), $mapping, [Text.UTF8Encoding]::new($true))
     [IO.File]::WriteAllText((Join-Path $build 'production-path.inc'), $source.Substring($start,$end-$start), (New-Object Text.UTF8Encoding($true)))
     $table = [IO.File]::ReadAllText((Join-Path $root 'hnDataTable/hnRoadDiseaseTable.cpp'), [Text.Encoding]::GetEncoding(936))
