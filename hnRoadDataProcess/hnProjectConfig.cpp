@@ -2,6 +2,7 @@
 #include "../hnQtCommon/hnWindowUiState.h"
 #include "hnProjectConfig.h"
 #include <QButtonGroup>
+#include <QDesktopWidget>
 #include <QMessageBox>
 #include "..\hnConfigService\HnXRSettings.h"
 hnProjectConfig::hnProjectConfig(QWidget *parent)
@@ -145,14 +146,34 @@ void hnProjectConfig::closeEvent(QCloseEvent * event)
 	hide();
 }
 
-void hnProjectConfig::showEvent(QShowEvent * event)
+void hnProjectConfig::showEvent(QShowEvent* event)
 {
-	//初始化视图设置
-	this->initWidgetSetting();
-	//初始化数据处理设置
-	this->initDataProcessSettting();
-	
-	
+	QDialog::showEvent(event);
+	// 先加载当前设置，等窗口尺寸恢复后再定位。
+	initWidgetSetting();
+	initDataProcessSettting();
+	if (event->spontaneous() || isMaximized())
+	{
+		return;
+	}
+
+	// 复用的对话框可能停在旧屏幕上，始终以主窗口所在屏幕的工作区为准。
+	QWidget* pOwner = parentWidget();
+	QRect available = QApplication::desktop()->availableGeometry(pOwner);
+	QPoint center = available.center();
+	if (pOwner && pOwner->isVisible())
+	{
+		center = pOwner->window()->frameGeometry().center();
+	}
+
+	// 包含系统标题栏和边框；切换到小屏时先缩小，再限制左上角。
+	QSize border = frameGeometry().size() - size();
+	resize(size().boundedTo(available.size() - border));
+	QRect frame = frameGeometry();
+	frame.moveCenter(center);
+	int nMaxX = qMax(available.left(), available.right() - frame.width() + 1);
+	int nMaxY = qMax(available.top(), available.bottom() - frame.height() + 1);
+	move(qBound(available.left(), frame.left(), nMaxX), qBound(available.top(), frame.top(), nMaxY));
 }
 
 
