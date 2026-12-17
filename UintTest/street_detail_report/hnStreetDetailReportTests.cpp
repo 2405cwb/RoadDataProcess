@@ -88,7 +88,8 @@ int main(int argc, char** argv)
         disease.dDmi = frame.dEnclMile;
         if (i == 2)
         {
-            disease.dDmi += 0.1;
+            // 即使工程按整米取桩，缺照片样本也不能落入两个单桩筛选范围。
+            disease.dDmi += 5.1;
         }
         disease.dMileage = disease.dDmi;
         disease.dDmiStart = disease.dDmi;
@@ -174,6 +175,12 @@ int main(int argc, char** argv)
         || !QFileInfo(package.filePath(photo[0])).exists())
     {
         return 15;
+    }
+    // 单独导出也应生成同一批框选照片，便于核对两种出口的标注。
+    auto photos = exporter.exportProjects({ project }, output.path(), {});
+    if (!photos.success || photos.exported < 2)
+    {
+        return 16;
     }
     output.setAutoRemove(false);
     out << "PASS: " << first.outputPath << '\n';

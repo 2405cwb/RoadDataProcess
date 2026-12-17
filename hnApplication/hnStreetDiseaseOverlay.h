@@ -70,7 +70,8 @@ inline void drawWithLabels(QPainter& painter, const QSize& imageSize, const QRec
         bool placed = false;
         for (int offset = 0; offset <= maxY && !placed; offset += step)
         {
-            for (int candidateY : {y - offset, y + offset})
+            // 相邻框上方已被占用时先尝试框下方，避免引线穿过已有分值。
+            for (int candidateY : {y - offset, frame.bottom() + stroke + offset, y + offset})
             {
                 if (candidateY < 0 || candidateY > maxY)
                 {
@@ -103,7 +104,14 @@ inline void drawWithLabels(QPainter& painter, const QSize& imageSize, const QRec
             {
                 labelY = label.top();
             }
-            painter.drawLine(frame.topLeft(), QPoint(label.left(), labelY));
+            if (label.top() > frame.bottom())
+            {
+                painter.drawLine(frame.bottomLeft(), QPoint(label.left(), labelY));
+            }
+            else
+            {
+                painter.drawLine(frame.topLeft(), QPoint(label.left(), labelY));
+            }
         }
     }
     painter.setPen(Qt::NoPen);
@@ -137,14 +145,20 @@ inline void drawPointLabel(QPainter& painter, const QSize& imageSize, const QStr
     painter.setFont(font);
     const QFontMetrics metrics(font);
     const int padding = qMax(6, font.pixelSize() / 4);
-    const QRect label(0, 0, qMin(imageSize.width(), metrics.width(name) + padding * 2),
-        qMin(imageSize.height(), metrics.height() + padding * 2));
+    // 点选照片在左上角分行显示名称和扣分，名称过长时单独省略。
+    QStringList lines = name.split(QLatin1Char('\n'));
+    int nWidth = 0;
+    for (QString& qstrLine : lines)
+    {
+        qstrLine = metrics.elidedText(qstrLine, Qt::ElideRight, qMax(0, imageSize.width() - padding * 2));
+        nWidth = qMax(nWidth, metrics.width(qstrLine));
+    }
+    QRect label(0, 0, nWidth + padding * 2, metrics.height() * lines.size() + padding * 2);
     painter.setPen(Qt::NoPen);
     painter.setBrush(QColor(125, 0, 0, 205));
     painter.drawRect(label);
     painter.setPen(Qt::white);
-    painter.drawText(label.adjusted(padding, 0, -padding, 0), Qt::AlignVCenter | Qt::TextSingleLine,
-        metrics.elidedText(name, Qt::ElideRight, qMax(0, label.width() - padding * 2)));
+    painter.drawText(label.adjusted(padding, 0, -padding, 0), Qt::AlignVCenter, lines.join(QLatin1Char('\n')));
     painter.restore();
 }
 }

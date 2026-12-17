@@ -1,5 +1,6 @@
 ﻿#include "hnStreetDiseaseImageExporter.h"
 #include "../hnApplication/hnStreetDiseaseOverlay.h"
+#include "../hnApplication/hnDataManager.h"
 #include "../hnProject/hnProject.h"
 #include "../hnProject/hn2DProject.h"
 #include <QDir>
@@ -18,6 +19,33 @@
 
 namespace
 {
+// 照片和明细共用同一计分口径，不改变当前窗口选用的道路标准。
+class hnStreetPhotoLabel
+{
+public:
+    QString text(const hnCommon::hnRoadDiseaseInfo& disease) const
+    {
+        // 自定义标注及缺少单位扣分的记录只标名称，不能把未评分写成零分。
+        QString qstrName = QString::fromLocal8Bit(disease.strDisName);
+        if (disease.ndiseaseType != 1 && disease.ndiseaseType != 2)
+        {
+            return qstrName;
+        }
+
+        // 按记录所属标准、类别及带等级的全名查找单位扣分，计量取保存值。
+        auto standard = HnProjectEnums::roadTypeQStringToEnum(QString::fromLocal8Bit(disease.strRoadStandard));
+        auto settings = hnApp::hnDataManager::getDataManager()->getCurrentProjectStreetDiseases(standard, disease.ndiseaseType);
+        for (const auto& item : settings)
+        {
+            if (QString::fromLocal8Bit(item.strDiseaseTypeName) == qstrName)
+            {
+                return qstrName + QStringLiteral("\n扣分：%1").arg(disease.dArea * item.nDWKF, 0, 'g', 7);
+            }
+        }
+        return qstrName;
+    }
+};
+
 QString safeName(QString value)
 {
     value = value.trimmed();
@@ -177,10 +205,16 @@ hnStreetDiseaseImageExporter::Result hnStreetDiseaseImageExporter::exportProject
         QPainter painter(&canvas);
         const QRect bounds = hnApp::hnStreetDiseaseOverlay::rawBounds(task.disease);
         const QRect visibleBounds = bounds.intersected(canvas.rect());
+        // 只改变图上文字，保留原有文件命名和点选、框选布局。
+        QString qstrLabel = hnStreetPhotoLabel().text(task.disease);
         if (visibleBounds.width() >= 2 && visibleBounds.height() >= 2)
-            hnApp::hnStreetDiseaseOverlay::draw(painter, canvas.size(), bounds, diseaseName);
+        {
+            hnApp::hnStreetDiseaseOverlay::draw(painter, canvas.size(), bounds, qstrLabel);
+        }
         else
-            hnApp::hnStreetDiseaseOverlay::drawPointLabel(painter, canvas.size(), diseaseName);
+        {
+            hnApp::hnStreetDiseaseOverlay::drawPointLabel(painter, canvas.size(), qstrLabel);
+        }
         painter.end();
         if (!canvas.save(destination, "JPG", 95))
         {
@@ -381,7 +415,8 @@ hnStreetDiseaseImageExporter::Result hnStreetDiseaseImageExporter::exportDetailR
                 nNoPhoto++;
                 continue;
             }
-            QString qstrLabel = formatStake(row.dBegin) + QStringLiteral(" ") + QString::fromLocal8Bit(disease.strDisName);
+            // 同一照片逐框计分，连同桩号一起参与标签避让。
+            QString qstrLabel = formatStake(row.dBegin) + QStringLiteral(" ") + hnStreetPhotoLabel().text(disease);
             hnApp::hnStreetDiseaseOverlay::drawWithLabels(painter, canvas.size(), bounds, qstrLabel, &vecLabels);
             vecVisible.append(nIndex);
         }
