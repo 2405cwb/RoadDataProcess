@@ -829,17 +829,38 @@ void CalculationThread::GenerateIRI_NEW(const std::string& fpath, int vallen, co
 	fwIRI.close();
 	fwspeed.close();
 
-	// 步骤9: 生成250mm抽样文件
-	savefname = fpath.substr(0, fpath.rfind('/')) + "/ReSample250.txt";
-	QFile fw250(QString::fromStdString(savefname));
-	fw250.open(QIODevice::WriteOnly);
-	QTextStream sw250(&fw250);
-	for (int i = 0; i < static_cast<int>(sdata.size()); ++i) {
-		if (i % qplusenum == 0) {
-			sw250 << QString::fromStdString(sdata[i]) << "\n";
-		}
+	// 按算法间隔命名，仍从原始行按计算时的步长抽样。
+	int nIntervalMm = qRound(DeltLen * 1000);
+	QDir channelDir = QFileInfo(QString::fromStdString(fpath)).dir();
+	QString qstrTarget = channelDir.filePath(QStringLiteral("ReSample%1.txt").arg(nIntervalMm));
+	QSaveFile profile(qstrTarget);
+	if (!profile.open(QIODevice::WriteOnly))
+	{
+		emit error(QStringLiteral("无法创建平整度抽样文件：%1").arg(qstrTarget));
+		return;
 	}
-	fw250.close();
+	QTextStream stream(&profile);
+	for (int i = 0; i < static_cast<int>(sdata.size()); i += qplusenum)
+	{
+		stream << QString::fromStdString(sdata[i]) << "\n";
+	}
+	stream.flush();
+	if (stream.status() != QTextStream::Ok || !profile.commit())
+	{
+		emit error(QStringLiteral("无法保存平整度抽样文件：%1").arg(qstrTarget));
+		return;
+	}
+
+	// 新文件提交成功后才删除本通道的旧结果，避免写入失败丢失历史数据。
+	QString qstrPrevious = channelDir.filePath(QStringLiteral("ReSample250.txt"));
+	if (nIntervalMm == 250)
+	{
+		qstrPrevious = channelDir.filePath(QStringLiteral("ReSample100.txt"));
+	}
+	if (QFile::exists(qstrPrevious) && !QFile::remove(qstrPrevious))
+	{
+		emit error(QStringLiteral("无法清理旧平整度抽样文件：%1").arg(qstrPrevious));
+	}
 }
 
 tuple_vec_vec_vec_int_int CalculationThread::LoadData(const std::string& fpath)

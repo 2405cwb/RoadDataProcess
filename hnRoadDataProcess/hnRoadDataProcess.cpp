@@ -2334,6 +2334,7 @@ void hnRoadDataProcess::slot_clearIrm()
 		MyCommonMethods::deleteFile(project->get2DProject()->getIRIPath() + "\\DAQ0\\IRI_100m.txt");
 		MyCommonMethods::deleteFile(project->get2DProject()->getIRIPath() + "\\DAQ0\\IRI_1000m.txt");
 		MyCommonMethods::deleteFile(project->get2DProject()->getIRIPath() + "\\DAQ0\\PavementBump.txt");
+		MyCommonMethods::deleteFile(project->get2DProject()->getIRIPath() + "\\DAQ0\\ReSample100.txt");
 		MyCommonMethods::deleteFile(project->get2DProject()->getIRIPath() + "\\DAQ0\\ReSample250.txt");
 		MyCommonMethods::deleteFile(project->get2DProject()->getIRIPath() + "\\DAQ0\\Speed_10m.txt");
 
@@ -2342,6 +2343,7 @@ void hnRoadDataProcess::slot_clearIrm()
 		MyCommonMethods::deleteFile(project->get2DProject()->getIRIPath() + "\\DAQ1\\IRI_100m.txt");
 		MyCommonMethods::deleteFile(project->get2DProject()->getIRIPath() + "\\DAQ1\\IRI_1000m.txt");
 		MyCommonMethods::deleteFile(project->get2DProject()->getIRIPath() + "\\DAQ1\\PavementBump.txt");
+		MyCommonMethods::deleteFile(project->get2DProject()->getIRIPath() + "\\DAQ1\\ReSample100.txt");
 		MyCommonMethods::deleteFile(project->get2DProject()->getIRIPath() + "\\DAQ1\\ReSample250.txt");
 		MyCommonMethods::deleteFile(project->get2DProject()->getIRIPath() + "\\DAQ1\\Speed_10m.txt");
 		//清空车辙
