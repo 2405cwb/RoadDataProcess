@@ -944,10 +944,26 @@ void hnProjectDiagnosticService::check3DProject(
         QStringLiteral("3D_PARAMETER_DB_MISSING"), QStringLiteral("三维参数数据库 Mms-Para.db"), true);
     checkRequiredFile(result, QDir(project3DRoot).filePath(QStringLiteral("3dProjectConfig.ini")),
         QStringLiteral("3D_SETTING_MISSING"), QStringLiteral("三维工程配置文件"), false);
-    checkRequiredFile(result, QDir(project3DRoot).filePath(QStringLiteral("PointCloud/1/Mms-Cam-1.cam")),
-        QStringLiteral("3D_CAMERA_MISSING"), QStringLiteral("三维相机文件 Mms-Cam-1.cam"), false);
-    checkRequiredFile(result, QDir(project3DRoot).filePath(QStringLiteral("PointCloud/1/iScan-Cam-1.cam")),
-        QStringLiteral("3D_CAMERA_MISSING"), QStringLiteral("三维相机文件 iScan-Cam-1.cam"), false);
+
+    // 两种采集文件名代表同一相机通道，优先记录工程实际使用的 Mms 文件。
+    QDir cameraDir(QDir(project3DRoot).filePath(QStringLiteral("PointCloud/1")));
+    QString qstrCameraPath = cameraDir.filePath(QStringLiteral("Mms-Cam-1.cam"));
+    if (!QFileInfo(qstrCameraPath).isFile())
+    {
+        qstrCameraPath = cameraDir.filePath(QStringLiteral("iScan-Cam-1.cam"));
+    }
+
+    // 两个文件都没有时只报告一次，定位到共同目录。
+    if (QFileInfo(qstrCameraPath).isFile())
+    {
+        addIssue(result, ProjectDiagnosticInfo, QStringLiteral("FILE_PRESENT"),
+            QStringLiteral("三维相机文件 %1 存在（仅检查文件是否存在）。").arg(QFileInfo(qstrCameraPath).fileName()), qstrCameraPath);
+    }
+    else
+    {
+        addIssue(result, ProjectDiagnosticWarning, QStringLiteral("3D_CAMERA_MISSING"),
+            QStringLiteral("三维相机文件缺失，Mms-Cam-1.cam 与 iScan-Cam-1.cam 至少需要一个。"), cameraDir.path());
+    }
 }
 
 bool hnProjectDiagnosticService::copyFile(
