@@ -43,6 +43,9 @@
     <ClInclude Include="hn3DProject.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="hnPointCloudCamera.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="hnFile.h">
       <Filter>Header Files</Filter>
     </ClInclude>

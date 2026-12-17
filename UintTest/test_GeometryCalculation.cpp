@@ -1,4 +1,5 @@
 ﻿#include "test_GeometryCalculation.h"
+#include "../hnProject/hnPointCloudCamera.h"
 #include "../hnRoadDataProcess/hnGeometryCalculation.h"
 #include <QFile>
 #include <QDir>
@@ -6,6 +7,32 @@
 #include <QElapsedTimer>
 #include <QtTest/QTest>
 #include <cmath>
+
+void test_GeometryCalculation::resolvesPointCloudCamera()
+{
+	// 深层文件和同名目录都不是有效的相机文件。
+	QTemporaryDir project;
+	QVERIFY(project.isValid());
+	QDir root(project.path());
+	hnPro::hnPointCloudCamera camera;
+	QVERIFY(camera.find(project.path()).isEmpty());
+	QVERIFY(root.mkpath(QStringLiteral("PointCloud/1/Mms-Cam-1.cam")));
+	QVERIFY(root.mkpath(QStringLiteral("PointCloud/2/Image_0000")));
+	QFile nested(root.filePath(QStringLiteral("PointCloud/2/Image_0000/Mms-Cam-1.cam")));
+	QVERIFY(nested.open(QIODevice::WriteOnly));
+	QVERIFY(camera.find(project.path()).isEmpty());
+
+	// 其他通道支持两种名称；默认通道的 iScan 优先于其他通道的 Mms。
+	QFile alternate(root.filePath(QStringLiteral("PointCloud/2/iScan-Cam-1.cam")));
+	QVERIFY(alternate.open(QIODevice::WriteOnly));
+	QCOMPARE(camera.find(project.path()), alternate.fileName());
+	QFile mms(root.filePath(QStringLiteral("PointCloud/2/Mms-Cam-1.cam")));
+	QVERIFY(mms.open(QIODevice::WriteOnly));
+	QCOMPARE(camera.find(project.path()), mms.fileName());
+	QFile primary(root.filePath(QStringLiteral("PointCloud/1/iScan-Cam-1.cam")));
+	QVERIFY(primary.open(QIODevice::WriteOnly));
+	QCOMPARE(camera.find(project.path()), primary.fileName());
+}
 
 void test_GeometryCalculation::fitsSignedSlopesDeterministically()
 {
@@ -89,6 +116,7 @@ void test_GeometryCalculation::writesLegacyAndQualityFilesAtomically()
 
 void test_GeometryCalculation::integratesRealProjectWhenConfigured()
 {
+	// 实测工程也按正式入口的通道优先级查找相机。
 	const QString root = QString::fromLocal8Bit(qgetenv("HN_GEOMETRY_SAMPLE_ROOT"));
 	if (root.isEmpty())
 		QSKIP("HN_GEOMETRY_SAMPLE_ROOT is not configured");
@@ -96,7 +124,7 @@ void test_GeometryCalculation::integratesRealProjectWhenConfigured()
 	const QString project3d = QDir(root).filePath(QStringLiteral("MmsRSening-00000000-20231122100228"));
 	GeometryCalculationInput input;
 	input.posFiles << QDir(project3d).filePath(QStringLiteral("POS/IE/1.pos"));
-	input.camPath = QDir(project3d).filePath(QStringLiteral("PointCloud/1/Mms-Cam-1.cam"));
+	input.camPath = hnPro::hnPointCloudCamera().find(project3d);
 	input.scanParameterPath = QDir(project3d).filePath(QStringLiteral("Mms-Para.db"));
 	input.projectLength = qgetenv("HN_GEOMETRY_SAMPLE_LENGTH").toDouble();
 	QVERIFY(input.projectLength > 0.0);

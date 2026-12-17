@@ -1,4 +1,5 @@
 #include "hn3DProject.h"
+#include "hnPointCloudCamera.h"
 #include <QDir>
 #include "hnFile.h"
 #include <QSettings>
@@ -22,16 +23,11 @@ namespace hnPro
 	{
 		// 相对点云路径
 		QString now3dProjectRootPath = strProjectPath +"/"+ strProjectName;
-		m_strXDCloudPath = now3dProjectRootPath + "/PointCloud/1/Mms-Cam-1.cam";
-		QDir dir;
-		if (!dir.exists(m_strXDCloudPath))
+		// 与导入校验使用同一通道，未找到相机时不继续初始化。
+		m_strXDCloudPath = hnPointCloudCamera().find(now3dProjectRootPath);
+		if (m_strXDCloudPath.isEmpty())
 		{
-			m_strXDCloudPath = now3dProjectRootPath + "/PointCloud/1/iScan-Cam-1.cam";
-			if (!dir.exists(m_strXDCloudPath))
-			{
-				qDebug() << QStringLiteral("三维项目初始化失败:") << m_strXDCloudPath << QStringLiteral("缺失");
-				return false;
-			}
+			return false;
 		}
 
 		//相机参数
@@ -70,8 +66,8 @@ namespace hnPro
 		m_vecJDCloudPath.clear();
 		m_vecJDCloudName.clear();
 
-		//QString strPcdFolder = m_strProjectPath + "/PointCloud/1";
-		QString strPcdFolder = m_strProjectPath + "/PointCloud/1";
+		// 绝对点云与相机文件位于同一通道。
+		QString strPcdFolder = QFileInfo(m_strXDCloudPath).absolutePath();
 		pFile.getAllFolderFile(strPcdFolder, "hlz", m_vecJDCloudPath);
 		
 		for (int i = 0; i < m_vecJDCloudPath.size(); i++)

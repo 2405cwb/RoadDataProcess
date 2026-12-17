@@ -1,4 +1,5 @@
 ﻿#include "hnViewModeHint.h"
+#include "../hnProject/hnPointCloudCamera.h"
 #include <QSaveFile>
 #include <QTemporaryDir>
 #include "../TunnelViewerSDK/include/ViewPerformanceRecorder.h"
@@ -2240,18 +2241,19 @@ void hnRoadDataProcess::slot_compute()
 	input.options.longitudinalWindow = 1.0;
 
 	const QString project3DRoot = QDir(curProject->get3DProPath()).filePath(curProject->get3DProName());
-	input.camPath = QDir(project3DRoot).filePath(QStringLiteral("PointCloud/1/Mms-Cam-1.cam"));
-	if (!QFileInfo::exists(input.camPath))
+	// 与三维初始化保持一致，按通道优先级读取相机数据。
+	input.camPath = hnPro::hnPointCloudCamera().find(project3DRoot);
+	if (input.camPath.isEmpty())
 	{
-		input.camPath = QDir(project3DRoot).filePath(QStringLiteral("PointCloud/1/iScan-Cam-1.cam"));
+		QMessageBox::critical(this, QStringLiteral("几何线型计算失败"), QStringLiteral("未找到可读取的三维相机文件：%1").arg(QDir(project3DRoot).filePath(QStringLiteral("PointCloud"))));
+		return;
 	}
 	input.scanParameterPath = QDir(project3DRoot).filePath(QStringLiteral("Mms-Para.db"));
 	const QString resultDirectory = type == PROJECT_23D_TYPE
 		? curProject->get2DProPath() : curProject->get3DProPath();
 	input.resultPath = QDir(resultDirectory).filePath(QStringLiteral("Geoalig_10m.txt"));
 
-	if (input.projectLength <= 0.0 || !QFileInfo::exists(input.camPath)
-		|| !QFileInfo::exists(input.scanParameterPath))
+	if (input.projectLength <= 0.0 || !QFileInfo::exists(input.scanParameterPath))
 	{
 		QMessageBox::critical(this, QStringLiteral("几何线型计算失败"),
 			QStringLiteral("工程长度、点云相机文件或Mms-Para.db无效，请检查三维工程数据。\n相机文件：%1\n参数文件：%2")

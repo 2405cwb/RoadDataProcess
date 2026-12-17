@@ -1,4 +1,5 @@
 ﻿#include "hnProjectImportValidator.h"
+#include "../hnProject/hnPointCloudCamera.h"
 
 #include "..\hnCommon\hnRoadTypeDef.h"
 
@@ -256,13 +257,12 @@ void hnProjectImportValidator::validateThreeDProject(
 		return;
 	}
 
-	const QString mmsCameraPath = QDir(projectPath).filePath(QStringLiteral("PointCloud/1/Mms-Cam-1.cam"));
-	const QString iScanCameraPath = QDir(projectPath).filePath(QStringLiteral("PointCloud/1/iScan-Cam-1.cam"));
-	if (!QFileInfo(mmsCameraPath).isReadable() && !QFileInfo(iScanCameraPath).isReadable())
+	// 先检查默认通道，再检查其余点云通道。
+	if (hnPro::hnPointCloudCamera().find(projectPath).isEmpty())
 	{
 		addError(result, projectName,
-			QStringLiteral("三维点云相机文件缺失，Mms-Cam-1.cam 与 iScan-Cam-1.cam 至少需要一个。"),
-			mmsCameraPath + QStringLiteral("\n") + iScanCameraPath);
+			QStringLiteral("未找到可读取的三维相机文件 Mms-Cam-1.cam 或 iScan-Cam-1.cam。"),
+			QDir(projectPath).filePath(QStringLiteral("PointCloud")));
 	}
 	const QString pavementIndexPath =
 		QDir(projectPath).filePath(QStringLiteral("Image/Pavement-cam-1.idx"));
