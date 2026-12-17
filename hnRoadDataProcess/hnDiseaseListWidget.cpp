@@ -504,6 +504,10 @@ void hnDiseaseListWidget::slot_selectDiseaseTypeIndexChanged(int index)
 	case 3:
 		regExpStr = "^2$";
 		break;
+	case 4:
+		// 景观包含沿线设施、路基损坏和自定义标注。
+		regExpStr = QStringLiteral("^[123]$");
+		break;
 	default:
 		break;
 	}
@@ -753,6 +757,12 @@ double hnDiseaseListWidget::diseaseJumpEncoderMile(double encoderMile, const hnR
 void hnDiseaseListWidget::road2dDiseaseJump(const double encoderMile, const hnRoadDiseaseInfo& disease)
 {
     if (!hnApp::hnDataManager::getDataManager()->isOpenProject()) return;
+	// 景观框保存的是相机像素，按采集里程联动，不能当作路面框再次居中。
+	if (disease.ndiseaseType != 0)
+	{
+		emit signal_road2dFrameIdxChanged(encoderMile);
+		return;
+	}
 	emit this->signal_road2dFrameIdxChanged(diseaseJumpEncoderMile(encoderMile, disease));
 	emit this->signal_setDiseaseIsChecked(disease);
 }
@@ -976,6 +986,8 @@ void hnDiseaseListWidget::populateComboBox()
 	filterComboBox->addItem(QStringLiteral("路面病害"));
 	filterComboBox->addItem(QStringLiteral("沿线设施"));
 	filterComboBox->addItem(QStringLiteral("路基损坏"));
+	// 保留原有细分类筛选及其索引。
+	filterComboBox->addItem(QStringLiteral("景观病害"));
 	filterComboBox->setCurrentIndex(0);
 
 }

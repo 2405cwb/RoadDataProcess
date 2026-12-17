@@ -178,12 +178,25 @@ namespace hnApp
 			int diseaseY = fontSize;
 			for (const hnRoadDiseaseInfo& disease : qAsConst(diseases))
 			{
+				// 点选与框选共用当前道路标准的单位扣分，未配置时不虚构零分。
+				QString qstrName = QString::fromLocal8Bit(disease.strDisName);
+				QString qstrScore;
+				hnDiseaseSetInfo setInfo;
+				if (disease.ndiseaseType != 3 && hnDataManager::getDataManager()->getStreetDiseaseSetInfo(qstrName, currentHnMile.roadStandard, setInfo))
+				{
+					qstrScore = QStringLiteral("扣分：%1").arg(disease.dArea * setInfo.nDWKF, 0, 'g', 7);
+				}
 				if (!disease.vec2dRect.empty())
 				{
+					// 自定义框不参与评分，仍只显示名称。
+					QString qstrLabel = qstrName;
+					if (!qstrScore.isEmpty())
+					{
+						qstrLabel += QStringLiteral("\n") + qstrScore;
+					}
 					const QRect raw = hnStreetDiseaseOverlay::rawBounds(disease);
 					const QRect oriented = hnStreetDiseaseOverlay::orientedBounds(raw, m_rawImageSize, m_needRotate);
-					hnStreetDiseaseOverlay::draw(diseasePainter, m_LoadPic->size(), oriented,
-						QString::fromLocal8Bit(disease.strDisName));
+					hnStreetDiseaseOverlay::draw(diseasePainter, m_LoadPic->size(), oriented, qstrLabel);
 					continue;
 				}
 				//文字 桩号+名字+扣分
@@ -193,19 +206,11 @@ namespace hnApp
 
 				QString regionWithK = "K" + QString::number(integerPart) + "+" +
 					QString::number(decimalPart, 'f', 3).rightJustified(7, '0');
-				//病害分数
-				int score = 0;
-				hnDiseaseSetInfo setInfo;
-				if (disease.ndiseaseType != 3 && hnDataManager::getDataManager()->getStreetDiseaseSetInfo(
-					QString::fromLocal8Bit(disease.strDisName), currentHnMile.roadStandard, setInfo))
+				QString text = regionWithK + QStringLiteral(",") + qstrName;
+				if (!qstrScore.isEmpty())
 				{
-					score = disease.dArea * setInfo.nDWKF;
+					text += QStringLiteral(",") + qstrScore;
 				}
-
-				QString text = QString::fromLocal8Bit("%1,%2,扣分：%3")
-					.arg(regionWithK)
-					.arg(QString::fromLocal8Bit(disease.strDisName))
-					.arg(score);
 
 				if (disease.ndiseaseType == 3)
 				{

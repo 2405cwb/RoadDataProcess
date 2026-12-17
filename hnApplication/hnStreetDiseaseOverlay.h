@@ -48,8 +48,15 @@ inline void drawWithLabels(QPainter& painter, const QSize& imageSize, const QRec
     painter.setFont(font);
     const QFontMetrics metrics(font);
     const int padding = qMax(6, font.pixelSize() / 4);
-    const int height = qMin(imageSize.height(), metrics.height() + padding * 2);
-    const int width = qMin(imageSize.width(), metrics.width(name) + padding * 2);
+    // 名称与扣分分行布局，边缘避让和引线按整个标签计算。
+    QStringList lines = name.split(QLatin1Char('\n'));
+    int nTextWidth = 0;
+    for (const QString& qstrLine : lines)
+    {
+        nTextWidth = qMax(nTextWidth, metrics.width(qstrLine));
+    }
+    const int height = qMin(imageSize.height(), metrics.height() * lines.size() + padding * 2);
+    const int width = qMin(imageSize.width(), nTextWidth + padding * 2);
     const int x = qBound(0, frame.left(), qMax(0, imageSize.width() - width));
     int y = frame.top() - height - stroke;
     if (y < 0) y = frame.top() + stroke;
@@ -103,8 +110,15 @@ inline void drawWithLabels(QPainter& painter, const QSize& imageSize, const QRec
     painter.setBrush(QColor(125, 0, 0, 205));
     painter.drawRect(label);
     painter.setPen(Qt::white);
-    painter.drawText(label.adjusted(padding, 0, -padding, 0), Qt::AlignVCenter | Qt::TextSingleLine,
-        metrics.elidedText(name, Qt::ElideRight, qMax(0, width - padding * 2)));
+    QRect lineRect = label.adjusted(padding, padding, -padding, -padding);
+    lineRect.setHeight(metrics.height());
+    painter.setClipRect(label, Qt::IntersectClip);
+    for (const QString& qstrLine : lines)
+    {
+        painter.drawText(lineRect, Qt::AlignVCenter | Qt::TextSingleLine,
+            metrics.elidedText(qstrLine, Qt::ElideRight, qMax(0, lineRect.width())));
+        lineRect.translate(0, metrics.height());
+    }
     painter.restore();
 }
 

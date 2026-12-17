@@ -262,7 +262,10 @@ void hnAddStreetDiseaseDialog::saveSelection()
         db->executeDB("ROLLBACK"); m_selectDiseases.clear();
         QMessageBox::warning(this, QStringLiteral("保存失败"), QStringLiteral("病害未保存，请检查成果数据库是否可写。")); return;
     }
-    hnApp::hnDataManager::getDataManager()->getDiseaseService()->invalidateCache();
+    // 事务成功后按数据库实际记录刷新一次列表，多选时不逐条重写病害。
+    auto* pService = hnApp::hnDataManager::getDataManager()->getDiseaseService();
+    pService->invalidateCache();
+    emit pService->diseaseReset();
     if (m_tabs->currentIndex() == 1 && !name.isEmpty())
     {
         const QString statePath = QDir(MyCommonMethods::GetUserPath()).filePath(QStringLiteral("StreetDiseaseDialog.ini"));
