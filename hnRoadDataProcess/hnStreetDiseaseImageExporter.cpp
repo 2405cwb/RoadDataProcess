@@ -44,6 +44,47 @@ public:
         }
         return qstrName;
     }
+
+    // 无框病害没有像素位置，另加说明区，不在图中虚构落点或遮挡原有框。
+    QImage appendPointLabels(const QImage& image, const QStringList& labels) const
+    {
+        // 按原图宽度换行，多条记录保留各自的桩号、病害名称和扣分。
+        QFont font;
+        font.setBold(true);
+        font.setPixelSize(qBound(20, image.width() / 75, 64));
+        QFontMetrics metrics(font);
+        int nPadding = font.pixelSize() / 2;
+        int nWidth = qMax(1, image.width() - 2 * nPadding);
+        int nFlags = Qt::AlignLeft | Qt::AlignTop | Qt::TextWrapAnywhere;
+        QVector<int> vecHeights;
+        int nHeight = image.height() + nPadding;
+        for (const QString& qstrLabel : labels)
+        {
+            int nTextHeight = metrics.boundingRect(0, 0, nWidth, 0, nFlags, qstrLabel).height();
+            vecHeights.append(nTextHeight);
+            nHeight += nTextHeight + nPadding;
+        }
+
+        // 原图区域保持原尺寸，内存不足时由调用方终止本次成果发布。
+        QImage result(image.width(), nHeight, QImage::Format_RGB32);
+        if (result.isNull())
+        {
+            return result;
+        }
+        QPainter painter(&result);
+        painter.drawImage(0, 0, image);
+        painter.fillRect(0, image.height(), image.width(), nHeight - image.height(), QColor(96, 18, 18));
+        painter.setFont(font);
+        painter.setPen(Qt::white);
+        int nTop = image.height() + nPadding;
+        for (int i = 0; i < labels.size(); i++)
+        {
+            painter.drawText(nPadding, nTop, nWidth, vecHeights.at(i), nFlags, labels.at(i));
+            nTop += vecHeights.at(i) + nPadding;
+        }
+        painter.end();
+        return result;
+    }
 };
 
 QString safeName(QString value)
@@ -355,18 +396,15 @@ hnStreetDiseaseImageExporter::Result hnStreetDiseaseImageExporter::exportDetailR
             row.qstrSide = QStringLiteral("右侧");
         }
         // 与独立照片导出保持同一里程容差，不拿邻近但不对应的帧替代。
-        QRect bounds = hnApp::hnStreetDiseaseOverlay::rawBounds(disease);
-        if (bounds.width() >= 2 && bounds.height() >= 2)
+        // 点选和框选共用采集里程，矩形只决定照片上的标注方式。
+        auto imageIt = images.lowerBound(disease.dDmi - 0.005);
+        if (imageIt != images.constEnd() && qAbs(imageIt.key() - disease.dDmi) <= 0.005)
         {
-            auto imageIt = images.lowerBound(disease.dDmi - 0.005);
-            if (imageIt != images.constEnd() && qAbs(imageIt.key() - disease.dDmi) <= 0.005)
-            {
-                row.qstrImage = imageIt.value();
-            }
-            else
-            {
-                nNoPhoto++;
-            }
+            row.qstrImage = imageIt.value();
+        }
+        else
+        {
+            nNoPhoto++;
         }
         vecRows.append(row);
     }
@@ -402,28 +440,33 @@ hnStreetDiseaseImageExporter::Result hnStreetDiseaseImageExporter::exportDetailR
             continue;
         }
         canvas = canvas.convertToFormat(QImage::Format_RGB32);
-        QVector<int> vecVisible;
+        QStringList qstrPointLabels;
+        hnStreetPhotoLabel photoLabel;
         QVector<QRect> vecLabels;
         QPainter painter(&canvas);
         for (int nIndex : indices)
         {
             const auto& row = vecRows.at(nIndex);
             const auto& disease = vecDiseases.at(row.nDiseaseIndex);
+            QString qstrLabel = formatStake(row.dBegin) + QStringLiteral(" ") + photoLabel.text(disease);
             QRect bounds = hnApp::hnStreetDiseaseOverlay::rawBounds(disease).intersected(canvas.rect());
             if (bounds.width() < 2 || bounds.height() < 2)
             {
-                nNoPhoto++;
+                // 多条点选记录汇总到同一张照片，避免标签相互覆盖。
+                qstrPointLabels.append(qstrLabel);
                 continue;
             }
-            // 同一照片逐框计分，连同桩号一起参与标签避让。
-            QString qstrLabel = formatStake(row.dBegin) + QStringLiteral(" ") + hnStreetPhotoLabel().text(disease);
             hnApp::hnStreetDiseaseOverlay::drawWithLabels(painter, canvas.size(), bounds, qstrLabel, &vecLabels);
-            vecVisible.append(nIndex);
         }
         painter.end();
-        if (vecVisible.isEmpty())
+        if (!qstrPointLabels.isEmpty())
         {
-            continue;
+            canvas = photoLabel.appendPointLabels(canvas, qstrPointLabels);
+            if (canvas.isNull())
+            {
+                result.error = QStringLiteral("工程 %1 无法生成景观照片标注。").arg(qstrProject);
+                return result;
+            }
         }
         QString qstrFolder = QStringLiteral("照片/") + it.key().first;
         nImageSequence++;
@@ -433,7 +476,7 @@ hnStreetDiseaseImageExporter::Result hnStreetDiseaseImageExporter::exportDetailR
             result.error = QStringLiteral("工程 %1 无法写入景观照片：%2").arg(qstrProject, qstrFile);
             return result;
         }
-        for (int nIndex : vecVisible)
+        for (int nIndex : indices)
         {
             vecRows[nIndex].qstrPhoto = qstrFile;
         }

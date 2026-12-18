@@ -59,22 +59,29 @@ int main(int argc, char** argv)
     data->getProjectManager()->initAllProjectMileVector();
     hnPro::hnProject* project = data->getProjectManager()->getAllBaseProject().front();
     hnMile frame;
+    hnMile pointFrame;
     for (const hnMile& mile : project->getLeftStreetMiles())
     {
         if (QFileInfo(mile.leftStreetPicPath).isFile())
         {
-            frame = mile;
+            // 第一帧混合框选和点选，第二帧只有点选。
+            if (frame.leftStreetPicPath.isEmpty())
+            {
+                frame = mile;
+                continue;
+            }
+            pointFrame = mile;
             break;
         }
     }
-    if (frame.leftStreetPicPath.isEmpty())
+    if (pointFrame.leftStreetPicPath.isEmpty())
     {
         return 5;
     }
     auto info = project->getCurProSetInfo();
     QByteArray standard = HnProjectEnums::roadTypeEnumToQString(project->getBaseStandard()).toLocal8Bit();
     // 两个不同分类的框落在同一原图；第三个病害在没有图像锚点的位置。
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < 6; i++)
     {
         auto types = data->getCurrentProjectStreetDiseases(project->getBaseStandard(), 1 + i % 2);
         if (types.isEmpty())
@@ -86,6 +93,10 @@ int main(int argc, char** argv)
         disease.dRoadWidth = 3.5;
         disease.ndiseaseType = 1 + i % 2;
         disease.dDmi = frame.dEnclMile;
+        if (i >= 4)
+        {
+            disease.dDmi = pointFrame.dEnclMile;
+        }
         if (i == 2)
         {
             // 即使工程按整米取桩，缺照片样本也不能落入两个单桩筛选范围。
@@ -101,13 +112,16 @@ int main(int argc, char** argv)
         qstrncpy(disease.strDisName, types.front().strDiseaseTypeName, sizeof(disease.strDisName));
         QByteArray strRemark = QByteArray("street-detail-") + QByteArray::number(i);
         qstrncpy(disease.strRemark, strRemark.constData(), sizeof(disease.strRemark));
-        hn2dRectI rect;
-        int nX = 110 + i * 140;
-        rect.p0 = hn2dPointWithMileI(nX, 180, disease.dDmi, 0);
-        rect.p1 = hn2dPointWithMileI(nX + 80, 180, disease.dDmi, 0);
-        rect.p2 = hn2dPointWithMileI(nX + 80, 270, disease.dDmi, 0);
-        rect.p3 = hn2dPointWithMileI(nX, 270, disease.dDmi, 0);
-        disease.vec2dRect.push_back(rect);
+        if (i < 2)
+        {
+            hn2dRectI rect;
+            int nX = 110 + i * 140;
+            rect.p0 = hn2dPointWithMileI(nX, 180, disease.dDmi, 0);
+            rect.p1 = hn2dPointWithMileI(nX + 80, 180, disease.dDmi, 0);
+            rect.p2 = hn2dPointWithMileI(nX + 80, 270, disease.dDmi, 0);
+            rect.p3 = hn2dPointWithMileI(nX, 270, disease.dDmi, 0);
+            disease.vec2dRect.push_back(rect);
+        }
         if (!project->getDB()->getDiseaseTable()->writeSingleDatas_Service(info, disease))
         {
             return 7;
@@ -134,7 +148,7 @@ int main(int argc, char** argv)
     {
         keys[book.read(i, 9).toString()] = i;
     }
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < 6; i++)
     {
         int nRow = keys.value(QStringLiteral("street-detail-%1").arg(i));
         if (!nRow || book.read(nRow, 8).toInt() != i + 1)
@@ -142,7 +156,7 @@ int main(int argc, char** argv)
             return 10;
         }
         QString qstrCategory = QStringLiteral("沿线设施");
-        if (i == 1)
+        if (i % 2 == 1)
         {
             qstrCategory = QStringLiteral("路基");
         }
@@ -157,7 +171,14 @@ int main(int argc, char** argv)
         return 12;
     }
     QImage image(package.filePath(photo[0]));
-    if (image.isNull())
+    // 混合帧的三个链接一致，纯点选帧两条记录共用另一张带说明区的图。
+    QImage pointImage(package.filePath(photo[4]));
+    if (photo[3] != photo[0] || photo[4].isEmpty() || photo[4] != photo[5] || photo[4] == photo[0]
+        || pointImage.isNull() || pointImage.height() <= QImage(pointFrame.leftStreetPicPath).height())
+    {
+        return 17;
+    }
+    if (image.isNull() || image.height() <= QImage(frame.leftStreetPicPath).height())
     {
         return 13;
     }
