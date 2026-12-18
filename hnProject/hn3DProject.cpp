@@ -83,12 +83,12 @@ namespace hnPro
 			return true;
 		}
 		m_vecImageInfoMap.clear();
-		// 查找所有影像
+		// 影像索引是可选成果。相机和点云已就绪时，缺少索引仅表示没有可浏览影像。
 		string strImagePath = m_strImageParam.toLocal8Bit();
 		FILE* pIndexFile = fopen(strImagePath.c_str(), "rt");
 		if (!pIndexFile)
 		{
-			return false;
+			return true;
 		}
 
 		bool bSucc = false;

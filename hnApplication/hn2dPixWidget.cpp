@@ -170,16 +170,20 @@ void hn2dPixWidget::loadRoadPicture()
 	{
 		return;
 	}
-	if (!hnApp::hnDataManager::getDataManager()->getCurrentProject()->get2DProject())
+	// 无路面影像时先清理上一个工程的显示和定位状态，不初始化影像定位。
+	auto project = hnApp::hnDataManager::getDataManager()->getCurrentProject();
+	m_hnMileVector.clear();
+	m_pixNameHnMileMap.clear();
+	m_milePixNameMap.clear();
+	if (!project->get2DProject() || project->get2DProject()->getRoadPicturePath().isEmpty())
 	{
+		m_highAccuracy.reset();
+		clearPix();
+		clearSdkView();
 		return;
 	}
+	m_highAccuracy = std::make_unique<HighAccuracyPositioning>(project);
 
-	{
-		
-		m_highAccuracy = std::make_unique<  HighAccuracyPositioning>(hnApp::hnDataManager::getDataManager()->getCurrentProject());
-
-	}
 	//获取翻转配置
 	m_isHMirrored = hnApp::hnDataManager::getDataManager()->getCurrentProject()->get2DProject()->getIsHMirrored();
 	m_isVMirrored = hnApp::hnDataManager::getDataManager()->getCurrentProject()->get2DProject()->getIsVMirrored();
@@ -193,10 +197,7 @@ void hn2dPixWidget::loadRoadPicture()
 	this->m_pixWidth = setInfo.picPixelX;
 	this->m_pixHeight = setInfo.picPixelY;
 
-	this->m_hnMileVector.clear();
-	this->m_pixNameHnMileMap.clear();
-	this->m_milePixNameMap.clear();
-	this->m_hnMileVector = hnApp::hnDataManager::getDataManager()->getCurrentProject()->getCurrentMileVector();
+	this->m_hnMileVector = project->getCurrentMileVector();
 	QStringList pixNames;
 	for (auto mile : m_hnMileVector)
 	{
@@ -786,7 +787,8 @@ void hn2dPixWidget::mouseMoveEvent(QMouseEvent * event)
 
 	double dDiseaseLon,  dDiseaseLat, dDiseaseH;
 	//获取鼠标位置
-	if (m_xrSetting->showGpsInfo&&!this->m_isDrawingDisease)
+	// 无影像工程不进行鼠标位置反算。
+	if (m_highAccuracy && m_xrSetting->showGpsInfo && !this->m_isDrawingDisease)
 	{
 		int curPosX = 0;
 		int curPosY = 0;

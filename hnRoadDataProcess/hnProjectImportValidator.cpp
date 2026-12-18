@@ -269,19 +269,8 @@ void hnProjectImportValidator::validateThreeDProject(
 	const QFileInfo pavementIndexInfo(pavementIndexPath);
 	if (!pavementIndexInfo.exists() || !pavementIndexInfo.isFile() || !pavementIndexInfo.isReadable())
 	{
-		if (project.proSetInfo.nWorkType == hnCommon::PROJECT_23D_TYPE)
-		{
-			// 二三维工程缺少三维影像索引时保留二维能力，不阻断整个批次导入。
-			addNotice(result, projectName,
-				QStringLiteral("三维影像索引 Pavement-cam-1.idx 不存在或无法读取，三维影像功能可能无法使用，但工程仍可导入并使用二维功能。"),
-				pavementIndexPath);
-		}
-		else
-		{
-			addError(result, projectName,
-				QStringLiteral("三维影像索引 Pavement-cam-1.idx 不存在或无法读取。"),
-				pavementIndexPath);
-		}
+		// 纯三维和二三维工程都可以只采集点云，不强制生成影像。
+		addNotice(result, projectName, QStringLiteral("未找到可读的三维影像索引，跳过三维影像加载。"), pavementIndexPath);
 	}
 }
 

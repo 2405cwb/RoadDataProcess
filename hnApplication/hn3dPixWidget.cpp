@@ -41,11 +41,27 @@ void hn3dPixWidget::load3DImagePictures()
 		return;
 	}
 
-	if (!hnApp::hnDataManager::getDataManager()->getCurrentProject()->get3DProject())
+	// 仅有点云时清除旧影像和里程映射，不再初始化影像比例或解码任务。
+	auto cloud = hnApp::hnDataManager::getDataManager()->getCurrentProject()->get3DProject();
+	m_vecGreyImageName.clear();
+	if (cloud)
 	{
+		m_vecGreyImageName = cloud->getAllImage();
+	}
+	if (m_vecGreyImageName.isEmpty())
+	{
+		m_vecRGBImageName.clear();
+		m_strGreyImaePath.clear();
+		m_strRGBImagePath.clear();
+		m_2dMileVector.clear();
+		m_3dEncoderMileVector.clear();
+		m_encoderMileHnMileMap.clear();
+		m_encoderMileGrayPixNameMap.clear();
+		clearPix();
+		clearSdkView();
 		return;
 	}
-	 
+
 	//工程类型
 	m_projectType = hnApp::hnDataManager::getDataManager()->getCurrentProject()->getProjectType();
 
@@ -65,7 +81,6 @@ void hn3dPixWidget::load3DImagePictures()
 	this->m_2dMileVector = hnApp::hnDataManager::getDataManager()->getCurrentProject()->getCurrentMileVector();
 
 	// 获取灰度影像图像
-	this->m_vecGreyImageName = hnDataManager::getDataManager()->getCurrentProject()->get3DProject()->getAllImage();
 	this->m_strGreyImaePath = hnDataManager::getDataManager()->getCurrentProject()->get3DProject()->getGreyImagePath();
 
 	//灰度图转编码器里程数组
@@ -74,13 +89,8 @@ void hn3dPixWidget::load3DImagePictures()
 	this->m_encoderMileHnMileMap = this->encoderMilesToEncoderMileHnMileMap();
 
 	// 获取深度影像
-	this->m_vecRGBImageName = hnDataManager::getDataManager()->getCurrentProject()->get3DProject()->getAllImage();
+	m_vecRGBImageName = m_vecGreyImageName;
 	this->m_strRGBImagePath = hnDataManager::getDataManager()->getCurrentProject()->get3DProject()->getDepthImagePath();
-
-	if (this->m_vecRGBImageName.size() == 0 || this->m_vecGreyImageName.size() == 0)
-	{
-		return;
-	}
 
 	QString strPicPath;
 	QStringList pixNames;

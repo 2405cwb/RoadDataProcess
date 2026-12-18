@@ -1397,23 +1397,10 @@ namespace hnApp
 	bool hnDataManager::analysisXml(QString strXmlPath, vector<hnProjectDataInfo>& vecProData)
 	{
 
-		string strProPath = strXmlPath.toLocal8Bit();
-		strProPath = strProPath.substr(0, strProPath.find_last_of("/"));
-
-
-		string strName = strProPath.substr(strProPath.find_last_of("/") + 1);
-		//if (strName.length() < 20)  //|| strName.find_last_of("HN") == -1
-		//{
-		//	return false;
-		//}
-	 
-		std::vector<std::string> splitResult = subString(strProPath, '/');
-
-		//string strProName = strName;
-		string strProName = splitResult[splitResult.size()-2];
-		strName = strName.substr(6, 14);
-		string proPath = strProPath;
-		//strProPath = strProPath + "/" + strName;
+		// 批量扫描也会遇到 POS/IE/projectInfo.xml，不能把目录名当成固定长度的时间戳。
+		QDir projectDir = QFileInfo(strXmlPath).absoluteDir();
+		string strProPath = projectDir.absolutePath().toLocal8Bit();
+		string strProName = QFileInfo(projectDir.absolutePath()).dir().dirName().toLocal8Bit();
 
 		// 检查文件存在;
 		QFile file(strXmlPath);
@@ -1422,11 +1409,12 @@ namespace hnApp
 			return false;
 		}
 		QXmlStreamReader xmlReader(&file);
-		xmlReader.readNextStartElement(); 
+		// 非道路工程的同名 XML 不会产生工程信息记录。
+		if (!xmlReader.readNextStartElement())
+		{
+			return false;
+		}
 		xmlReader.readNext();
-
-		// 是否解析工程
-		//bool bProjectState = false;
 
 		// 车轮周长、编码器频率
 		int nFrequency = 0.0;
@@ -1434,7 +1422,14 @@ namespace hnApp
 
 		// 当前工程
 		hnProjectDataInfo curProjectDataInfo;
-		strcpy(curProjectDataInfo.strProjectPath, proPath.c_str());
+		// 路径和名称写入旧结构前按本地编码的字节数检查容量。
+		if (strProPath.size() >= sizeof(curProjectDataInfo.strProjectPath)
+			|| strProPath.size() >= sizeof(curProjectDataInfo.str3dProjectPath)
+			|| strProName.size() >= sizeof(curProjectDataInfo.strProJectName))
+		{
+			return false;
+		}
+		strcpy(curProjectDataInfo.strProjectPath, strProPath.c_str());
 		strcpy(curProjectDataInfo.str3dProjectPath, strProPath.c_str());
 		strcpy(curProjectDataInfo.strProJectName, strProName.c_str());
 		string strTemp = "";

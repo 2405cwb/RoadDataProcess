@@ -565,20 +565,21 @@ namespace hnPro
 		if (bExist3D)
 		{
 			m_p3DProject = new hn3DProject();
-			//设置数据库文件夹路径
-			//设置数据库文件路径
+			// 缺少影像不影响点云；相机或原始数据无法打开时，明确区分二维降级和纯三维失败。
 			if (!m_p3DProject->init(QString::fromLocal8Bit(curProDataInfo.str3dProjectPath), m_str3DProName))
 			{
 				delete m_p3DProject;
 				m_p3DProject = NULL;
 				return false;
 			}
-			else
+			if (!m_p3DProject->setCurProject())
 			{
-			}
-			if (m_p3DProject)
-			{
-				m_p3DProject->setCurProject();
+				QMessageBox::warning(QApplication::activeWindow(), QStringLiteral("点云读取失败"),
+					QStringLiteral("请检查相机文件及同目录的 Image_0000 数据：%1").arg(m_p3DProject->getXDCloudPath()));
+				if (!bExist2D)
+				{
+					return false;
+				}
 			}
 		}
 
@@ -1060,11 +1061,10 @@ namespace hnPro
 				{
 					return false;
 				}
-
 			}
-		
-	
-	
+
+		// 新建与重开成果库均须明确返回成功，避免导入结果依赖最后一次调用的返回寄存器。
+		return true;
 	}
 
 	void hnProject::checkMileDiffFile(const QString & fileName)
@@ -1431,6 +1431,11 @@ namespace hnPro
 
 	void hnProject::initMileList(bool NotNeedUpdateMileVector)
 	{
+		// 批量初始化时，纯三维工程没有二维里程影像和景观通道。
+		if (!m_p2DProject)
+		{
+			return;
+		}
 		if (m_projectInfo.nLineType < 0)
 		{
 			std::sort(m_vecMarkInfo.begin(), m_vecMarkInfo.end(), [](const hnMarkInfo &a, const hnMarkInfo &b)
