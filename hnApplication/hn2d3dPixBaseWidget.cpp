@@ -1,3 +1,4 @@
+#include "../hnCommon/hnDiseaseFrameMile.h"
 #include "hn2d3dPixBaseWidget.h"
 #include <QEvent>
 #include "../hnConfigService/HnXRSettings.h"
@@ -287,7 +288,7 @@ void hn2d3dPixBaseWidget::updateNewCellMileage(hnRoadDiseaseInfo& disease, doubl
 		{
 			for (const auto& point : { rect.p0, rect.p1, rect.p2, rect.p3 })
 			{
-				double dMile = point.m_dmi + (point.y + 1) * m_heightScale;
+				double dMile = hnCommon::hnDiseaseFrameMile().restore(point.m_dmi, m_imageDistanceMeters) + (point.y + 1) * m_heightScale;
 				dBegin = qMin(dBegin, dMile);
 				dEnd = qMax(dEnd, dMile);
 			}

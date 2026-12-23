@@ -1,4 +1,5 @@
 #include <QtTest/QTest>
+#include "../../hnCommon/hnDiseaseFrameMile.h"
 #include <QtMath>
 #include <QMap>
 #include <vector>
@@ -43,7 +44,7 @@ struct hnRoadDiseaseInfo
     std::vector<hn3dRectI> vec3dRect;
     int nDrawType = 1;
 };
-struct hnProjectSetInfo { int picPixelX = 1024, picPixelY = 4096; double dRadioY = 8.0 / 4096; };
+struct hnProjectSetInfo { int picPixelX = 1024, picPixelY = 4096; double dRoadLength = 2.0, dRadioY = 8.0 / 4096; };
 struct hnMile { double dEnclMile = 0; };
 struct Project3d
 {
@@ -109,6 +110,7 @@ struct hn2d3dPixBaseWidget
     int m_pixHeight = 2048;
     WidgetType m_widgetType = WIDGET_2D;
     double m_heightScale = 0.002;
+    double m_imageDistanceMeters = 2.0;
     void loadRoadMileageDirection();
     void updateNewCellMileage(hnRoadDiseaseInfo&, double) const;
     bool m_bRoadYForward = false;
@@ -520,6 +522,12 @@ private slots:
         view.m_bRoadYForward = true;
         view.updateNewCellMileage(disease, 0);
         QCOMPARE(disease.dMileage, 52.0 + 1583.5 * 2.0 / 2603);
+        // 同一整米字段 52 对应线阵帧起点 52.8 米。
+        view.m_imageDistanceMeters = 2.4;
+        view.m_pixHeight = 4000;
+        view.m_heightScale = 0.0006;
+        view.updateNewCellMileage(disease, 0);
+        QCOMPARE(disease.dMileage, 52.8 + 1583.5 * 0.0006);
         hn3dRectI cloud;
         cloud.p0 = cloud.p1 = {100, 616, 0, 32};
         cloud.p2 = cloud.p3 = {100, 841, 0, 32};

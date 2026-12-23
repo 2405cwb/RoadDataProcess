@@ -1,4 +1,5 @@
-﻿#include "hnRoadDiseaseImageExporter.h"
+﻿#include "../hnCommon/hnDiseaseFrameMile.h"
+#include "hnRoadDiseaseImageExporter.h"
 #include "../hnProject/hnProject.h"
 #include "../hnProject/hn2DProject.h"
 #include "../hnApplication/hnDataManager.h"
@@ -180,6 +181,8 @@ bool hnRoadDiseaseImageExporter::exportProject(hnPro::hnProject* project, const 
             continue;
         }
 
+        // 选择拼接帧和投影顶点必须共用同一帧起点。
+        const double dFrameMeters = project->getRoadSpace();
         int first = frames.size() - 1;
         int last = 0;
         for (const hn2dRectI& rect : disease.vec2dRect)
@@ -188,7 +191,7 @@ bool hnRoadDiseaseImageExporter::exportProject(hnPro::hnProject* project, const 
             const int cornerCount = disease.nDrawType == 3 ? 1 : 2;
             for (int i = 0; i < cornerCount; ++i)
             {
-                const double pointDmi = corners[i]->m_dmi;
+                const double pointDmi = hnCommon::hnDiseaseFrameMile().restore(corners[i]->m_dmi, dFrameMeters);
                 const int frameIndex = nearestFrame(frames,
                     std::isfinite(pointDmi) ? pointDmi : disease.dDmi);
                 first = qMin(first, frameIndex);
@@ -255,12 +258,13 @@ bool hnRoadDiseaseImageExporter::exportProject(hnPro::hnProject* project, const 
         for (const RoadImageFrame& frame : selected)
             painter.drawImage(QPoint(0, frame.offsetY), frame.image);
 
-        const auto mosaicPoint = [&selected](const hn2dPointWithMileI& point)->QPoint {
+        const auto mosaicPoint = [&selected, dFrameMeters](const hn2dPointWithMileI& point)->QPoint {
+            const double dOrigin = hnCommon::hnDiseaseFrameMile().restore(point.m_dmi, dFrameMeters);
             int closest = 0;
-            double distance = qAbs(selected.first().dmi - point.m_dmi);
+            double distance = qAbs(selected.first().dmi - dOrigin);
             for (int i = 1; i < selected.size(); ++i)
             {
-                const double candidate = qAbs(selected.at(i).dmi - point.m_dmi);
+                const double candidate = qAbs(selected.at(i).dmi - dOrigin);
                 if (candidate < distance) { closest = i; distance = candidate; }
             }
             return QPoint(point.x, selected.at(closest).offsetY + point.y);

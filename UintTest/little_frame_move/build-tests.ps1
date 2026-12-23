@@ -23,7 +23,7 @@ try {
     $two = [IO.File]::ReadAllText((Join-Path $root 'hnApplication/hn2dPixWidget.cpp'), $encoding)
     $code = ''
     $browseMethods = @('QPoint hnBrowsePixWidget::singleImagePointToBigImagePoint(', 'QPoint hnBrowsePixWidget::bigImagePointToSingleImagePoint(', 'int hnBrowsePixWidget::getFrameIdxFromImagePoint(')
-    $twoMethods = @('bool hn2dPixWidget::translateLittleFramePoint(', 'bool hn2dPixWidget::moveSdkLittleFrameDisease(', 'bool hn2dPixWidget::sdkLittleFrameCellSceneRect(', 'int hn2dPixWidget::sdkLittleFrameHitIndex(', 'QPainterPath hn2dPixWidget::sdkDiseaseScenePath(', 'vector<hn2dRectI> hn2dPixWidget::generateLittleFrameHn2dRectVector(', 'bool hn2dPixWidget::makeLittleFrameHn2dRect(')
+    $twoMethods = @('bool hn2dPixWidget::resolve2dDiseaseImageNameByMile(', 'bool hn2dPixWidget::translateLittleFramePoint(', 'bool hn2dPixWidget::moveSdkLittleFrameDisease(', 'bool hn2dPixWidget::sdkLittleFrameCellSceneRect(', 'int hn2dPixWidget::sdkLittleFrameHitIndex(', 'QPainterPath hn2dPixWidget::sdkDiseaseScenePath(', 'vector<hn2dRectI> hn2dPixWidget::generateLittleFrameHn2dRectVector(', 'bool hn2dPixWidget::makeLittleFrameHn2dRect(')
     foreach ($method in $browseMethods + $twoMethods) {
         $source = $two
         if ($browseMethods -contains $method) { $source = $browse }

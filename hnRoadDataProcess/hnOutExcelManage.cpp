@@ -1,4 +1,5 @@
-﻿#include "hnCityReportRules.h"
+﻿#include "../hnCommon/hnDiseaseFrameMile.h"
+#include "hnCityReportRules.h"
 #include "hnOutExcelManage.h"
 #include "hnStreetDiseaseImageExporter.h"
 #include <QApplication>
@@ -3851,7 +3852,7 @@ void hnOutExcelManage::exportDiseaseAreaSheet(Document& xlsx, const QVector<hnCo
 					painter.setPen(pen);
 					for (auto disPoint : vec)
 					{
-						if (disPoint.p0.m_dmi == curMile.dEnclMile)
+						if (qAbs(hnCommon::hnDiseaseFrameMile().restore(disPoint.p0.m_dmi, curProject->getRoadSpace()) - curMile.dEnclMile) < 1e-8)
 						{
 							//往图像上画
 							painter.drawLine(QPoint(disPoint.p0.x, disPoint.p0.y), QPoint(disPoint.p1.x, disPoint.p1.y));
@@ -4129,7 +4130,7 @@ bool hnOutExcelManage::exportLMBHMJTJB_Smart_GZQT(const QString& saveExcelDir, c
 					painter.setPen(pen);
 					for (auto disPoint : vec)
 					{
-						if (disPoint.p0.m_dmi == curMile.dEnclMile)
+						if (qAbs(hnCommon::hnDiseaseFrameMile().restore(disPoint.p0.m_dmi, curProject->getRoadSpace()) - curMile.dEnclMile) < 1e-8)
 						{
 							//往图像上画
 							painter.drawLine(QPoint(disPoint.p0.x, disPoint.p0.y), QPoint(disPoint.p1.x, disPoint.p1.y));

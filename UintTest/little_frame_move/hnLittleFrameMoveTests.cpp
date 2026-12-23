@@ -12,6 +12,8 @@
 #include "tools/GridSelectionTool.h"
 #include <vector>
 #include <iostream>
+#include <fstream>
+#include "../../hnCommon/hnDiseaseFrameMile.h"
 #include "../../hnCommon/hnLittleFrameMileRange.h"
 #include "../../hnApplication/LittleFrameRenderPathBuilder.h"
 using namespace hnApp;
@@ -67,6 +69,8 @@ struct hn2dPixWidget : hn2d3dPixBaseWidget, hnBrowsePixWidget
     int m_pixWidth = 6365;
     double m_heightScale = 0.001;
     bool m_isHMirrored = false, m_isVMirrored = false;
+    QMap<double, QString> m_milePixNameMap;
+    double m_imageDistanceMeters = 2.0;
     QMap<QString, hnMile> m_pixNameHnMileMap;
     hn2dPixWidget()
     {
@@ -77,12 +81,12 @@ struct hn2dPixWidget : hn2d3dPixBaseWidget, hnBrowsePixWidget
             m_reversePixNameMap.insert(name, frame);
             hnMile mile; mile.dEnclMile = (frame - 1) * 2;
             m_pixNameHnMileMap.insert(name, mile);
+            m_milePixNameMap.insert(mile.dEnclMile, name);
         }
     }
-    bool resolve2dDiseaseImageNameByMile(double mile, QString& name) const
-    { name = QString::number(mile); return m_pixNameHnMileMap.contains(name); }
+    bool resolve2dDiseaseImageNameByMile(double mile, QString& name) const;
     QPointF sdkPixPointToScenePoint(const pixImagePoint& point) const
-    { return QPointF(point.pixPoint.x(), point.pixPoint.y() - point.pixName.toDouble() * 1000); }
+    { return QPointF(point.pixPoint.x(), point.pixPoint.y() - (m_reversePixNameMap.value(point.pixName) - 1) * m_pixHeight); }
     bool mapSdkPointTo3d(const QString& name, const QPoint& point, hn3dPointWithMileI& result)
     { result.x = point.x(); result.y = point.y(); result.bottomEncoderMile = name.toInt(); return true; }
     bool cachedSdkLittleFrameScenePath(const hnRoadDiseaseInfo&, QPainterPath&) { return false; }
@@ -194,9 +198,71 @@ int verifyHorizontalGridBoundaries()
     std::cout << "PASS: 32 cells at valid-area and full-image boundaries; 4 mirror combinations; production save, legacy save, render, hit and coordinate round trips\n";
     return 0;
 }
+int verifyFrameAnchors()
+{
+    // 对照整数帧长和小数帧长，穷举整条路线的顶点回查。
+    int nFailures = 0;
+    for (double dStep : { 2.0, 2.4, 1.5, 3.0 })
+    {
+        hn2dPixWidget view;
+        view.m_imageDistanceMeters = dStep;
+        view.m_milePixNameMap.clear();
+        for (int i = 0; i < 1500; i++)
+        {
+            view.m_milePixNameMap.insert(i * dStep, QString::number(i));
+        }
+        for (int i = 0; i < 1500; i++)
+        {
+            QString qstrName;
+            if (!view.resolve2dDiseaseImageNameByMile(int(i * dStep), qstrName) || qstrName != QString::number(i)) nFailures++;
+        }
+    }
+    // 可选回放：每行给出纵向镜像、连续矩形数、末帧下标和逐顶点的 x、y、整数帧里程。
+    const QByteArray path = qgetenv("HN_FRAME_REPLAY");
+    if (path.isEmpty()) return nFailures;
+    std::ifstream input(path.constData());
+    hn2dPixWidget view;
+    view.m_imageDistanceMeters = 2.4;
+    view.m_pixHeight = 4000;
+    view.m_milePixNameMap.clear();
+    for (int i = 0; i < 100; i++)
+    {
+        view.m_milePixNameMap.insert(i * 2.4, QString::number(i));
+        view.m_reversePixNameMap.insert(QString::number(i), i + 1);
+    }
+    int nCount = 0, nRect = 0, nLast = 0;
+    while (input >> view.m_isVMirrored >> nRect >> nLast)
+    {
+        hnRoadDiseaseInfo disease;
+        disease.nDrawType = 0;
+        disease.dDmi = nLast * 2.4;
+        QRectF expected;
+        for (int i = 0; i < nRect; i++)
+        {
+            hn2dRectI rect;
+            for (auto p : { &rect.p0, &rect.p1, &rect.p2, &rect.p3 })
+            {
+                if (!(input >> p->x >> p->y >> p->m_dmi)) return -1;
+            }
+            const int nTop = view.m_isVMirrored ? 3999 - rect.p0.y : rect.p0.y;
+            const int nBottom = view.m_isVMirrored ? 3999 - rect.p2.y : rect.p2.y;
+            expected = expected.united(QRectF(QPointF(rect.p0.x, nTop), QPointF(rect.p2.x, nBottom))
+                .normalized().translated(0, -(nLast + 1 - nRect + i) * 4000));
+            disease.vec2dRect.push_back(rect);
+        }
+        const QRectF actual = view.sdkDiseaseScenePath(disease).boundingRect();
+        if (actual != expected) nFailures++;
+        nCount++;
+        std::cout << "case " << nCount << " offsetY=" << actual.top() - expected.top() << " deltaHeight=" << actual.height() - expected.height() << std::endl;
+    }
+    return nCount == 8 ? nFailures : -1;
+}
+
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    // 回放旧库，避免只测新建内存对象。
+    if (verifyFrameAnchors() != 0) return 45;
     int boundaryResult = verifyHorizontalGridBoundaries();
     if (boundaryResult) { std::cerr << "boundary failure " << boundaryResult << "\n"; return boundaryResult; }
     int cases = 0;

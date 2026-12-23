@@ -61,11 +61,14 @@ namespace hnCommon
             {
                 return false;
             }
-            double baseMile = disease.vec2dRect.front().p0.m_dmi;
+            // 每个小框独立还原帧起点，跨图面积和里程使用相同坐标。
+            const double dStep = imageHeight * meterPerPixelY;
+            const hnDiseaseFrameMile frames;
+            double baseMile = frames.restore(disease.vec2dRect.front().p0.m_dmi, dStep);
             for (const auto& rect : disease.vec2dRect)
             {
                 const decltype(rect.p0)* points[] = { &rect.p0, &rect.p1, &rect.p2, &rect.p3 };
-                for (int i = 0; i < 4; i++) baseMile = qMin(baseMile, static_cast<double>(points[i]->m_dmi));
+                for (int i = 0; i < 4; i++) baseMile = qMin(baseMile, frames.restore(points[i]->m_dmi, dStep));
             }
             QRegion covered;
             int minX = (std::numeric_limits<int>::max)();
@@ -80,7 +83,7 @@ namespace hnCommon
                 for (int i = 0; i < 4; i++)
                 {
                     if (points[i]->x < 0 || points[i]->y < 0 || points[i]->y > imageHeight) return false;
-                    double globalY = (points[i]->m_dmi - baseMile) / meterPerPixelY + imageHeight - points[i]->y;
+                    double globalY = (frames.restore(points[i]->m_dmi, dStep) - baseMile) / meterPerPixelY + imageHeight - points[i]->y;
                     if (!std::isfinite(globalY) || globalY < 0.0 || globalY > 2000000000.0) return false;
                     int y = qRound(globalY);
                     left = qMin(left, points[i]->x);

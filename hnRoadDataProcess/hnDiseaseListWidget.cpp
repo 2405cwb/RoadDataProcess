@@ -1,3 +1,4 @@
+#include "../hnCommon/hnDiseaseFrameMile.h"
 #include "../hnApplication/hnDiseaseService.h"
 #include "hnDiseaseListWidget.h"
 #include "hnDiseaseAreaReview.h"
@@ -730,7 +731,7 @@ double hnDiseaseListWidget::diseaseJumpEncoderMile(double encoderMile, const hnR
 					if (point.m_dmi < 0.0) continue;
 					const int displayY = verticalMirrored
 						? setting.picPixelY - 1 - point.y : point.y;
-					const double pointMile = point.m_dmi +
+					const double pointMile = hnCommon::hnDiseaseFrameMile().restore(point.m_dmi, setting.dRoadLength) +
 						(setting.picPixelY - qBound(0, displayY, setting.picPixelY)) * setting.dRadioY;
 					if (!hasGeometryMile)
 					{

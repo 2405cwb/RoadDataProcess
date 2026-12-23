@@ -1,4 +1,5 @@
 #pragma once
+#include "../hnCommon/hnDiseaseFrameMile.h"
 #include <cmath>
 #include <limits>
 
@@ -29,7 +30,7 @@ namespace hnCommon
                     {
                         return false;
                     }
-                    double mile = points[i]->m_dmi + (imageHeight - points[i]->y) * meterPerPixel;
+                    double mile = hnCommon::hnDiseaseFrameMile().restore(points[i]->m_dmi, imageHeight * meterPerPixel) + (imageHeight - points[i]->y) * meterPerPixel;
                     if (mile < beginMile) beginMile = mile;
                     if (mile > endMile) endMile = mile;
                 }

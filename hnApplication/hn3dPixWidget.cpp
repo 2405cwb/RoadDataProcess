@@ -1,3 +1,4 @@
+#include "../hnCommon/hnDiseaseFrameMile.h"
 #include "hn3dPixWidget.h"
 #include "../hnProject/hnProject.h"
 #include "../hnProject/hn2DProject.h"
@@ -1066,7 +1067,7 @@ QPainterPath hn3dPixWidget::sdkDiseaseScenePath(const hnRoadDiseaseInfo& disease
 			const int image2dWidth = qMax(1, projectSetInfo.picPixelX);
 			const int sourceX = qBound(0, source.x, image2dWidth - 1);
 			const int sourceY = qBound(0, source.y, image2dHeight - 1);
-			const double encoderMile2d = source.m_dmi + (image2dHeight - sourceY) * projectSetInfo.dRadioY;
+			const double encoderMile2d = hnCommon::hnDiseaseFrameMile().restore(source.m_dmi, projectSetInfo.dRoadLength) + (image2dHeight - sourceY) * projectSetInfo.dRadioY;
 			const double encoderMile3d = qMax(0.0, encoderMile2d - project->get2d3dMileDiff());
 			const double bottomMile3d = qFloor(encoderMile3d / 8.0) * 8.0;
 			const double offsetIn3dImage = encoderMile3d - bottomMile3d;

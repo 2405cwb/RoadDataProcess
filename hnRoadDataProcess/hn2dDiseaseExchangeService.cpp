@@ -1,4 +1,5 @@
-﻿#include "hn2dDiseaseExchangeService.h"
+﻿#include "../hnCommon/hnDiseaseFrameMile.h"
+#include "hn2dDiseaseExchangeService.h"
 
 #include <algorithm>
 #include <cmath>
@@ -499,8 +500,8 @@ bool hn2dDiseaseExchangeService::buildBigFrameFiles(
 		for (size_t rectIndex = 0; rectIndex < disease.vec2dRect.size(); ++rectIndex)
 		{
 			const hnCommon::hn2dRectI& rect = disease.vec2dRect.at(rectIndex);
-			const double firstMile = rect.p0.m_dmi + (imageHeight - rect.p0.y) * scaleY;
-			const double secondMile = rect.p2.m_dmi + (imageHeight - rect.p2.y) * scaleY;
+			const double firstMile = hnCommon::hnDiseaseFrameMile().restore(rect.p0.m_dmi, setting.dRoadLength) + (imageHeight - rect.p0.y) * scaleY;
+			const double secondMile = hnCommon::hnDiseaseFrameMile().restore(rect.p2.m_dmi, setting.dRoadLength) + (imageHeight - rect.p2.y) * scaleY;
 			const double begin = qMin(firstMile, secondMile);
 			const double end = qMax(firstMile, secondMile);
 			const int left = qMin(rect.p0.x, rect.p2.x);
@@ -583,7 +584,7 @@ bool hn2dDiseaseExchangeService::buildLittleFrameFiles(
 		for (size_t rectIndex = 0; rectIndex < disease.vec2dRect.size(); ++rectIndex)
 		{
 			const hnCommon::hn2dRectI& rect = disease.vec2dRect.at(rectIndex);
-			const ImageRef image = closestImage(images, rect.p0.m_dmi);
+			const ImageRef image = closestImage(images, hnCommon::hnDiseaseFrameMile().restore(rect.p0.m_dmi, setting.dRoadLength));
 			if (image.imagePath.isEmpty())
 			{
 				continue;

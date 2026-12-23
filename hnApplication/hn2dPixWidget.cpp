@@ -1,3 +1,4 @@
+#include "../hnCommon/hnDiseaseFrameMile.h"
 #include "hn2dPixWidget.h"
 #include "hnImagePainter.h"
 #include "addDiseaseDialog.h"
@@ -2401,7 +2402,8 @@ bool hn2dPixWidget::updateSdkAreaDiseaseGeometry(hnRoadDiseaseInfo& disease, boo
 	disease.dDmiStart = qMin(beginMile, endMile);
 	disease.dDmiEnd = qMax(beginMile, endMile);
 	disease.dMileage = (disease.dDmiStart + disease.dDmiEnd) * 0.5;
-	disease.dDmi = disease.vec2dRect.front().p0.m_dmi;
+	// 移动后保留精确帧起点，不把旧顶点的整数值回写到双精度字段。
+    disease.dDmi = hnCommon::hnDiseaseFrameMile().restore(disease.vec2dRect.front().p0.m_dmi, m_imageDistanceMeters);
 	hnDataManager::getDataManager()->setDiseaseCalcuteSize(disease);
 	if (!validateDiseaseGeometryWithinValidArea(disease)
 		|| !validateLineCameraDiseaseGeometry(disease, this))
@@ -2493,7 +2495,8 @@ bool hn2dPixWidget::moveSdkLittleFrameDisease(hnRoadDiseaseInfo& disease, const 
     {
         return false;
     }
-    movedDisease.dDmi = movedDisease.vec2dRect.front().p0.m_dmi;
+    // 移动后保留精确帧起点，不把旧顶点的整数值回写到双精度字段。
+    movedDisease.dDmi = hnCommon::hnDiseaseFrameMile().restore(movedDisease.vec2dRect.front().p0.m_dmi, m_imageDistanceMeters);
     // 刚性平移不改变计量尺寸；只有位置和里程更新。
     if (!validateDiseaseGeometryWithinValidArea(movedDisease)
         || !validateLineCameraDiseaseGeometry(movedDisease, this))
@@ -4758,12 +4761,8 @@ QMap<double, QString>::const_iterator hn2dPixWidget::getPreviousStakeIterator(co
 	{
 		return map.constEnd();
 	}
-	auto it = map.upperBound(curMile);
-	if (it == map.constBegin())
-	{
-		return map.constEnd();
-	}
-	return --it;
+	// 兼容旧库中按整米保存的病害帧起点，与 SDK 回显使用相同规则。
+	return hnCommon::hnDiseaseFrameMile().find(map, curMile);
 
 
 }
@@ -4780,10 +4779,10 @@ bool hn2dPixWidget::resolve2dDiseaseImageNameByMile(double encoderMile, QString&
 	// the real frame ordering; deriving an index from RoadDis can skip a frame.
 	if (!m_milePixNameMap.isEmpty())
 	{
-		auto iter = m_milePixNameMap.upperBound(encoderMile);
-		if (iter != m_milePixNameMap.constBegin())
+		// 顶点里程属于帧起点，优先恢复被截断的小数部分。
+		auto iter = hnCommon::hnDiseaseFrameMile().find(m_milePixNameMap, encoderMile);
+		if (iter != m_milePixNameMap.constEnd())
 		{
-			--iter;
 			if (!iter.value().isEmpty())
 			{
 				imageName = iter.value();
@@ -4796,7 +4795,8 @@ bool hn2dPixWidget::resolve2dDiseaseImageNameByMile(double encoderMile, QString&
 	// only as a fallback for those projects.
 	if (m_imageDistanceMeters > 0.0 && !m_pixNameMap.isEmpty())
 	{
-		int frameIdx = qFloor(encoderMile / m_imageDistanceMeters) + 1;
+		const double dFrameMile = hnCommon::hnDiseaseFrameMile().restore(encoderMile, m_imageDistanceMeters);
+		int frameIdx = qFloor(dFrameMile / m_imageDistanceMeters + 1e-9) + 1;
 		frameIdx = qBound(1, frameIdx, m_pixNameMap.size());
 		const QString frameImageName = m_pixNameMap.value(frameIdx);
 		if (!frameImageName.isEmpty())
