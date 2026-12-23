@@ -198,9 +198,10 @@ namespace
 	}
 
 	bool writeDatabaseImageIndex(const ExportContext& context, const QStringList& imagePaths,
-		int imageInterval, const QString& cameraPath, const QString& indexFileName,
+		double imageInterval, const QString& cameraPath, const QString& indexFileName,
 		QString& errorMessage)
 	{
+		// 线阵帧长保留小数，按原有国检规则只对输出桩号取整。
 		if (imageInterval <= 0)
 		{
 			errorMessage = QStringLiteral("工程【%1】：图片采集间隔无效，无法生成 %2：%3 米。")

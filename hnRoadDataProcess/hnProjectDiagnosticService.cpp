@@ -556,7 +556,7 @@ void hnProjectDiagnosticService::checkImageChannel(
     ProjectDiagnosticResult& result,
     const QString& channelName,
     const QStringList& imagePaths,
-    int interval,
+    double interval,
     double expectedLength)
 {
     // 不以 xxx2Mile 映射文件是否存在作为工程有效性判断条件。

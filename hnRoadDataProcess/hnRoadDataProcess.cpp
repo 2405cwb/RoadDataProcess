@@ -88,6 +88,7 @@
 #include "hnProjectDiagnosticService.h"
 #include "hnDiagnosticResultDialog.h"
 #include "hnProjectImportValidator.h"
+#include "hnLineImportRepair.h"
 #include "../HighAccuracySettingForm.h"
 #include "../hnQtCommon/HighAccuracyInfo.h"
 #include "..\hnCommon\hn2dDiseaseDef.h"
@@ -263,7 +264,7 @@ static void normalizePreferredDiseaseDrawMode(std::vector<hnCommon::hnProjectDat
 }
 
 static bool validateProjectsBeforeOpen(
-	const std::vector<hnCommon::hnProjectDataInfo>& projects,
+	std::vector<hnCommon::hnProjectDataInfo>& projects,
 	QWidget* parent)
 {
 	ProjectImportValidationResult validationResult;
@@ -332,6 +333,14 @@ static bool validateProjectsBeforeOpen(
 		{
 			return false;
 		}
+	}
+	// 必需项全部通过后再静默校核和备份，避免无效工程触发写入。
+	hnLineImportRepair repair;
+	QString qstrError;
+	if (!repair.check(projects, qstrError))
+	{
+		if (!qstrError.isEmpty()) QMessageBox::warning(parent, QStringLiteral("工程里程校核"), qstrError);
+		return false;
 	}
 	return true;
 }

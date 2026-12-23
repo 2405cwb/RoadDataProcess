@@ -608,6 +608,11 @@ namespace hnPro
 					QFileInfo dir1(path);
 					QString path1 = dir1.absoluteDir().path();
 					const int resolutionResult = getPixResoluion(path1);
+					// 视图、跳转和景观联动共用实际帧长，不改写面阵兼容配置 RoadDis。
+					if (m_lineCameraInfo.isLineCamera && resolutionResult == 0)
+					{
+						m_p2DProject->_RoadImgDis = m_lineCameraInfo.imageLengthMeters();
+					}
 					if (m_lineCameraInfo.isLineCamera && resolutionResult != 0)
 					{
 						qWarning().noquote() << "[HN_LINE_CAMERA] failed to initialize image resolution, error=" << resolutionResult;

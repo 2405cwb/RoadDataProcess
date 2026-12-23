@@ -176,6 +176,7 @@
     <ClCompile Include="hnProjectConfig.cpp" />
     <ClCompile Include="hnProjectDiagnosticService.cpp" />
     <ClCompile Include="hnProjectImportValidator.cpp" />
+    <ClCompile Include="hnLineImportRepair.cpp" />
     <ClCompile Include="hnRegionJumpDlg.cpp" />
     <ClCompile Include="hnStreetWidget.cpp" />
     <ClCompile Include="hnXlsxInterface.cpp" />
@@ -303,6 +304,7 @@
     <ClInclude Include="hnSimpleProjectRoadSamples.h" />
     <ClInclude Include="hnCityReportRules.h" />
     <ClInclude Include="hnProjectImportValidator.h" />
+    <ClInclude Include="hnLineImportRepair.h" />
     <QtMoc Include="hnXlsxInterface.h" />
   </ItemGroup>
   <ItemGroup>

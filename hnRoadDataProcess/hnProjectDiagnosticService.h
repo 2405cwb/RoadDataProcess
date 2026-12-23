@@ -123,7 +123,7 @@ private:
         ProjectDiagnosticResult& result,
         const QString& channelName,
         const QStringList& imagePaths,
-        int interval,
+        double interval,
         double expectedLength);
     void check2DProject(
         hnPro::hnProject* project,

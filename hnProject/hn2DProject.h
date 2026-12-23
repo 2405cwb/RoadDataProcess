@@ -299,7 +299,7 @@ public:
 
 		int _RutDis = 50;//车辙出值间距
 
-		int _RoadImgDis = 2;//路面图像采集间距
+		double _RoadImgDis = 2.0;//路面图像采集间距
 
 		int _StreetImgDis = 20;//景观图像采集间距
 		int _StreeRightImgDis = 20;//右侧景观图像采集间距
