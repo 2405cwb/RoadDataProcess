@@ -40,6 +40,24 @@
 #include <functional>
 #include <climits>
 
+namespace
+{
+    class hnRoadCellMeasure
+    {
+    public:
+        void update(hnCommon::hnRoadDiseaseInfo& disease, int nHeight, double dScale, bool bForward) const
+        {
+            // 小框并集和里程共用拼接行号，避免线阵面积重算又覆盖已校正的范围。
+            hnCommon::hnCellRowScope<hnCommon::hnRoadDiseaseInfo> rows(disease, nHeight, bForward);
+            if (disease.nDrawType == 1)
+            {
+                hnCommon::hnLittleFrameMileRange().update(disease, nHeight, dScale);
+            }
+            hnApp::hnDataManager::getDataManager()->setDiseaseCalcuteSize(disease);
+        }
+    };
+}
+
 class hnLineCameraBoundaryItem : public QGraphicsLineItem
 {
 public:
@@ -2312,7 +2330,8 @@ void hn2dPixWidget::editDisease(hnRoadDiseaseInfo & disease, const QPoint & mous
 	disease.nID = id;
 
 	//计算病害面积信息
-	hnDataManager::getDataManager()->setDiseaseCalcuteSize(disease);
+	// 编辑和删格后按当前方向重算剩余框。
+	hnRoadCellMeasure().update(disease, m_pixHeight, m_heightScale, m_bRoadYForward);
 	//变形类病害深度计算
 	if (false == disease.vec3dRect.empty()
 		&& true == m_isOPenDepthCaculate
@@ -2491,9 +2510,13 @@ bool hn2dPixWidget::moveSdkLittleFrameDisease(hnRoadDiseaseInfo& disease, const 
         }
         if (project->get3DProject()) movedDisease.vec3dRect.push_back(rect3d);
     }
-    if (!hnCommon::hnLittleFrameMileRange().update(movedDisease, m_pixHeight, m_heightScale))
+    // 仅对计量临时翻转，提前返回时也要恢复原始行号。
     {
-        return false;
+        hnCommon::hnCellRowScope<hnRoadDiseaseInfo> rows(movedDisease, m_pixHeight, m_bRoadYForward);
+        if (!hnCommon::hnLittleFrameMileRange().update(movedDisease, m_pixHeight, m_heightScale))
+        {
+            return false;
+        }
     }
     // 移动后保留精确帧起点，不把旧顶点的整数值回写到双精度字段。
     movedDisease.dDmi = hnCommon::hnDiseaseFrameMile().restore(movedDisease.vec2dRect.front().p0.m_dmi, m_imageDistanceMeters);
@@ -2522,7 +2545,8 @@ void hn2dPixWidget::updateLittleFrameDisease(hnRoadDiseaseInfo & disease)
 	}
 
 	//计算病害面积信息
-	hnDataManager::getDataManager()->setDiseaseCalcuteSize(disease);
+	// 编辑和删格后按当前方向重算剩余框。
+	hnRoadCellMeasure().update(disease, m_pixHeight, m_heightScale, m_bRoadYForward);
 	//变形类病害深度计算
 	if (false == disease.vec3dRect.empty()
 		&& true == m_isOPenDepthCaculate
@@ -4171,11 +4195,8 @@ void hn2dPixWidget::littleFrameMergeDiseases(const QPoint & screenPoint)
 		newDisease.dDmiStart = this->calculateLittleFrameBeginMile(newDiseaseRects);
 		//结束里程
 		newDisease.dDmiEnd = this->calculateLittleFrameEndMile(newDiseaseRects);
-		// 使用已保存的原图几何，覆盖首帧兼容坐标计算失败得到的零里程。
-		hnCommon::hnLittleFrameMileRange().update(newDisease, m_pixHeight, m_heightScale);
-
-		//计算病害的计算面积 
-		hnApp::hnDataManager::getDataManager()->setDiseaseCalcuteSize(newDisease);
+		// 合并后统一用原图顶点重算，避免跨图小框长度反向。
+		hnRoadCellMeasure().update(newDisease, m_pixHeight, m_heightScale, m_bRoadYForward);
 
 		//重新设置ID
 		if (newDisease.dArea <= 0.0)
@@ -4340,20 +4361,13 @@ hnRoadDiseaseInfo hn2dPixWidget::caculateLittleFrameDiseaseAttribute(const QVect
 	disease.dDmiStart = this->calculateLittleFrameBeginMile(diseaseRects);
 	//结束里程
 	disease.dDmiEnd = this->calculateLittleFrameEndMile(diseaseRects);
-	// 使用已保存的原图几何，覆盖首帧兼容坐标计算失败得到的零里程。
-	hnCommon::hnLittleFrameMileRange().update(disease, m_pixHeight, m_heightScale);
-	// 原图从上往下采集的工程，按实际行方向修正新画小框的范围。
-	if (m_bRoadYForward)
-	{
-		updateNewCellMileage(disease, 0.0);
-	}
-
 	strcpy(disease.strDiseaseTableName, diseaseSetInfo.strDBTableName);
 	strcpy(disease.strDisName, diseaseSetInfo.strDiseaseTypeName);
 
 	CalculateDiseaseSize(diseaseRects,disease);
 
-	hnApp::hnDataManager::getDataManager()->setDiseaseCalcuteSize(disease);
+	// 新绘小框与移动、编辑使用同一行方向。
+	hnRoadCellMeasure().update(disease, m_pixHeight, m_heightScale, m_bRoadYForward);
 	#ifdef _DEBUG
 	qDebug() << "HN_LITTLE_FRAME_PERF 2d caculateLittleFrameDiseaseAttributeTotal"
 		<< "rects=" << diseaseRects.size()

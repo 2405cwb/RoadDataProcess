@@ -145,6 +145,9 @@ bool hnRoadDiseaseImageExporter::exportProject(hnPro::hnProject* project, const 
     std::sort(frames.begin(), frames.end(), [](const RoadImageFrame& left, const RoadImageFrame& right) {
         return left.dmi < right.dmi;
     });
+    // 图像和原图顶点做相同的镜像变换，再按帧里程拼接。
+    bool bHorizontal = project->get2DProject()->getIsHMirrored();
+    bool bVertical = project->get2DProject()->getIsVMirrored();
     const double scaleY = project->getCurProSetInfo().dRadioY;
     if (frames.isEmpty() || !std::isfinite(scaleY) || scaleY <= 0.0)
     {
@@ -216,6 +219,15 @@ bool hnRoadDiseaseImageExporter::exportProject(hnPro::hnProject* project, const 
             RoadImageFrame frame = frames.at(i);
             frame.image = QImage(frame.source);
             if (frame.image.isNull()) { missingImage = true; missingPath = frame.source; break; }
+            if (bHorizontal || bVertical)
+            {
+                frame.image = frame.image.mirrored(bHorizontal, bVertical);
+                if (frame.image.isNull())
+                {
+                    error = QStringLiteral("路面图像镜像失败：%1").arg(frame.source);
+                    return false;
+                }
+            }
             maximumTopDmi = qMax(maximumTopDmi, frame.dmi + frame.image.height() * scaleY);
             selected.append(frame);
         }
@@ -258,7 +270,13 @@ bool hnRoadDiseaseImageExporter::exportProject(hnPro::hnProject* project, const 
         for (const RoadImageFrame& frame : selected)
             painter.drawImage(QPoint(0, frame.offsetY), frame.image);
 
-        const auto mosaicPoint = [&selected, dFrameMeters](const hn2dPointWithMileI& point)->QPoint {
+        // 小框横向使用网格边界，允许右端等于图宽；大框、折线使用像素下标。
+        int nLastOffset = 1;
+        if (disease.nDrawType == 1)
+        {
+            nLastOffset = 0;
+        }
+        const auto mosaicPoint = [&selected, dFrameMeters, bHorizontal, bVertical, nLastOffset](const hn2dPointWithMileI& point)->QPoint {
             const double dOrigin = hnCommon::hnDiseaseFrameMile().restore(point.m_dmi, dFrameMeters);
             int closest = 0;
             double distance = qAbs(selected.first().dmi - dOrigin);
@@ -267,7 +285,17 @@ bool hnRoadDiseaseImageExporter::exportProject(hnPro::hnProject* project, const 
                 const double candidate = qAbs(selected.at(i).dmi - dOrigin);
                 if (candidate < distance) { closest = i; distance = candidate; }
             }
-            return QPoint(point.x, selected.at(closest).offsetY + point.y);
+            const RoadImageFrame& frame = selected.at(closest);
+            QPoint pixel(point.x, point.y);
+            if (bHorizontal)
+            {
+                pixel.setX(frame.image.width() - nLastOffset - pixel.x());
+            }
+            if (bVertical)
+            {
+                pixel.setY(frame.image.height() - 1 - pixel.y());
+            }
+            return pixel + QPoint(0, frame.offsetY);
         };
         painter.setPen(QPen(QColor(240, 35, 35), qMax(4, canvasWidth / 350)));
         QRect diseaseBounds;

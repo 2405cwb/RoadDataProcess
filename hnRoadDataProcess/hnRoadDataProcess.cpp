@@ -4907,6 +4907,12 @@ void hnRoadDataProcess::repairImportedDiseaseSeams()
 		cal.frameMeters = project->get2DProject()->_RoadImgDis;
 		cal.metersPerPixelX = setting.dRadioX;
 		cal.metersPerPixelY = setting.dRadioY;
+		// 单帧没有接缝证据；不把后来切换的显示镜像当成原始行方向。
+		if (!project->get3DProject() && project->get2DProject()->getIsVMirrored())
+		{
+			QSettings direction(QDir(project->get2DProPath()).filePath(QStringLiteral("mirroredSetting.ini")), QSettings::IniFormat);
+			cal.repairSingleFrame = direction.value(QStringLiteral("CONFIG/RoadYIncreasesWithMileage"), true).toBool();
+		}
 		const auto plan = repair.inspect(path, cal, ruleFor);
 		if (!plan.error.isEmpty())
 		{

@@ -16,6 +16,8 @@ public:
         double frameMeters = 0;
         double metersPerPixelX = 0;
         double metersPerPixelY = 0;
+        // 只有原始拼接方向明确的纯二维工程才校正单帧中心。
+        bool repairSingleFrame = false;
     };
 
     struct Rule

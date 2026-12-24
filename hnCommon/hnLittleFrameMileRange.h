@@ -5,6 +5,46 @@
 
 namespace hnCommon
 {
+    // 小框以原图行号保存。只在计量期间换到拼接方向，写库、回显仍用原图顶点。
+    template<class Disease>
+    class hnCellRowScope
+    {
+    public:
+        hnCellRowScope(Disease& disease, int nHeight, bool bForward)
+            : m_disease(disease), m_nHeight(nHeight), m_bReverse(bForward && disease.nDrawType == 1 && nHeight > 0)
+        {
+            reverseRows();
+        }
+
+        ~hnCellRowScope()
+        {
+            reverseRows();
+        }
+
+    private:
+        hnCellRowScope(const hnCellRowScope&) = delete;
+        hnCellRowScope& operator=(const hnCellRowScope&) = delete;
+
+        void reverseRows()
+        {
+            if (!m_bReverse)
+            {
+                return;
+            }
+            for (auto& rect : m_disease.vec2dRect)
+            {
+                for (auto point : { &rect.p0, &rect.p1, &rect.p2, &rect.p3 })
+                {
+                    point->y = m_nHeight - 1 - point->y;
+                }
+            }
+        }
+
+        Disease& m_disease;
+        int m_nHeight;
+        bool m_bReverse;
+    };
+
     // 按已保存的原图坐标计算小框里程，避免首帧兼容大图坐标无法反查图名。
     class hnLittleFrameMileRange
     {

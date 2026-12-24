@@ -14,6 +14,8 @@
 #include <QMessageBox>
 #include <QProgressDialog>
 #include <QSet>
+#include <QSettings>
+#include "../../hnRoadDataProcess/hnMeasurementChannels.h"
 #include <QTimer>
 #include <vector>
 #include <QTemporaryDir>
@@ -68,6 +70,10 @@ struct ProjectStub
     QString path, name;
     double _RoadImgDis = 2;
     const ProjectStub* get2DProject() const { return this; }
+    // 既有联测样本是二三维联合工程，不启用单帧修复。
+    const ProjectStub* get3DProject() const { return this; }
+    bool getIsVMirrored() const { return false; }
+    QString get2DProPath() const { return QFileInfo(path).absolutePath(); }
     int getProjectType() const { return PROJECT_23D_TYPE; }
     QString getDbResultFilePath() const { return path; }
     QString getProjectName() const { return name; }
@@ -167,6 +173,10 @@ struct hnOutExcelMile
 };
 struct hnRutProjectStub
 {
+    // 报表入口会按采集通道判断是否缺少车辙文件。
+    int _RutMode = 0;
+    hnRutProjectStub* get2DProject() { return this; }
+    QString getBasePath() const { return QString(); }
     int getBaseDrawType() const { return 0; }
 };
 struct hnReportProjectInfo
@@ -178,6 +188,7 @@ class hnOutExcelMileManage
 public:
     struct Set { double RutDisWidth = 0.4; int czDisOutSelectExcel = 1; int sheetRoundingOffNum = 1; } setting;
     struct ProjectSet { int nDrawType = 0; } m_projectSet;
+    struct Equipment { bool PQI = false; } m_equipMentList;
     hnRutProjectStub project;
     hnRutProjectStub* m_project = &project;
     Set* m_xrSetting = &setting;
@@ -431,6 +442,41 @@ int main(int argc, char** argv)
         return rule;
     };
     const auto scan = [&](const QString& path) { return worker.inspect(path, cal, ruleFor); };
+    // 环山坪超车道修复前副本：四条单帧、两条跨帧，保留所有原图顶点。
+    if (app.arguments().contains(QStringLiteral("--mirror")))
+    {
+        cal.widthPixels = 6365;
+        cal.heightPixels = 4000;
+        cal.frameMeters = 2.4;
+        cal.metersPerPixelX = 0.000588;
+        cal.metersPerPixelY = 0.0006;
+        CHECK(scan(source).changes.size() == 2);
+        cal.repairSingleFrame = true;
+        QTemporaryDir temp;
+        QString qstrCopy = QDir(temp.path()).filePath(QStringLiteral("mirror.db"));
+        QString qstrBackup, qstrError;
+        CHECK(temp.isValid() && hnResultDbOperations().snapshot(source, qstrCopy, qstrError));
+        auto mirrorPlan = scan(qstrCopy);
+        CHECK(mirrorPlan.error.isEmpty() && mirrorPlan.changes.size() == 6);
+        double centers[] = {104.2323, 102.9939, 103.1658, 0.9606, 4.3224, 3.9885};
+        double lengths[] = {0.47, 0.65, 1.02, 0.90, 0.91, 0.79};
+        double areas[] = {0.5875, 0.689, 0.8568, 0.639, 0.546, 0.5767};
+        for (const auto& record : mirrorPlan.changes)
+        {
+            int index = int(record.id) - 1;
+            CHECK(index >= 0 && index < 6 && record.table == QStringLiteral("DisJL"));
+            CHECK(near(record.corrected[7], centers[index]) && near(record.corrected[0], lengths[index]));
+            CHECK(near(record.corrected[4], areas[index]));
+        }
+        CHECK(worker.apply(mirrorPlan, qstrBackup, qstrError));
+        Db fixed(qstrCopy, SQLITE_OPEN_READONLY), saved(qstrBackup, SQLITE_OPEN_READONLY);
+        CHECK(fixed.read("SELECT hex(VecRect) FROM DisJL ORDER BY ID") == saved.read("SELECT hex(VecRect) FROM DisJL ORDER BY ID"));
+        CHECK(scan(qstrBackup).changes.size() == 6);
+        auto repeated = scan(qstrCopy);
+        CHECK(repeated.error.isEmpty() && repeated.changes.isEmpty());
+        std::cout << "PASS: 6 mirrored records, precise stakes, lengths, areas, backup and reopen\n";
+        return 0;
+    }
     const auto baseline = scan(source);
     if (!baseline.error.isEmpty()) std::cerr << baseline.error.toUtf8().constData() << std::endl;
     CHECK(baseline.error.isEmpty());

@@ -320,8 +320,15 @@ void hn2d3dPixBaseWidget::loadRoadMileageDirection()
 	// 两个视图读取同一份二维原图方向，切换工程时不能沿用上一个工程的设置。
 	m_bRoadYForward = false;
 	auto project = hnApp::hnDataManager::getDataManager()->getCurrentProject();
-	if (!project || !project->get2DProject() || !project->get3DProject())
+	if (!project || !project->get2DProject())
 	{
+		return;
+	}
+
+	// 纯二维按当前拼接画面量取，绘制点已经是显示坐标，不再反转一次。
+	if (!project->get3DProject())
+	{
+		m_bRoadYForward = m_isVMirrored;
 		return;
 	}
 

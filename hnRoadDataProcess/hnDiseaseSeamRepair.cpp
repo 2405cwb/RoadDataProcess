@@ -1,4 +1,5 @@
 ﻿#include "hnDiseaseSeamRepair.h"
+#include "../hnCommon/hnDiseaseFrameMile.h"
 #include "hnResultDbOperations.h"
 #include "sqlite3.h"
 
@@ -45,7 +46,7 @@ namespace
 
     struct Slice
     {
-        int dmi = 0;
+        double dmi = 0;
         int left = 0;
         int right = 0;
         int top = 0;
@@ -85,7 +86,8 @@ namespace
     bool getSeamBounds(const hnDiseaseSeamRepair::Calibration& cal, const QByteArray& geometry, int count,
         Bounds& legacy, Bounds& correct, double& width, int& widthPixels)
     {
-        if (count < 2 || geometry.size() % kRectBytes != 0 || geometry.size() / kRectBytes != count) return false;
+        // 单帧必须有独立方向证据，跨帧还需核对两侧接缝。
+        if (count < 1 || (count == 1 && !cal.repairSingleFrame) || geometry.size() % kRectBytes != 0 || geometry.size() / kRectBytes != count) return false;
         QVector<Slice> slices;
         slices.reserve(count);
         for (int i = 0; i < count; ++i)
@@ -120,7 +122,8 @@ namespace
             }
             if (corners != 15) return false;
             Slice slice;
-            slice.dmi = dmi; slice.left = left; slice.right = right; slice.top = top; slice.bottom = bottom;
+            // 旧顶点只存整米，先还原真实帧起点，再验证连续性。
+            slice.dmi = hnCommon::hnDiseaseFrameMile().restore(dmi, cal.frameMeters); slice.left = left; slice.right = right; slice.top = top; slice.bottom = bottom;
             slices.append(slice);
         }
         std::sort(slices.begin(), slices.end(), [](const Slice& a, const Slice& b) { return a.dmi < b.dmi; });
@@ -227,9 +230,13 @@ hnDiseaseSeamRepair::Plan hnDiseaseSeamRepair::inspect(const QString& path, cons
     for (const QString& table : names)
     {
         Statement query;
-        // 城镇水泥线裂的旧计量错误可能出现在单帧框；其他病害仍只扫描跨帧框。
+        // 原始方向明确时兼查单帧；其他工程只查跨帧及已知的城镇水泥线裂。
         QByteArray qbaFrameFilter("RectCnt>=2");
-        if (table == QStringLiteral("DisXLL"))
+        if (cal.repairSingleFrame)
+        {
+            qbaFrameFilter = "RectCnt>=1";
+        }
+        else if (table == QStringLiteral("DisXLL"))
         {
             qbaFrameFilter = "(RectCnt>=2 OR (RectCnt=1 AND RSurfaceType=1 AND Level=0 AND ReaWidth=0 AND Area=0))";
         }
@@ -299,8 +306,15 @@ hnDiseaseSeamRepair::Plan hnDiseaseSeamRepair::inspect(const QString& path, cons
             if (!getSeamBounds(cal, geometry, count, legacy, correct, width, widthPixels)) continue;
             const double oldLength = roundTo(legacy.end - legacy.begin, 100.0);
             const double newLength = roundTo(correct.end - correct.begin, 100.0);
-            const double tolerance = 2.0 * cal.frameMeters / cal.heightPixels + 1e-6;
-            if (newLength <= 0.0 || near(newLength, oldLength, 0.01) ||
+            double tolerance = 2.0 * cal.frameMeters / cal.heightPixels + 1e-6;
+            if (count == 1)
+            {
+                // 单帧只接受精确复现旧算法的记录，保护手工改桩。
+                tolerance = 1e-7;
+            }
+            // 以范围而非长度判断是否需修复，避免漏掉单帧和等长偏移。
+            if (newLength <= 0.0 ||
+                (near(change.previous[Begin], correct.begin, 1e-7) && near(change.previous[End], correct.end, 1e-7)) ||
                 !near(change.previous[Length], oldLength, 0.0051) ||
                 !near(change.previous[Begin], legacy.begin, tolerance) ||
                 !near(change.previous[End], legacy.end, tolerance) ||

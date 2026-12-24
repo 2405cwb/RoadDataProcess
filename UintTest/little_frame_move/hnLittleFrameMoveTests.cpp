@@ -68,7 +68,7 @@ struct hn2dPixWidget : hn2d3dPixBaseWidget, hnBrowsePixWidget
 {
     int m_pixWidth = 6365;
     double m_heightScale = 0.001;
-    bool m_isHMirrored = false, m_isVMirrored = false;
+    bool m_isHMirrored = false, m_isVMirrored = false, m_bRoadYForward = false;
     QMap<double, QString> m_milePixNameMap;
     double m_imageDistanceMeters = 2.0;
     QMap<QString, hnMile> m_pixNameHnMileMap;
@@ -274,6 +274,8 @@ int main(int argc, char** argv)
         hn2dPixWidget view;
         view.m_isHMirrored = (flags & 1) != 0;
         view.m_isVMirrored = (flags & 2) != 0;
+        // 纯二维切换方向后，跨帧移动的中心必须跟随画面位移。
+        view.m_bRoadYForward = view.m_isVMirrored;
         view.m_buttomFrameIdx = bottom;
         view.m_size.setHeight(height);
         hnRoadDiseaseInfo disease = createDisease(view);
@@ -282,6 +284,7 @@ int main(int argc, char** argv)
         for (int i = 0; i < 26; i++) { QRectF rect; if (!view.sdkLittleFrameCellSceneRect(disease, i, rect)) return 1; before.append(rect); }
         QPoint offset(13, dy);
         if (!view.moveSdkLittleFrameDisease(disease, offset)) return 2;
+        if (qAbs(disease.dMileage - (5.8 - dy * 0.001)) > 1e-8) return 32;
         if (disease.vec2dRect.size() != 26 || disease.dLength != 0.3 || disease.dWidth != 2.4 || disease.dArea != 0.26) return 3;
         for (int i = 0; i < 26; i++)
         {
