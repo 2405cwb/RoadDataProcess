@@ -8189,7 +8189,6 @@ void hnRoadDataProcess::slot_outAllResultDatas()
 			{
 				int colCnt = 1;
 				auto curMile = allMiles.at(i);
-				auto curMile_10M = allMiles_10M.at(i);
 				xlsx.write(i + 2, colCnt++, curMile.getStartMile());
 				xlsx.write(i + 2, colCnt++, curMile.getEndMile());
 				xlsx.write(i + 2, colCnt++, curMile.RoadDegreestr);
@@ -8217,24 +8216,21 @@ void hnRoadDataProcess::slot_outAllResultDatas()
 				xlsx.write(i + 2, colCnt++, curMile.getRightRutValue());
 				xlsx.write(i + 2, colCnt++, curMile.getjudgeRutValue());
 
-				if (splitValue != 10)
+				// 高差和跳车程度只属于同一区间的十米明细，汇总行只写后面的分级次数。
+				if (splitValue == 10 && i < allMiles_10M.size() &&
+					curMile.getStartDmi() == allMiles_10M.at(i).getStartDmi() &&
+					curMile.getEndDmi() == allMiles_10M.at(i).getEndDmi())
 				{
-					xlsx.write(i + 2, colCnt++, "");//跳车纵断面高差
-					xlsx.write(i + 2, colCnt++, "");
-					xlsx.write(i + 2, colCnt++, "");
-					xlsx.write(i + 2, colCnt++, curMile_10M.getPbEvaluateStr());
-
-
-				}
-				else
-				{
-					xlsx.write(i + 2, colCnt++, curMile_10M.getLeftPbValue(10));//跳车纵断面高差
+					auto curMile_10M = allMiles_10M.at(i);
+					xlsx.write(i + 2, colCnt++, curMile_10M.getLeftPbValue(10));
 					xlsx.write(i + 2, colCnt++, curMile_10M.getRightPbValue(10));
 					xlsx.write(i + 2, colCnt++, curMile_10M.getjudgePbValue(10));
 					xlsx.write(i + 2, colCnt++, curMile_10M.getPbEvaluateStr());
-
 				}
-
+				else
+				{
+					colCnt += 4;
+				}
 
 				xlsx.write(i + 2, colCnt++, curMile.getPbiNumber(1));//跳车
 				xlsx.write(i + 2, colCnt++, curMile.getPbiNumber(2));

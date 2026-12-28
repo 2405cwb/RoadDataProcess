@@ -2363,7 +2363,10 @@ bool hnOutExcelManage::exportLMZHexcel_GZQT(const QString& saveExcelDir, const Q
 			//要求最大车辙 
 			xlsx.writeAndFormat(rowIndex, colCount++, nowExcelMile.getMaxRutValue(), formatRowIndex);
 
-			if (xlslen == 10)
+			// 不能把十米高差按行号套到不同的汇总区间。
+			if (xlslen == 10 && i < excel10Miles.size() &&
+				nowExcelMile.getStartDmi() == excel10Miles.at(i).getStartDmi() &&
+				nowExcelMile.getEndDmi() == excel10Miles.at(i).getEndDmi())
 			{
 				xlsx.writeAndFormat(rowIndex, colCount++, excel10Miles[i].getLeftPbValue(10), formatRowIndex);
 				xlsx.writeAndFormat(rowIndex, colCount++, excel10Miles[i].getRightPbValue(10), formatRowIndex);
@@ -4320,13 +4323,26 @@ bool hnOutExcelManage::exportLMTCPJDJJLB_GZQT(const QString& saveExcelDir, const
 	hnXlsxInterface xlsxInterface;
 	Format contextFormat = xlsxInterface.getContentFormat();
 	QVector<hnOutExcelMile> roadpart = m_outExcelMileManage->getRoadMessage_10m_Vec();
-	//下面这些从第n行开始
+	// 高差来自十米明细，分级次数只在汇总分段中统计。此表只接受十米同桩段。
+	QVector<hnOutExcelMile> vecScores = m_outExcelMileManage->getRoadMessageVec();
+	if (roadpart.isEmpty() || roadpart.size() != vecScores.size())
+	{
+		m_xrSetting->ExcelErrorMessageList.append(curProject->get2DProName() + QStringLiteral("：贵州跳车表十米明细与评分区间不一致，未生成该表。"));
+		return false;
+	}
 	int formatRowIndex = 4;
 	for (int i = 0; i < roadpart.size(); ++i)
 	{
 		int colCount = 1;
 		int rowIndex = i + 4;
 		auto nowExcelMile = roadpart.at(i);
+		auto scoreMile = vecScores.at(i);
+		if (nowExcelMile.getStartDmi() != scoreMile.getStartDmi() ||
+			nowExcelMile.getEndDmi() != scoreMile.getEndDmi())
+		{
+			m_xrSetting->ExcelErrorMessageList.append(curProject->get2DProName() + QStringLiteral("：贵州跳车表十米明细与评分桩号不一致，未生成该表。"));
+			return false;
+		}
 		//路面材质
 		QString roadType = nowExcelMile.RoadSurface == ROAD_SURFACE_TYPE::ROAD_LQ_SURFACE ? QStringLiteral("沥青") :
 			nowExcelMile.RoadSurface == ROAD_SURFACE_TYPE::ROAD_SN_SURFACE ? QStringLiteral("水泥") : QString("");
@@ -4338,8 +4354,8 @@ bool hnOutExcelManage::exportLMTCPJDJJLB_GZQT(const QString& saveExcelDir, const
 		xlsx.writeAndFormat(rowIndex, colCount++, nowExcelMile.getRightPbValue(10), formatRowIndex);
 		xlsx.writeAndFormat(rowIndex, colCount++, nowExcelMile.getjudgePbValue(10), formatRowIndex);
 		xlsx.writeAndFormat(rowIndex, colCount++, nowExcelMile.getPbEvaluateStr(), formatRowIndex);
-		xlsx.writeAndFormat(rowIndex, colCount++, nowExcelMile.getPBIScore(), formatRowIndex);
-		xlsx.writeAndFormat(rowIndex, colCount++, nowExcelMile.getPbiEvaluateStr("I", rowIndex), formatRowIndex);
+		xlsx.writeAndFormat(rowIndex, colCount++, scoreMile.getPBIScore(), formatRowIndex);
+		xlsx.writeAndFormat(rowIndex, colCount++, scoreMile.getPbiEvaluateStr("I", rowIndex), formatRowIndex);
 		xlsx.writeAndFormat(rowIndex, colCount++, roadType, formatRowIndex);
 
 		if (m_ledger || m_xrSetting->outSpeedAndMarkExcel)

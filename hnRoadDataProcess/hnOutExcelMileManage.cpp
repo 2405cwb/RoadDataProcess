@@ -2231,7 +2231,8 @@ bool hnOutExcelMileManage::writeSpeedValue(QVector<hnOutExcelMile>& miles, doubl
 			+ checkedPaths.join(QStringLiteral("\r\n")));
 		return false;
 	}
-	int len = m_roadSplietVec.size();
+	// 车速源文件固定为10米；输出行数和采集里程必须取自当前目标分段。
+	int len = miles.size();
 	std::unique_ptr<double[]> lval(new double[len] {0});
 	std::unique_ptr<double[]>rval(new double[len] {0});
 	QString LStrLine, RStrLine;
@@ -2243,8 +2244,8 @@ bool hnOutExcelMileManage::writeSpeedValue(QVector<hnOutExcelMile>& miles, doubl
 		double suml = 0, sumr = 0;
 		QStringList tmtd;
 		int lvalnum = 0, rvalnum = 0;
-		double sdmi = m_roadSplietVec[i].getStartDmi();
-		double edmi = m_roadSplietVec[i].getEndDmi();
+		double sdmi = miles[i].getStartDmi();
+		double edmi = miles[i].getEndDmi();
 		startidx = MyCommonMethods::MathRoundToInt((sdmi - 0.5) / BaseLen);
 		endidx = MyCommonMethods::MathRoundToInt((edmi) / BaseLen);
 		if (startidx >= endidx)

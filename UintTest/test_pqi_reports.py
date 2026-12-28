@@ -31,6 +31,20 @@ class PqiReports(unittest.TestCase):
             self.assertIn("setEquip.JUMP = true", setup)
             self.assertIn("if (!initSegmentInterval(", setup)
 
+    def test_jump_detail_uses_its_own_intervals(self):
+        source = (SRC / "hnOutExcelMileManage.cpp").read_text("gbk")
+        speed = source.split("::writeSpeedValue(", 1)[1].split("::writePbiValue(", 1)[0]
+        self.assertNotIn("m_roadSplietVec", speed)
+        for field in ("miles.size()", "miles[i].getStartDmi()", "miles[i].getEndDmi()"):
+            self.assertIn(field, speed)
+        routes = (SRC / "hnOutExcelManage.cpp").read_text("utf-8-sig")
+        jump = routes.split("bool hnOutExcelManage::exportLMTCPJDJJLB_GZQT(", 1)[1].split("return true;", 1)[0]
+        self.assertIn("scoreMile.getPBIScore()", jump)
+        self.assertIn("nowExcelMile.getSpeed()", jump)
+        all_data = (SRC / "hnRoadDataProcess.cpp").read_text("utf-8-sig")
+        branch = all_data.split("void hnRoadDataProcess::slot_outAllResultDatas(", 1)[1]
+        self.assertLess(branch.index("splitValue == 10"), branch.index("allMiles_10M.at(i)"))
+
     def test_lower_grades_do_not_request_extra_scores(self):
         source = (SRC / "hnOutExcelMileManage.cpp").read_text("gbk")
         load = source.split("bool hnOutExcelMileManage::handelRoadSplietVec", 1)[1]
