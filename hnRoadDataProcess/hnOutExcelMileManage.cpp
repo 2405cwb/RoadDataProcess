@@ -582,7 +582,9 @@ bool hnOutExcelMileManage::handelRoadSplietVec(QVector<hnOutExcelMile>& miles)
 	int ledgerIndex = 0;
 	for (hnOutExcelMile& excelMile : miles)
 	{
+		// 单独导出跳车表时，汇总区间也需要跳车阈值、扣分和等级参数。
 		const bool needsRoadParameters =
+			m_equipMentList.JUMP ||
 			(m_iriOk && m_project->get2DProject()->_IsIRIMTD && m_equipMentList.IRI) ||
 			(m_rutState && m_project->get2DProject()->_IsRut && m_equipMentList.RUT) ||
 			(m_mpdState && m_equipMentList.MPD) ||

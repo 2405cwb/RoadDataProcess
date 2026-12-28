@@ -732,15 +732,18 @@ void hnOutExcelManage::outBigRectExcel2018(const QString& saveExcelDir,const QSt
 			}
 		}
 		break;
-		case 5:		//路面跳车等级评价统计表  //有问题
+		case 5:		//路面跳车等级评价统计表
 		{
 			if (curProject->get2DProject()->_IsIRIMTD)
 			{
 				MyQtCommon::MyEquipment setEquip;
 				setEquip.JUMP = true;
-				if (m_xrSetting->outSpeedAndMarkExcel)
-				setEquip.SPEED = true;
-				initSegmentInterval(curProject,xlslen, setEquip, sMile, eMile);
+				setEquip.SPEED = m_xrSetting->outSpeedAndMarkExcel;
+				// 缺少跳车数据或评分参数时，不输出空表或误报满分。
+				if (!initSegmentInterval(curProject, xlslen, setEquip, sMile, eMile))
+				{
+					break;
+				}
 				exportLMTCPJDJJLB(saveExcelDir,modeleBasePath, xlslen, setEquip,curProject);
 			}
 		}
@@ -917,15 +920,18 @@ void hnOutExcelManage::outExcelSmallRectDegreeRoad2018(const QString& saveExcelD
 
 		}
 		break;
-		case 5:		//路面跳车等级评价统计表  //有问题
+		case 5:		//路面跳车等级评价统计表
 		{
 			if (curProject->get2DProject()->_IsIRIMTD)
 			{
 				MyQtCommon::MyEquipment setEquip;
 				setEquip.JUMP = true;
-				if (m_xrSetting->outSpeedAndMarkExcel)
-				setEquip.SPEED = true;
-				initSegmentInterval(curProject,xlslen, setEquip, sMile, eMile);
+				setEquip.SPEED = m_xrSetting->outSpeedAndMarkExcel;
+				// 缺少跳车数据或评分参数时，不输出空表或误报满分。
+				if (!initSegmentInterval(curProject, xlslen, setEquip, sMile, eMile))
+				{
+					break;
+				}
 				exportLMTCPJDJJLB(saveExcelDir,modeleBasePath, xlslen, setEquip,curProject);
 			}
 
@@ -1046,9 +1052,12 @@ void hnOutExcelManage::outExcelSmallRectDegreeRoad2018(const QString& saveExcelD
 			{
 				MyQtCommon::MyEquipment setEquip;
 				setEquip.JUMP = true;
-				if (m_xrSetting->outSpeedAndMarkExcel)
-				setEquip.SPEED = true;
-				initSegmentInterval(curProject,xlslen, setEquip, sMile, eMile);
+				setEquip.SPEED = m_xrSetting->outSpeedAndMarkExcel;
+				// 缺少跳车数据或评分参数时，不输出空表或误报满分。
+				if (!initSegmentInterval(curProject, xlslen, setEquip, sMile, eMile))
+				{
+					break;
+				}
 				if (xlslen != 10)
 				{
 					break;
@@ -1203,15 +1212,18 @@ void hnOutExcelManage::outDesignExcel2018(const QString& saveExcelDir, const QSt
 			}
 		}
 		break;
-		case 5:		//路面跳车等级评价统计表  //有问题
+		case 5:		//路面跳车等级评价统计表
 		{
 			if (curProject->get2DProject()->_IsIRIMTD)
 			{
 				MyQtCommon::MyEquipment setEquip;
 				setEquip.JUMP = true;
-				if (m_xrSetting->outSpeedAndMarkExcel)
-				setEquip.SPEED = true;
-				initSegmentInterval(curProject,xlslen, setEquip, sMile, eMile);
+				setEquip.SPEED = m_xrSetting->outSpeedAndMarkExcel;
+				// 缺少跳车数据或评分参数时，不输出空表或误报满分。
+				if (!initSegmentInterval(curProject, xlslen, setEquip, sMile, eMile))
+				{
+					break;
+				}
 				exportLMTCPJDJJLB(saveExcelDir, modeleBasePath, xlslen, setEquip,curProject);
 			}
 			else

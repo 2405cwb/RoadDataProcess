@@ -20,6 +20,17 @@ class PqiReports(unittest.TestCase):
                 for metric in ("MPD", "SMTD", "RUT", "JUMP", "JHXX"):
                     self.assertNotIn("setEquip." + metric, branch)
 
+    def test_standalone_jump_requires_scoring_parameters(self):
+        source = (SRC / "hnOutExcelMileManage.cpp").read_text("gbk")
+        needs = source.split("const bool needsRoadParameters =", 1)[1].split(";", 1)[0]
+        self.assertIn("m_equipMentList.JUMP", [term.strip() for term in needs.split("||")])
+        routes = (SRC / "hnOutExcelManage.cpp").read_text("utf-8-sig")
+        for mode in ("outBigRectExcel2018", "outExcelSmallRectDegreeRoad2018", "outDesignExcel2018"):
+            branch = routes.split("void hnOutExcelManage::" + mode + "(", 1)[1].split("case 5:", 1)[1]
+            setup = branch.split("exportLMTCPJDJJLB(", 1)[0]
+            self.assertIn("setEquip.JUMP = true", setup)
+            self.assertIn("if (!initSegmentInterval(", setup)
+
     def test_lower_grades_do_not_request_extra_scores(self):
         source = (SRC / "hnOutExcelMileManage.cpp").read_text("gbk")
         load = source.split("bool hnOutExcelMileManage::handelRoadSplietVec", 1)[1]
