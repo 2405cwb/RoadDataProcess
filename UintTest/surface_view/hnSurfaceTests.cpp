@@ -75,7 +75,10 @@ int main(int argc, char** argv)
     QGraphicsView roadView(&owner), cloudView(&owner);
     roadView.setObjectName(QStringLiteral("sdkImageView"));
     cloudView.setObjectName(QStringLiteral("sdkImageView"));
-    cloudView.move(300, 0);
+    owner.resize(500, 200);
+    roadView.resize(240, 200);
+    cloudView.resize(240, 200);
+    cloudView.move(250, 0);
     owner.show();
     int nPicked = 0;
     for (auto* pView : { &roadView, &cloudView })
@@ -89,10 +92,15 @@ int main(int argc, char** argv)
             nColumn = 752;
             return true;
         };
-        link.locate = [](double, int, QPoint& pos)
+        // 二维范围较窄，点云左右镜像，纵向仅显示扫描窗口中间一段。
+        const bool bRoad = pView == &roadView;
+        link.locate = [pView, bRoad](double dMeters, int nColumn, QPoint& pos)
         {
-            pos = QPoint(50, 50);
-            return true;
+            if (bRoad && (nColumn < 200 || nColumn > 2299)) return false;
+            int x = nColumn / 10;
+            if (!bRoad) x = 255 - x;
+            pos = QPoint(x, qRound((dMeters - 814) * 50));
+            return pView->viewport()->rect().contains(pos);
         };
         panel.bindImage(link);
     }
@@ -168,6 +176,17 @@ int main(int argc, char** argv)
     auto* pPosition = panel.findChild<QLabel*>(QStringLiteral("surfacePosition"));
     QTest::mouseClick(roadView.viewport(), Qt::LeftButton);
     if (nPicked != 0) return 27;
+    // 未开启拾取时扫描也应联动，两侧按有效影像范围裁剪，暂停后退出。
+    pPlay->click();
+    auto* pRoadLine = roadView.viewport()->findChild<QWidget*>(QStringLiteral("surfaceLine"));
+    auto* pCloudLine = cloudView.viewport()->findChild<QWidget*>(QStringLiteral("surfaceLine"));
+    if (!pRoadLine || !pCloudLine || !pRoadLine->isVisible() || !pCloudLine->isVisible()) return 33;
+    if (pRoadLine->x() != 20 || pRoadLine->width() != 210 || pCloudLine->width() != cloudView.viewport()->width()) return 34;
+    int y = pRoadLine->y();
+    QTest::qWait(200);
+    if (pRoadLine->y() == y || pCloudLine->y() != pRoadLine->y() || nPicked) return 35;
+    pPlay->click();
+    if (pRoadLine->isVisible() || pCloudLine->isVisible()) return 36;
     pPick->click();
     QTest::mouseClick(roadView.viewport(), Qt::LeftButton);
     QTest::mouseClick(cloudView.viewport(), Qt::LeftButton);
@@ -179,12 +198,16 @@ int main(int argc, char** argv)
     }
     pDirection->setCurrentIndex(1);
     QTest::qWait(100);
+    if (pRoadLine->geometry().center().x() != 75 || pCloudLine->geometry().center().x() != 180) return 37;
+    if (pRoadLine->height() != roadView.viewport()->height() || !pRoadLine->testAttribute(Qt::WA_TransparentForMouseEvents)) return 38;
+    owner.grab().save(QStringLiteral("linked.png"));
     panel.grab().save(QStringLiteral("long.png"));
     const QString qstrOld = pPosition->text();
     pPlay->click();
     QTest::qWait(220);
     pPlay->click();
     if (qstrOld == pPosition->text()) return 30;
+    if (pRoadLine->geometry().center().x() == 75 || pCloudLine->geometry().center().x() == 180) return 39;
     QTest::mouseClick(panel.findChild<QWidget*>(QStringLiteral("surfaceProfile")), Qt::LeftButton);
     if (pPosition->text().startsWith(QStringLiteral("815.553"))) return 31;
     pDirection->setCurrentIndex(0);

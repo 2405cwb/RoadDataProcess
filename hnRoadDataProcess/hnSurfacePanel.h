@@ -6,6 +6,7 @@
 class QComboBox;
 class QCheckBox;
 class QLabel;
+class QFrame;
 class QSlider;
 class hnSurfaceCanvas;
 class hnSurfaceProfile;
@@ -17,6 +18,7 @@ struct hnSurfaceLink
     QPointer<QWidget> owner;
     QPointer<QWidget> viewport;
     QPointer<QLabel> marker;
+    QPointer<QFrame> line; // 独立于点标记，允许只扫描不接管鼠标。
     std::function<bool(const QPoint&, double&, int&)> sample;
     std::function<bool(double, int, QPoint&)> locate;
 };
@@ -40,6 +42,7 @@ private:
     void finished();
     void reset();
     void updateLinks();
+    void updateLine(const hnSurfaceLink& link, bool bPointVisible);
     void clearSection();
     void pick(int nRow, int nColumn);
     void scanNext();

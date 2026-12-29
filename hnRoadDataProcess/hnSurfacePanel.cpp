@@ -77,6 +77,7 @@ hnSurfacePanel::hnSurfacePanel(Source source, QWidget* parent) : QWidget(parent)
         m_play->setText(bRun ? QStringLiteral("暂停") : QStringLiteral("扫描"));
         if (bRun) m_scanTimer.start();
         else m_scanTimer.stop();
+        updateLinks();
     });
     connect(m_direction, &QComboBox::currentTextChanged, this, [this]()
     {
@@ -115,7 +116,11 @@ hnSurfacePanel::~hnSurfacePanel()
 {
     // 任务只持有参数快照和读取缓存，退出前等待本次解码结束。
     m_poll.stop();
-    for (auto& link : m_links) delete link.marker.data();
+    for (auto& link : m_links)
+    {
+        delete link.marker.data();
+        delete link.line.data();
+    }
     if (m_busy) m_job.waitForFinished();
 }
 
@@ -244,7 +249,11 @@ void hnSurfacePanel::clearSection()
     m_scan = hnSurfaceScan();
     m_profile->showSection(m_scan, 0, 0, false, false);
     if (m_canvas) m_canvas->setSection(-1, -1, false);
-    for (auto& link : m_links) if (link.marker) link.marker->hide();
+    for (auto& link : m_links)
+    {
+        if (link.marker) link.marker->hide();
+        if (link.line) link.line->hide();
+    }
 }
 
 void hnSurfacePanel::pick(int nRow, int nColumn)
@@ -296,7 +305,7 @@ void hnSurfacePanel::bindImage(const hnSurfaceLink& link)
 
 void hnSurfacePanel::updateLinks()
 {
-    // 只在拾取模式显示轻量标记，透明穿透，不写入病害图层。
+    // 扫描和拾取共用断面线，只有拾取模式接管左键。
     for (auto& link : m_links)
     {
         if (!link.owner) continue;
@@ -307,14 +316,25 @@ void hnSurfacePanel::updateLinks()
             if (!pView) continue;
             link.viewport = pView->viewport();
             link.viewport->installEventFilter(this);
+            link.line = new QFrame(link.viewport);
+            link.line->setObjectName(QStringLiteral("surfaceLine"));
+            link.line->setAttribute(Qt::WA_TransparentForMouseEvents);
+            link.line->setStyleSheet(QStringLiteral("QFrame#surfaceLine { background:#ffbd28; border:1px solid #302617; }"));
             link.marker = new QLabel(link.viewport);
             link.marker->setAttribute(Qt::WA_TransparentForMouseEvents);
             link.marker->setFixedSize(18, 18);
             link.marker->setStyleSheet(QStringLiteral("background:rgba(255,186,36,110);border:3px solid #ffb820;border-radius:9px;"));
         }
+        if ((!m_pick->isChecked() && !m_play->isChecked()) || m_scan.blocks.isEmpty() || !link.viewport->isVisible())
+        {
+            link.line->hide();
+            link.marker->hide();
+            continue;
+        }
         QPoint pos;
-        if (!m_pick->isChecked() || m_scan.blocks.isEmpty() || !link.viewport->isVisible() ||
-            !link.locate((m_scan.start + m_row + 0.5) / 500.0, m_column, pos))
+        bool bVisible = link.locate((m_scan.start + m_row + 0.5) / 500.0, m_column, pos);
+        updateLine(link, bVisible);
+        if (!bVisible || !m_pick->isChecked())
         {
             link.marker->hide();
             continue;
@@ -323,6 +343,56 @@ void hnSurfacePanel::updateLinks()
         link.marker->raise();
         link.marker->show();
     }
+}
+
+void hnSurfacePanel::updateLine(const hnSurfaceLink& link, bool bPointVisible)
+{
+    // 按实际断面范围反投影，复用两幅影像各自的镜像、里程差及宽度裁剪。
+    bool bLong = m_direction->currentIndex() == 1;
+    int nCount = bLong ? 4000 : 2560;
+    int nAnchor = bLong ? m_row : m_column;
+    auto locate = [&](int nIndex, QPoint& pos)
+    {
+        int nRow = bLong ? nIndex : m_row;
+        int nColumn = bLong ? m_column : nIndex;
+        return link.locate((m_scan.start + nRow + 0.5) / 500.0, nColumn, pos);
+    };
+
+    // 拾取点可能位于视口外，此时沿断面寻找仍落在影像内的采样点。
+    QPoint pos;
+    if (!bPointVisible)
+    {
+        for (nAnchor = 0; nAnchor < nCount; nAnchor += 32)
+        {
+            if (locate(nAnchor, pos)) break;
+        }
+        if (nAnchor >= nCount)
+        {
+            link.line->hide();
+            return;
+        }
+    }
+
+    // 从可见点向两端二分定位边界，缩放后不把线延伸到影像外的空白处。
+    QPoint ends[2];
+    for (int i = 0; i < 2; i++)
+    {
+        int nInside = nAnchor;
+        int nOutside = i == 0 ? -1 : nCount;
+        while (qAbs(nOutside - nInside) > 1)
+        {
+            int nMid = (nInside + nOutside) / 2;
+            if (locate(nMid, pos)) nInside = nMid;
+            else nOutside = nMid;
+        }
+        locate(nInside, ends[i]);
+    }
+    QRect rect = QRect(ends[0], ends[1]).normalized();
+    if (bLong) rect.adjust(-1, 0, 1, 0);
+    else rect.adjust(0, -1, 0, 1);
+    link.line->setGeometry(rect);
+    link.line->raise();
+    link.line->show();
 }
 
 bool hnSurfacePanel::eventFilter(QObject* watched, QEvent* event)
