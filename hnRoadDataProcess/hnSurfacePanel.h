@@ -84,5 +84,6 @@ private:
     int m_row;
     int m_column;
     int m_pendingRow;
+    int m_browseTick; // 上一次影像中心所在的四分之一米档，与临时分析位置分离。
     bool m_exporting;
 };

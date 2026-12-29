@@ -10,7 +10,7 @@ hnSurfacePanel::hnSurfacePanel(Source source, QWidget* parent) : QWidget(parent)
     m_busy(false), m_loaded(false), m_fine(false), m_profile(new hnSurfaceProfile(this)),
     m_direction(new QTabBar(this)), m_pick(new QToolButton(this)), m_play(new QToolButton(this)),
     m_export(new QToolButton(this)), m_position(new QLabel(this)), m_metric(new QLabel(this)), m_row(2000), m_column(1280),
-    m_pendingRow(-1), m_exporting(false)
+    m_pendingRow(-1), m_browseTick(-1), m_exporting(false)
 {
     // 工具栏只控制本面板，不接管影像视图的病害绘制工具。
     // 两组互斥选项直接显示，窄面板用短标签，保留完整模式名称。
@@ -32,6 +32,13 @@ hnSurfacePanel::hnSurfacePanel(Source source, QWidget* parent) : QWidget(parent)
     m_mode->setTabToolTip(1, QStringLiteral("路面纹理"));
     m_mode->setTabToolTip(2, QStringLiteral("激光强度"));
     m_follow->setChecked(true);
+    connect(m_follow, &QCheckBox::toggled, this, [this](bool checked)
+    {
+        // 手动恢复跟随时立即回到影像中心，无需再滚动一次。
+        if (!checked) return;
+        m_browseTick = -1;
+        refresh();
+    });
     m_gain->setRange(1, 30);
     m_gain->setValue(20);
     m_gain->setMinimumWidth(55);
@@ -60,11 +67,10 @@ hnSurfacePanel::hnSurfacePanel(Source source, QWidget* parent) : QWidget(parent)
     pLayout->addWidget(m_range);
     connect(m_range, &QTabBar::currentChanged, this, [this]()
     {
-        // 缩短窗口时锁定已选绝对行，避免下次跟随立即冲掉位置。
+        // 切换范围只重定位当前选点，不改变用户的跟随选择。
         if (!m_scan.blocks.isEmpty())
         {
             m_pendingRow = m_scan.start + m_row;
-            m_follow->setChecked(false);
         }
         refresh();
     });
@@ -187,6 +193,7 @@ void hnSurfacePanel::showEvent(QShowEvent* event)
 void hnSurfacePanel::reset()
 {
     // 切换工程或关闭面板时清空旧位置和缓存，后台结果按读取器代次丢弃。
+    m_browseTick = -1;
     m_pick->setChecked(false);
     m_profile->reviewMode = -1;
     if (m_canvas) m_canvas->reviewMode = -1;
@@ -223,8 +230,12 @@ void hnSurfacePanel::refresh()
     // 窗口首尾内移，不跨工程。跳转位置按绝对扫描行定位。
     next.length = qMin(m_range->tabData(m_range->currentIndex()).toInt(), next.frames * 8);
     double half = next.length * 0.5;
-    if (!m_follow->isChecked() && !m_target.root.isEmpty()) next.center = m_target.center;
-    else next.center = qRound(next.center * 4) / 4.0;
+    // 临时选点保持到影像中心变化；仅用户手动取消跟随时跨滚动保持锁定。
+    int tick = qRound(next.center * 4);
+    bool moved = tick != m_browseTick;
+    m_browseTick = tick;
+    if (!m_target.root.isEmpty() && (!m_follow->isChecked() || !moved)) next.center = m_target.center;
+    else next.center = tick / 4.0;
     if (m_pendingRow >= 0) next.center = m_pendingRow / 500.0;
     next.center = qBound(half, next.center, next.frames * 8.0 - half);
     if (m_pendingRow >= 0)
@@ -371,7 +382,6 @@ void hnSurfacePanel::selectOutline(const QVector<QPolygon>& shapes, bool linear)
     {
         m_pick->setChecked(false);
         m_play->setChecked(false);
-        m_follow->setChecked(false);
         m_pendingRow = bounds.center().y();
         m_column = qBound(0,bounds.center().x(),2559);
     }
@@ -380,7 +390,7 @@ void hnSurfacePanel::selectOutline(const QVector<QPolygon>& shapes, bool linear)
 
 void hnSurfacePanel::seekMetric(double dmi, int mode, int channel)
 {
-    // 曲线跳转锁定断面；没有扫描覆盖时不把影像外的记录吸附到边缘。
+    // 曲线跳转临时定位断面；没有扫描覆盖时不把影像外的记录吸附到边缘。
     if (!isVisible() || !m_canvas) return;
     refresh();
     double meters = dmi - m_target.diff;
@@ -388,13 +398,11 @@ void hnSurfacePanel::seekMetric(double dmi, int mode, int channel)
     if (meters < 0 || meters >= m_target.frames * 8.0)
     {
         // 避免关联到上一次有效网格。
-        m_follow->setChecked(false);
         m_pick->setChecked(false);
         m_metric->setText(QStringLiteral("当前指标超出三维覆盖范围"));
         m_metric->show();
         return;
     }
-    m_follow->setChecked(false);
     m_canvas->reviewMode = m_profile->reviewMode = mode;
     m_direction->setCurrentIndex(mode == 0 || mode == 5 ? 0 : 1);
     // 左右轮迹为浏览参考位置，用户仍可在模型上精确重选。
@@ -560,7 +568,6 @@ bool hnSurfacePanel::eventFilter(QObject* watched, QEvent* event)
         if (nGlobal >= m_scan.start && nGlobal < m_scan.start + m_scan.lines) pick(nGlobal - m_scan.start, nColumn);
         else
         {
-            m_follow->setChecked(false);
             m_pendingRow = nGlobal;
             m_column = nColumn;
             refresh();

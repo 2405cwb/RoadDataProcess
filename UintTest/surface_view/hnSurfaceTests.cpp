@@ -183,7 +183,11 @@ int main(int argc, char** argv)
         int length = pRange->tabData(i).toInt();
         if (!waitFor(QString::number(816 - length * 0.5, 'f', 2))) return 48;
     }
-    if (!panel.findChild<QCheckBox*>()->isChecked()) panel.findChild<QCheckBox*>()->click();
+    // 切换范围不应替用户关闭跟随。让下一次影像滚动真正驱动网格切换。
+    if (!panel.findChild<QCheckBox*>()->isChecked()) return 65;
+    req.center = 804;
+    if (!waitFor(QStringLiteral("800.00"))) return 66;
+    req.center = 816;
     if (!waitFor(QStringLiteral("812.00"))) return 5;
     QTest::qWait(240);
     panel.grab().save(QStringLiteral("surface.png"));
@@ -330,6 +334,9 @@ int main(int argc, char** argv)
     if (!waitFor(QStringLiteral("9.61"))) return 59;
     QTest::qWait(500);
     panel.grab().save(QStringLiteral("dual.png"));
+    if (!pFollow->isChecked()) return 69;
+    req.center = 850;
+    if (!waitFor(QStringLiteral("845.00"))) return 70;
     tabs->setCurrentIndex(0);
     review.track(830,825,10);
     review.jump = [&panel,&jump](double dmi,int mode,int channel)
@@ -350,7 +357,9 @@ int main(int argc, char** argv)
     if (!waitFor(QStringLiteral("凹量"))) return 58;
     panel.grab().save(QStringLiteral("defect.png"));
     pRange->setCurrentIndex(2);
-    if (!pFollow->isChecked()) pFollow->click();
+    if (!pFollow->isChecked()) return 67;
+    req.center = 836;
+    if (!waitFor(QStringLiteral("832.00"))) return 68;
     pDock->toggleView(false);
     req.center = 4;
     pDock->toggleView(true);

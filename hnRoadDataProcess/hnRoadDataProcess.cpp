@@ -721,7 +721,13 @@ void hnRoadDataProcess::createView()
     auto* pSurfaceDock = new hn::CDockWidget(QStringLiteral("三维路面分析"), this);
     pSurfaceDock->setFeatures(tFeatures);
     hnSurfaceRequest snapshot;
-    auto source = [this, snapshot]() mutable -> hnSurfaceRequest
+    // 两幅影像缩放比例可能不同，优先跟随用户刚刚滚动的视图，不被程序同步回写。
+    auto roadActive = QSharedPointer<bool>::create(false);
+    connect(m_2dPixScrollWidget->getPixWidget(), &hn2dPixWidget::signal_sdkUserBottomEncoderMileChanged,
+        pSurfaceDock, [roadActive](double) { *roadActive = true; });
+    connect(m_3dPixScrollWidget->getPixWidget(), &hn3dPixWidget::signal_sdkUserBottomEncoderMileChanged,
+        pSurfaceDock, [roadActive](double) { *roadActive = false; });
+    auto source = [this, snapshot, roadActive]() mutable -> hnSurfaceRequest
     {
         // 仅在界面线程访问当前工程，按工程缓存帧数和路径，不在滚动时遍历所有影像。
         auto* pManager = hnDataManager::getDataManager();
@@ -753,8 +759,8 @@ void hnRoadDataProcess::createView()
             snapshot.forward = direction.value(QStringLiteral("CONFIG/RoadYIncreasesWithMileage"),
                 direction.value(QStringLiteral("CONFIG/VMirrored"), false)).toBool();
         }
-        // 以正在浏览的点云影像中心为准；仅显示二维时扣除已保存的人工里程差。
-        if (pRoad && !m_3dPixScrollWidget->isVisible())
+        // 路面影像中心转为三维采集里程，点云中心已在三维坐标系内。
+        if (pRoad && (!m_3dPixScrollWidget->isVisible() || (*roadActive && m_2dPixScrollWidget->isVisible())))
         {
             snapshot.center = m_2dPixScrollWidget->getPixWidget()->currentCenterEncoderMile() - snapshot.diff;
         }
