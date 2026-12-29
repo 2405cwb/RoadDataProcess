@@ -1,12 +1,16 @@
 ﻿#include "hnSurfacePanel.h"
 #include "hnSurfaceCanvas.h"
+#include "hnSurfaceProfile.h"
 #include <QtWidgets>
 #include <QtConcurrentRun>
 
 hnSurfacePanel::hnSurfacePanel(Source source, QWidget* parent) : QWidget(parent), m_source(source),
     m_mode(new QComboBox(this)), m_follow(new QCheckBox(QStringLiteral("跟随"), this)),
     m_status(new QLabel(this)), m_gain(new QSlider(Qt::Horizontal, this)), m_canvas(nullptr),
-    m_busy(false), m_loaded(false), m_fine(false)
+    m_busy(false), m_loaded(false), m_fine(false), m_profile(new hnSurfaceProfile(this)),
+    m_direction(new QComboBox(this)), m_pick(new QToolButton(this)), m_play(new QToolButton(this)),
+    m_export(new QToolButton(this)), m_position(new QLabel(this)), m_row(2000), m_column(1280),
+    m_pendingRow(-1), m_exporting(false)
 {
     // 工具栏只控制本面板，不接管影像视图的病害绘制工具。
     m_mode->addItems(QStringList() << QStringLiteral("相对高程") << QStringLiteral("路面纹理")
@@ -40,7 +44,54 @@ hnSurfacePanel::hnSurfacePanel(Source source, QWidget* parent) : QWidget(parent)
     {
         pLegend->setVisible(m_mode->currentIndex() == 0 || m_mode->currentIndex() == 3);
     });
+    // 断面与模型共用同一窗口；普通浏览时不接管影像点击。
+    auto* pTools = new QHBoxLayout();
+    m_direction->setObjectName(QStringLiteral("surfaceDirection"));
+    m_direction->addItems(QStringList() << QStringLiteral("横断面") << QStringLiteral("纵断面"));
+    m_pick->setText(QStringLiteral("拾取"));
+    m_pick->setStyleSheet(QStringLiteral("QToolButton:checked { background:#2063a2; color:white; }"));
+    m_pick->setObjectName(QStringLiteral("surfacePick"));
+    m_pick->setCheckable(true);
+    m_pick->setToolTip(QStringLiteral("在路面或点云影像中点击定位"));
+    m_play->setText(QStringLiteral("扫描"));
+    m_play->setObjectName(QStringLiteral("surfacePlay"));
+    m_play->setCheckable(true);
+    m_export->setText(QStringLiteral("导出 CSV"));
+    pTools->addWidget(m_direction);
+    pTools->addWidget(m_pick);
+    pTools->addWidget(m_play);
+    pTools->addStretch();
+    pTools->addWidget(m_export);
+    pLayout->addLayout(pTools);
+    pLayout->addWidget(m_profile);
+    pLayout->addWidget(m_position);
     pLayout->addWidget(m_status);
+    m_position->setObjectName(QStringLiteral("surfacePosition"));
+    m_position->setWordWrap(true);
+    m_position->setToolTip(QStringLiteral("传感器局部坐标，Z 为原始标定高程"));
+    m_scanTimer.setInterval(80);
+    connect(&m_scanTimer, &QTimer::timeout, this, &hnSurfacePanel::scanNext);
+    connect(m_export, &QToolButton::clicked, this, &hnSurfacePanel::exportSection);
+    connect(m_play, &QToolButton::toggled, this, [this](bool bRun)
+    {
+        m_play->setText(bRun ? QStringLiteral("暂停") : QStringLiteral("扫描"));
+        if (bRun) m_scanTimer.start();
+        else m_scanTimer.stop();
+    });
+    connect(m_direction, &QComboBox::currentTextChanged, this, [this]()
+    {
+        m_play->setChecked(false);
+        pick(m_row, m_column);
+    });
+    connect(m_pick, &QToolButton::toggled, this, [this]() { updateLinks(); });
+    m_profile->setObjectName(QStringLiteral("surfaceProfile"));
+    m_profile->selected = [this](int nIndex)
+    {
+        m_play->setChecked(false);
+        if (m_direction->currentIndex()) pick(nIndex, m_column);
+        else pick(m_row, nIndex);
+    };
+    clearSection();
     m_status->setWordWrap(true);
     connect(pReset, &QPushButton::clicked, this, [this]()
     {
@@ -64,6 +115,7 @@ hnSurfacePanel::~hnSurfacePanel()
 {
     // 任务只持有参数快照和读取缓存，退出前等待本次解码结束。
     m_poll.stop();
+    for (auto& link : m_links) delete link.marker.data();
     if (m_busy) m_job.waitForFinished();
 }
 
@@ -74,6 +126,11 @@ void hnSurfacePanel::showEvent(QShowEvent* event)
     if (!m_canvas)
     {
         m_canvas = new hnSurfaceCanvas(this);
+        m_canvas->picked = [this](int nRow, int nColumn)
+        {
+            m_play->setChecked(false);
+            pick(nRow, nColumn);
+        };
         static_cast<QVBoxLayout*>(layout())->insertWidget(1, m_canvas, 1);
     }
     m_poll.start(120);
@@ -83,6 +140,11 @@ void hnSurfacePanel::showEvent(QShowEvent* event)
 void hnSurfacePanel::reset()
 {
     // 切换工程或关闭面板时清空旧位置和缓存，后台结果按读取器代次丢弃。
+    m_pick->setChecked(false);
+    m_pendingRow = -1;
+    m_row = 2000;
+    m_column = 1280;
+    clearSection();
     m_reader.clear();
     m_target = hnSurfaceRequest();
     m_loaded = false;
@@ -99,7 +161,7 @@ void hnSurfacePanel::hideEvent(QHideEvent* event)
 
 void hnSurfacePanel::refresh()
 {
-    if (!isVisible() || !m_canvas) return;
+    if (!isVisible() || !m_canvas || m_exporting) return;
     hnSurfaceRequest next = m_source();
     if (next.root != m_target.root) reset();
     if (next.root.isEmpty() || next.frames < 1 || !(next.width3d > 0) || !qIsFinite(next.center))
@@ -112,14 +174,23 @@ void hnSurfacePanel::refresh()
     // 锁定时保留中心；首尾不足半窗时向内平移，始终显示完整 8 米。
     next.center = qBound(4.0, qRound(next.center * 4) / 4.0, next.frames * 8.0 - 4.0);
     if (!m_follow->isChecked() && !m_target.root.isEmpty()) next.center = m_target.center;
+    // 点击位于当前八米窗口外的影像时将所选里程移入分析区。
+    if (m_pendingRow >= 0)
+    {
+        next.center = qBound(4.0, m_pendingRow / 500.0, next.frames * 8.0 - 4);
+        m_row = m_pendingRow - qRound((next.center - 4) * 500);
+        m_pendingRow = -1;
+    }
     next.texture = m_mode->currentIndex() == 1;
     if (!next.sameWindow(m_target))
     {
+        clearSection();
         m_target = next;
         m_idle.restart();
         m_loaded = false;
         m_fine = false;
     }
+    updateLinks();
     // 最多一个在途任务；浏览中仅取最新窗口，停稳后再提交高分辨率网格。
     if (m_busy || m_fine || (m_loaded && m_idle.elapsed() < 330)) return;
     m_running = m_target;
@@ -150,8 +221,141 @@ void hnSurfacePanel::finished()
         return;
     }
     m_canvas->setMesh(mesh, m_running.flipX, m_running.flipY);
+    m_scan = mesh.scan;
+    m_play->setEnabled(true);
+    m_direction->setEnabled(true);
+    m_pick->setEnabled(true);
+    pick(m_row, m_column);
     QString qstrInfo = QStringLiteral("三维 %1 – %2 m").arg(m_running.center - 4, 0, 'f', 2).arg(m_running.center + 4, 0, 'f', 2);
     if (mesh.missingTexture) qstrInfo += QStringLiteral(" · 缺图处显示强度");
     if (!m_fine) qstrInfo += QStringLiteral(" · 预览");
     m_status->setText(qstrInfo);
+}
+
+void hnSurfacePanel::clearSection()
+{
+    // 断面不可跨工程或窗口复用，加载期间禁用导出。
+    m_play->setChecked(false);
+    m_play->setEnabled(false);
+    m_direction->setEnabled(false);
+    m_export->setEnabled(false);
+    m_pick->setEnabled(false);
+    m_position->clear();
+    m_scan = hnSurfaceScan();
+    m_profile->showSection(m_scan, 0, 0, false, false);
+    if (m_canvas) m_canvas->setSection(-1, -1, false);
+    for (auto& link : m_links) if (link.marker) link.marker->hide();
+}
+
+void hnSurfacePanel::pick(int nRow, int nColumn)
+{
+    // 输入为窗口内原始扫描行列，三个视图和曲线共用一个选点。
+    if (m_scan.blocks.isEmpty() || nRow < 0 || nRow >= 4000 || nColumn < 0 || nColumn >= 2560) return;
+    m_row = nRow;
+    m_column = nColumn;
+    const bool bLong = m_direction->currentIndex() == 1;
+    m_profile->showSection(m_scan, nRow, nColumn, bLong, m_target.flipX);
+    m_canvas->setSection(nRow, nColumn, bLong);
+    const auto sample = m_scan.sample(nRow, nColumn);
+    QString qstrText = QStringLiteral("%1 m").arg((m_scan.start + nRow + 0.5) / 500.0, 0, 'f', 3);
+    if (sample.valid)
+    {
+        qstrText += QStringLiteral("    X %1 mm    Z %2 mm").arg(sample.x, 0, 'f', 1).arg(sample.z, 0, 'f', 1);
+    }
+    else qstrText += QStringLiteral("    无有效回波");
+    m_position->setText(qstrText);
+    m_export->setEnabled(m_profile->hasData());
+    updateLinks();
+}
+
+void hnSurfacePanel::scanNext()
+{
+    // 横断面沿里程前进，纵断面按显示方向逐列平移。
+    if (m_direction->currentIndex() == 0) pick((m_row + 20) % 4000, m_column);
+    else pick(m_row, (m_column + (m_target.flipX ? 2550 : 10)) % 2560);
+}
+
+void hnSurfacePanel::exportSection()
+{
+    // 暂停扫描并固定数据快照，避免文件对话框期间路段被替换。
+    m_play->setChecked(false);
+    QScopedValueRollback<bool> guard(m_exporting, true);
+    QString qstrName = QStringLiteral("%1_%2_%3.csv").arg(m_direction->currentText()).arg(m_scan.start + m_row).arg(m_column);
+    QString qstrPath = QFileDialog::getSaveFileName(this, QStringLiteral("导出断面"), qstrName, QStringLiteral("CSV (*.csv)"));
+    if (!qstrPath.isEmpty() && !m_profile->saveCsv(qstrPath))
+    {
+        QMessageBox::warning(this, QStringLiteral("导出断面"), QStringLiteral("无法写入文件"));
+    }
+}
+
+void hnSurfacePanel::bindImage(const hnSurfaceLink& link)
+{
+    // SDK 视口可能在首次打开工程时才创建，延迟绑定。
+    m_links.append(link);
+}
+
+void hnSurfacePanel::updateLinks()
+{
+    // 只在拾取模式显示轻量标记，透明穿透，不写入病害图层。
+    for (auto& link : m_links)
+    {
+        if (!link.owner) continue;
+        if (!link.viewport)
+        {
+            auto* pView = qobject_cast<QGraphicsView*>(link.owner.data());
+            if (!pView) pView = link.owner->findChild<QGraphicsView*>(QStringLiteral("sdkImageView"));
+            if (!pView) continue;
+            link.viewport = pView->viewport();
+            link.viewport->installEventFilter(this);
+            link.marker = new QLabel(link.viewport);
+            link.marker->setAttribute(Qt::WA_TransparentForMouseEvents);
+            link.marker->setFixedSize(18, 18);
+            link.marker->setStyleSheet(QStringLiteral("background:rgba(255,186,36,110);border:3px solid #ffb820;border-radius:9px;"));
+        }
+        QPoint pos;
+        if (!m_pick->isChecked() || m_scan.blocks.isEmpty() || !link.viewport->isVisible() ||
+            !link.locate((m_scan.start + m_row + 0.5) / 500.0, m_column, pos))
+        {
+            link.marker->hide();
+            continue;
+        }
+        link.marker->move(pos - QPoint(9, 9));
+        link.marker->raise();
+        link.marker->show();
+    }
+}
+
+bool hnSurfacePanel::eventFilter(QObject* watched, QEvent* event)
+{
+    // 关闭拾取时所有操作原样传给病害工具，只处理已绑定视口的左键。
+    if (!isVisible() || !m_pick->isChecked() || !m_pick->isEnabled()) return false;
+    if (event->type() != QEvent::MouseButtonPress && event->type() != QEvent::MouseButtonRelease &&
+        event->type() != QEvent::MouseButtonDblClick && event->type() != QEvent::MouseMove) return false;
+    auto* pMouse = static_cast<QMouseEvent*>(event);
+    for (const auto& link : m_links)
+    {
+        if (link.viewport != watched) continue;
+        if (event->type() == QEvent::MouseMove) return pMouse->buttons().testFlag(Qt::LeftButton);
+        if (pMouse->button() != Qt::LeftButton) return false;
+        if (event->type() != QEvent::MouseButtonPress || !link.owner || m_scan.blocks.isEmpty()) return true;
+        double dMeters = 0;
+        int nColumn = 0;
+        m_play->setChecked(false);
+        if (!link.sample(pMouse->pos(), dMeters, nColumn) || dMeters < 0 || dMeters >= m_target.frames * 8.0)
+        {
+            m_position->setText(QStringLiteral("所选位置超出扫描范围"));
+            return true;
+        }
+        const int nGlobal = qFloor(dMeters * 500);
+        if (nGlobal >= m_scan.start && nGlobal < m_scan.start + 4000) pick(nGlobal - m_scan.start, nColumn);
+        else
+        {
+            m_follow->setChecked(false);
+            m_pendingRow = nGlobal;
+            m_column = nColumn;
+            refresh();
+        }
+        return true;
+    }
+    return false;
 }

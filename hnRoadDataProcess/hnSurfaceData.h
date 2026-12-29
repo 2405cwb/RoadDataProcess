@@ -35,8 +35,28 @@ struct hnSurfaceVertex
     float red, green, blue, valid;
 };
 
+// 原始行列直接查标定表，不经过预览抽样、平滑或高程放大。
+struct hnSurfaceSample
+{
+    double x = 0;
+    double z = 0;
+    int intensity = 0;
+    bool valid = false;
+};
+
+struct hnSurfaceScan
+{
+    int start = 0;
+    QMap<int, QByteArray> blocks;
+    QByteArray xTable;
+    QByteArray zTable;
+    // 输入窗口内行号与原始列号，返回传感器局部坐标（毫米）。
+    hnSurfaceSample sample(int nRow, int nColumn) const;
+};
+
 struct hnSurfaceMesh
 {
+    hnSurfaceScan scan;
     QVector<hnSurfaceVertex> vertices;
     int columns = 0;
     int rows = 0;

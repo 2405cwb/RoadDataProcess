@@ -418,6 +418,64 @@ void hn2d3dPixBaseWidget::setSdkImageAdjustments(const ImageDisplayAdjustments& 
 	}
 }
 
+bool hn2d3dPixBaseWidget::surfaceSampleAt(const QPoint& pos, double& dMeters, int& nColumn) const
+{
+    // SDK 返回显示像素，先恢复采集方向，再应用工程原有宽度映射和人工里程差。
+    if (!m_sdkImageView || m_imageDistanceMeters <= 0 || m_pixHeight <= 0 || m_pixWidth <= 0) return false;
+    auto* pProject = hnApp::hnDataManager::getDataManager()->getCurrentProject();
+    if (!pProject || !pProject->get3DProject()) return false;
+    pixImagePoint point;
+    if (!sdkScenePointToPixPoint(m_sdkImageView->mapToScene(pos), point)) return false;
+    int nIndex = 0;
+    QString qstrName;
+    if (!resolveSdkImageName(point.pixName, qstrName, &nIndex) || nIndex < 1) return false;
+    int x = point.pixPoint.x();
+    int y = point.pixPoint.y();
+    if (x < 0 || x >= m_pixWidth || y < 0 || y >= m_pixHeight) return false;
+    if (m_isHMirrored) x = m_pixWidth - 1 - x;
+    if (m_isVMirrored) y = m_pixHeight - 1 - y;
+    const bool bRoad = m_widgetType == WIDGET_2D;
+    if (!bRoad || !m_bRoadYForward) y = m_pixHeight - 1 - y;
+    dMeters = (nIndex - 1 + (y + 0.5) / m_pixHeight) * m_imageDistanceMeters;
+    nColumn = x;
+    if (bRoad)
+    {
+        if (!pProject->get2DProject()) return false;
+        dMeters -= pProject->get2d3dMileDiff();
+        nColumn = hn2d3dCoordinates().single2dXToSingle3dX(x);
+    }
+    return nColumn >= 0 && nColumn < 2560 && dMeters >= 0;
+}
+
+bool hn2d3dPixBaseWidget::surfaceMarkerAt(double dMeters, int nColumn, QPoint& pos) const
+{
+    // 反向映射仅显示视口内的标记，不改变同步浏览位置，也不把余边夹到二维边界。
+    if (!m_sdkImageView || m_imageDistanceMeters <= 0 || m_pixHeight <= 0 || m_pixWidth <= 0) return false;
+    auto* pProject = hnApp::hnDataManager::getDataManager()->getCurrentProject();
+    if (!pProject || !pProject->get3DProject()) return false;
+    const bool bRoad = m_widgetType == WIDGET_2D;
+    int x = nColumn;
+    if (bRoad)
+    {
+        if (!pProject->get2DProject()) return false;
+        dMeters += pProject->get2d3dMileDiff();
+        hn2d3dCoordinates map;
+        if (map.single2dXToSingle3dX(m_pixWidth) <= map.single2dXToSingle3dX(0)) return false;
+        x = map.single3dXToSingle2dX(nColumn);
+    }
+    const double dFrame = dMeters / m_imageDistanceMeters;
+    if (x < 0 || x >= m_pixWidth || dFrame < 0 || dFrame >= m_pixNameMap.size()) return false;
+    const int nIndex = qFloor(dFrame);
+    const QString qstrName = m_pixNameMap.value(nIndex + 1);
+    if (qstrName.isEmpty()) return false;
+    int y = qFloor((dFrame - nIndex) * m_pixHeight);
+    if (!bRoad || !m_bRoadYForward) y = m_pixHeight - 1 - y;
+    if (m_isHMirrored) x = m_pixWidth - 1 - x;
+    if (m_isVMirrored) y = m_pixHeight - 1 - y;
+    pos = m_sdkImageView->mapFromScene(m_sdkImageView->mapToGlobalScene(qstrName, x, y));
+    return m_sdkImageView->viewport()->rect().contains(pos);
+}
+
 double hn2d3dPixBaseWidget::currentCenterEncoderMile() const
 {
 	if (m_sdkImageView)

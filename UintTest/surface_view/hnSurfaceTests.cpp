@@ -1,4 +1,5 @@
 ﻿#include "hnSurfacePanel.h"
+#include "hnSurfaceProfile.h"
 #include "hnSurfaceCanvas.h"
 #include <QtWidgets>
 #include <QtTest>
@@ -44,6 +45,22 @@ int main(int argc, char** argv)
         if (v.valid && qIsFinite(v.height) && qAbs(v.height) < 50) nValid++;
     }
     if (nValid < 70000) return 4;
+    // 对照独立 DAT 解码的 101 号块第 3776 行、752 列，并核查跨文件位置。
+    const auto ref = mesh.scan.sample(1776, 752);
+    if (!ref.valid || qAbs(ref.x + 863.9) > 0.06 || qAbs(ref.z + 2070.8) > 0.06 || ref.intensity != 16) return 20;
+    if (mesh.scan.sample(-1, 0).valid || mesh.scan.sample(4000, 1).valid || mesh.scan.sample(5, 2560).valid) return 21;
+    hnSurfaceProfile profile(nullptr);
+    profile.showSection(mesh.scan, 1776, 752, false, true);
+    if (!profile.saveCsv(QStringLiteral("cross.csv"))) return 22;
+    profile.showSection(mesh.scan, 1776, 752, true, true);
+    if (!profile.saveCsv(QStringLiteral("along.csv"))) return 23;
+    QFile along(QStringLiteral("along.csv"));
+    QFile cross(QStringLiteral("cross.csv"));
+    if (!along.open(QIODevice::ReadOnly) || !cross.open(QIODevice::ReadOnly)) return 24;
+    const auto rows = along.readAll().trimmed().split('\n');
+    const auto columns = cross.readAll().trimmed().split('\n');
+    if (rows.size() != 4001 || columns.size() != 2561 || rows.at(1777) != columns.at(753)) return 25;
+    if (!rows.at(2000).startsWith("815.999,101,3999,752,") || !rows.at(2001).startsWith("816.001,102,0,752,")) return 26;
 
     // 真实 Qt 窗口，以主程序相同的 GLES 后端验证绘制和交互。
     QFile css(QStringLiteral("../../../bin/Release-x64/config/blue.css"));
@@ -53,6 +70,32 @@ int main(int argc, char** argv)
     auto* pManager = new hn::CDockManager(&window);
     auto* pDock = new hn::CDockWidget(QStringLiteral("三维路面分析"), &window);
     auto& panel = *new hnSurfacePanel([&req]() { return req; }, pDock);
+    // 以两个真实视口驱动拾取和标记回传，转换回调固定到已知原始点。
+    QWidget owner;
+    QGraphicsView roadView(&owner), cloudView(&owner);
+    roadView.setObjectName(QStringLiteral("sdkImageView"));
+    cloudView.setObjectName(QStringLiteral("sdkImageView"));
+    cloudView.move(300, 0);
+    owner.show();
+    int nPicked = 0;
+    for (auto* pView : { &roadView, &cloudView })
+    {
+        hnSurfaceLink link;
+        link.owner = pView;
+        link.sample = [&nPicked](const QPoint&, double& dMeters, int& nColumn)
+        {
+            nPicked++;
+            dMeters = 815.553;
+            nColumn = 752;
+            return true;
+        };
+        link.locate = [](double, int, QPoint& pos)
+        {
+            pos = QPoint(50, 50);
+            return true;
+        };
+        panel.bindImage(link);
+    }
     pDock->setWidget(&panel);
     // 用醒目的独立色块模拟相邻影像及覆盖分析窗口的标签页，检验重绘隔离。
     auto* pImage = new hn::CDockWidget(QStringLiteral("点云影像视图"), &window);
@@ -118,6 +161,36 @@ int main(int argc, char** argv)
     if (pCanvas->grab().toImage() == before) return 12;
     panel.findChild<QPushButton*>()->click();
     if (pCanvas->grab().toImage() != before) return 13;
+    // 默认点击不被捕获；开启拾取后追踪两侧游标和断面、扫描、反向点击。
+    auto* pPick = panel.findChild<QToolButton*>(QStringLiteral("surfacePick"));
+    auto* pPlay = panel.findChild<QToolButton*>(QStringLiteral("surfacePlay"));
+    auto* pDirection = panel.findChild<QComboBox*>(QStringLiteral("surfaceDirection"));
+    auto* pPosition = panel.findChild<QLabel*>(QStringLiteral("surfacePosition"));
+    QTest::mouseClick(roadView.viewport(), Qt::LeftButton);
+    if (nPicked != 0) return 27;
+    pPick->click();
+    QTest::mouseClick(roadView.viewport(), Qt::LeftButton);
+    QTest::mouseClick(cloudView.viewport(), Qt::LeftButton);
+    if (nPicked != 2 || !pPosition->text().contains(QStringLiteral("-2070.8"))) return 28;
+    for (auto* pView : { &roadView, &cloudView })
+    {
+        auto* pMarker = pView->viewport()->findChild<QLabel*>();
+        if (!pMarker || !pMarker->isVisible()) return 29;
+    }
+    pDirection->setCurrentIndex(1);
+    QTest::qWait(100);
+    panel.grab().save(QStringLiteral("long.png"));
+    const QString qstrOld = pPosition->text();
+    pPlay->click();
+    QTest::qWait(220);
+    pPlay->click();
+    if (qstrOld == pPosition->text()) return 30;
+    QTest::mouseClick(panel.findChild<QWidget*>(QStringLiteral("surfaceProfile")), Qt::LeftButton);
+    if (pPosition->text().startsWith(QStringLiteral("815.553"))) return 31;
+    pDirection->setCurrentIndex(0);
+    QTest::mouseClick(pCanvas, Qt::LeftButton, Qt::NoModifier, pCanvas->rect().center());
+    if (!pPosition->text().startsWith(QStringLiteral("816")) && !pPosition->text().startsWith(QStringLiteral("815"))) return 32;
+    pPick->click();
     auto pMode = panel.findChild<QComboBox*>();
     auto pFollow = panel.findChild<QCheckBox*>();
     pFollow->click();

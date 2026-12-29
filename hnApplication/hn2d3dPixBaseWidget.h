@@ -58,6 +58,10 @@ public:
     void setSdkThumbnailPreviewEnabled(bool enabled);
     void setSdkBrowseActive(bool active);
     bool isSdkBrowseActive() const { return m_sdkBrowseActive; }
+
+    // 三维路面分析专用：视口坐标与三维采集距离（米）、原始扫描列互转。超出覆盖范围返回 false。
+    bool surfaceSampleAt(const QPoint& pos, double& dMeters, int& nColumn) const;
+    bool surfaceMarkerAt(double dMeters, int nColumn, QPoint& pos) const;
 	bool isLittleFrameMode() const { return m_frameMode == FrameMode::LITTLE_FRAME; }
 
 protected:

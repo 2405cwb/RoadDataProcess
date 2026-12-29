@@ -762,7 +762,25 @@ void hnRoadDataProcess::createView()
         }
         return snapshot;
     };
-    pSurfaceDock->setWidget(new hnSurfacePanel(source, pSurfaceDock));
+    auto* pSurface = new hnSurfacePanel(source, pSurfaceDock);
+    // 两个影像窗口均沿用各自 SDK 的帧索引、镜像与人工矫正，不切换原有绘制模式。
+    auto bindSurface = [pSurface](hn2d3dPixBaseWidget* pImage)
+    {
+        hnSurfaceLink link;
+        link.owner = pImage;
+        link.sample = [pImage](const QPoint& pos, double& dMeters, int& nColumn)
+        {
+            return pImage->surfaceSampleAt(pos, dMeters, nColumn);
+        };
+        link.locate = [pImage](double dMeters, int nColumn, QPoint& pos)
+        {
+            return pImage->surfaceMarkerAt(dMeters, nColumn, pos);
+        };
+        pSurface->bindImage(link);
+    };
+    bindSurface(m_2dPixScrollWidget->getPixWidget());
+    bindSurface(m_3dPixScrollWidget->getPixWidget());
+    pSurfaceDock->setWidget(pSurface);
     m_DockManager->addDockWidget(hn::RightDockWidgetArea, pSurfaceDock);
     pSurfaceDock->toggleView(false);
     m_pShowPaneMenu->addAction(pSurfaceDock->toggleViewAction());

@@ -1,10 +1,11 @@
 ﻿#include "hnSurfaceCanvas.h"
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QWheelEvent>
 
 hnSurfaceCanvas::hnSurfaceCanvas(QWidget* parent) : QWidget(parent),
-    m_indices(QOpenGLBuffer::IndexBuffer), m_program(nullptr), m_zoom(1), m_pitch(53), m_yaw(-57),
+    m_indices(QOpenGLBuffer::IndexBuffer), m_program(nullptr), m_row(-1), m_column(-1), m_long(false), m_zoom(1), m_pitch(53), m_yaw(-57),
     m_mode(0), m_gain(20), m_indexCount(0), m_dirty(true), m_flipX(false), m_flipY(false)
 {
     // 停靠区只参与 QWidget 光栅绘制，不让 Qt 5.8 合成相邻面板的共享纹理。
@@ -65,7 +66,11 @@ void hnSurfaceCanvas::paintEvent(QPaintEvent*)
     if (!m_mesh.vertices.isEmpty() && m_frame.size() != pixels) m_frame = renderFrame(pixels);
     QPainter painter(this);
     painter.fillRect(rect(), QColor(14, 23, 36));
-    if (!m_frame.isNull()) painter.drawImage(rect(), m_frame);
+    if (!m_frame.isNull())
+    {
+        painter.drawImage(rect(), m_frame);
+        drawSection(painter);
+    }
     else if (!m_mesh.vertices.isEmpty())
     {
         painter.setPen(Qt::white);
@@ -170,6 +175,7 @@ void hnSurfaceCanvas::drawMesh()
     matrix.rotate(m_yaw, 0, 0, 1);
     matrix.scale(m_flipX ? -1.f : 1.f, m_flipY ? -1.f : 1.f, 1.f);
 
+    m_matrix = matrix;
     glEnable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
     m_program->bind();
@@ -233,7 +239,81 @@ void hnSurfaceCanvas::wheelEvent(QWheelEvent* event)
 void hnSurfaceCanvas::mousePressEvent(QMouseEvent* event)
 {
     // 记录拖动起点。
+    m_press = event->pos();
     m_last = event->pos();
+}
+
+void hnSurfaceCanvas::setSection(int nRow, int nColumn, bool bLong)
+{
+    // 断面游标单独重绘，不触发 GPU 网格回读。
+    m_row = nRow;
+    m_column = nColumn;
+    m_long = bLong;
+    update();
+}
+
+QPointF hnSurfaceCanvas::project(const hnSurfaceVertex& vertex) const
+{
+    // 与着色器使用相同的镜像、旋转、平移和高程倍率。
+    const QVector3D pos = m_matrix.map(QVector3D(vertex.x, vertex.y, vertex.height * m_gain * 0.001f));
+    return QPointF((1 + pos.x()) * width() / 2, (1 - pos.y()) * height() / 2);
+}
+
+void hnSurfaceCanvas::drawSection(QPainter& painter)
+{
+    // 游标按原始行列定位至最近显示网格，断面读数始终取原始数据。
+    if (m_row < 0 || m_column < 0 || m_mesh.vertices.isEmpty()) return;
+    int r = m_row * m_mesh.rows / 4000;
+    int c = m_column * m_mesh.columns / 2560;
+    const int nSelected = r * m_mesh.columns + c;
+    QPainterPath line;
+    bool bStart = true;
+    const int nCount = m_long ? m_mesh.rows : m_mesh.columns;
+    for (int i = 0; i < nCount; i++)
+    {
+        const auto& v = m_mesh.vertices.at(m_long ? i * m_mesh.columns + c : r * m_mesh.columns + i);
+        if (!v.valid)
+        {
+            bStart = true;
+            continue;
+        }
+        if (bStart) line.moveTo(project(v));
+        else line.lineTo(project(v));
+        bStart = false;
+    }
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QPen(QColor(10, 28, 48, 190), 4));
+    painter.drawPath(line);
+    painter.setPen(QPen(Qt::white, 1.5));
+    painter.drawPath(line);
+    const auto& selected = m_mesh.vertices.at(nSelected);
+    if (!selected.valid) return;
+    painter.setPen(QPen(QColor(12, 32, 50), 2));
+    painter.setBrush(QColor(255, 189, 47));
+    painter.drawEllipse(project(selected), 6, 6);
+}
+
+void hnSurfaceCanvas::mouseReleaseEvent(QMouseEvent* event)
+{
+    // 仅点击拾取，旋转和平移结束时不更改选点。
+    if (!picked || event->button() != Qt::LeftButton || m_frame.isNull() ||
+        (event->pos() - m_press).manhattanLength() > 3) return;
+    double dNearest = 64;
+    int nBest = -1;
+    for (int i = 0; i < m_mesh.vertices.size(); i++)
+    {
+        const auto& v = m_mesh.vertices.at(i);
+        if (!v.valid) continue;
+        const QPointF delta = project(v) - event->pos();
+        const double dDistance = QPointF::dotProduct(delta, delta);
+        if (dDistance >= dNearest) continue;
+        dNearest = dDistance;
+        nBest = i;
+    }
+    if (nBest < 0) return;
+    const int r = nBest / m_mesh.columns;
+    const int c = nBest % m_mesh.columns;
+    picked((2 * r + 1) * 4000 / (2 * m_mesh.rows), (2 * c + 1) * 2560 / (2 * m_mesh.columns));
 }
 
 void hnSurfaceCanvas::mouseMoveEvent(QMouseEvent* event)

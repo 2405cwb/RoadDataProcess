@@ -78,6 +78,26 @@ const QImage* hnSurfaceReader::photo(const QString& qstrPath)
     return m_photos.object(qstrPath);
 }
 
+hnSurfaceSample hnSurfaceScan::sample(int nRow, int nColumn) const
+{
+    // 按绝对行号跨越 DAT 接缝，缺测保持空值。
+    hnSurfaceSample result;
+    if (nRow < 0 || nRow >= nLines || nColumn < 0 || nColumn >= nWidth) return result;
+    const int nGlobal = start + nRow;
+    auto it = blocks.constFind(nGlobal / nLines);
+    if (it == blocks.constEnd() || it.value().size() < nBytes) return result;
+    const quint16* pRaw = reinterpret_cast<const quint16*>(it.value().constData());
+    const quint16 nValue = pRaw[(nGlobal % nLines) * nWidth + nColumn];
+    const int nCode = nValue & 1023;
+    if (!nCode || nCode >= nCodes) return result;
+    const int nIndex = nCode * nWidth + nColumn;
+    result.x = reinterpret_cast<const double*>(xTable.constData())[nIndex];
+    result.z = -reinterpret_cast<const double*>(zTable.constData())[nIndex];
+    result.intensity = (nValue >> 10) << 2;
+    result.valid = qIsFinite(result.x) && qIsFinite(result.z) && result.z < 0;
+    return result;
+}
+
 hnSurfaceMesh hnSurfaceReader::read(const hnSurfaceRequest& request)
 {
     hnSurfaceMesh mesh;
@@ -90,6 +110,10 @@ hnSurfaceMesh hnSurfaceReader::read(const hnSurfaceRequest& request)
     const int nSpan = int(nWidth * (request.width2d / request.width3d));
     const int nLeft = int(0.5 * (request.width3d - request.width2d) / (request.width3d / nWidth));
     const int nStart = qRound((request.center - 4) * 500);
+    // QByteArray 隐式共享只读块，切换窗口后旧断面不引用已淘汰的缓存指针。
+    mesh.scan.start = nStart;
+    mesh.scan.xTable = m_x;
+    mesh.scan.zTable = m_z;
     mesh.columns = request.fine ? 768 : 192;
     mesh.rows = request.fine ? 1600 : 400;
     mesh.vertices.resize(mesh.columns * mesh.rows);
@@ -114,6 +138,7 @@ hnSurfaceMesh hnSurfaceReader::read(const hnSurfaceRequest& request)
                 mesh.vertices.clear();
                 return mesh;
             }
+            mesh.scan.blocks.insert(nBlock, *pData);
             pRaw = reinterpret_cast<const quint16*>(pData->constData());
             nLastBlock = nBlock;
         }

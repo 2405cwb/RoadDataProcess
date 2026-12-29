@@ -8,6 +8,18 @@ class QCheckBox;
 class QLabel;
 class QSlider;
 class hnSurfaceCanvas;
+class hnSurfaceProfile;
+class QToolButton;
+
+// 通过视口和双向转换回调隔离主窗口、SDK 与试验面板。
+struct hnSurfaceLink
+{
+    QPointer<QWidget> owner;
+    QPointer<QWidget> viewport;
+    QPointer<QLabel> marker;
+    std::function<bool(const QPoint&, double&, int&)> sample;
+    std::function<bool(double, int, QPoint&)> locate;
+};
 
 class hnSurfacePanel : public QWidget
 {
@@ -15,8 +27,11 @@ public:
     typedef std::function<hnSurfaceRequest()> Source;
     explicit hnSurfacePanel(Source source, QWidget* parent);
     ~hnSurfacePanel() override;
+    // 绑定连续影像视图，只有开启拾取时才截取左键。
+    void bindImage(const hnSurfaceLink& link);
 
 protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
     void showEvent(QShowEvent* event) override;
     void hideEvent(QHideEvent* event) override;
 
@@ -24,6 +39,11 @@ private:
     void refresh();
     void finished();
     void reset();
+    void updateLinks();
+    void clearSection();
+    void pick(int nRow, int nColumn);
+    void scanNext();
+    void exportSection();
     Source m_source;
     QComboBox* m_mode;
     QCheckBox* m_follow;
@@ -41,4 +61,17 @@ private:
     bool m_busy;
     bool m_loaded;
     bool m_fine;
+    hnSurfaceProfile* m_profile;
+    QComboBox* m_direction;
+    QToolButton* m_pick;
+    QToolButton* m_play;
+    QToolButton* m_export;
+    QLabel* m_position;
+    QVector<hnSurfaceLink> m_links;
+    QTimer m_scanTimer;
+    hnSurfaceScan m_scan;
+    int m_row;
+    int m_column;
+    int m_pendingRow;
+    bool m_exporting;
 };

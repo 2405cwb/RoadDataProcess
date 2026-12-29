@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include "hnSurfaceData.h"
 #include <QWidget>
+#include <functional>
 #include <QOffscreenSurface>
 #include <QOpenGLContext>
 #include <QOpenGLFramebufferObject>
@@ -17,11 +18,15 @@ public:
     void setMode(int nMode);
     void setGain(int nGain);
     void resetCamera();
+    // 窗口内原始扫描坐标，负数清除断面线。
+    void setSection(int nRow, int nColumn, bool bLong);
+    std::function<void(int, int)> picked;
 
 protected:
     void paintEvent(QPaintEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseDoubleClickEvent(QMouseEvent* event) override;
 
@@ -40,6 +45,13 @@ private:
     QOpenGLBuffer m_vertices;
     QOpenGLBuffer m_indices;
     QOpenGLShaderProgram* m_program;
+    void drawSection(QPainter& painter);
+    QPointF project(const hnSurfaceVertex& vertex) const;
+    QMatrix4x4 m_matrix;
+    QPoint m_press;
+    int m_row;
+    int m_column;
+    bool m_long;
     QPoint m_last;
     QPointF m_pan;
     float m_zoom;
