@@ -3,6 +3,7 @@
 #include "hnDiseaseAreaReview.h"
 #include <QSet>
 #include "hnMeasurementChannels.h"
+#include "hnReportSpeed.h"
 #include "hnReportDiseaseSeverity.h"
 #include "hnCityReportSegmenter.h"
 #include <QtMath>
@@ -2153,219 +2154,24 @@ bool hnOutExcelMileManage::writeIriValue(bool& hasLeftIRI, bool& hasRightIRI, do
 	return true;
 }
 
-bool hnOutExcelMileManage::writeSpeedValue(QVector<hnOutExcelMile>& miles, double BaseLen)
+bool hnOutExcelMileManage::writeSpeedValue(QVector<hnOutExcelMile>& miles, double)
 {
-	bool hasValue = false;
-	QString  resultPath = m_project->get2DProject()->getIRIPath();
-	const QString leftSpeedPath = resultPath + QStringLiteral("/%1/").arg(hnMeasurementChannels::daq(
-		hnMeasurementChannels::primarySide(resultPath, QStringLiteral("DAQ"), m_project->get2DProject()->_IsDIRIMTD))) + "Speed_" + QString::number(10) + "m.txt";
-	const QString rightSpeedPath = resultPath + "\\DAQ1\\" + "Speed_" + QString::number(10) + "m.txt";
-	QString speedPath = leftSpeedPath;
-	QFile file(speedPath);
-	QStringList  lists;
-	QVector<double >lValue;
-	QVector<double >RValue;
-	if (file.exists())
+	// 速度源为固定十米，按目标表自己的采集里程分段，避免跳车明细受主表间距影响。
+	QString qstrRoot = m_project->get2DProject()->getIRIPath();
+	hnReportSpeed speed(qstrRoot, m_project->get2DProject()->_IsDIRIMTD);
+	if (!speed.hasData())
 	{
-		lists = MyCommonMethods::ReadAllLines(speedPath);
-		for (QString line : lists)
-		{
-			QStringList split = line.split(" ");
-			if (split.size() <= 1)
-			{
-				split = line.split("\t");
-			}
-			if (split.size() > 1)
-			{
-
-				double value = split.at(1).toDouble();
-				if (split.at(1).compare("inf", Qt::CaseInsensitive) == 0 || value < 0)
-				{
-					lValue.push_back(0);
-				}
-				else
-				{
-					lValue.push_back(value);
-				}
-				hasValue = true;
-			}
-		}
-
-	}
-	if (m_project->get2DProject()->_IsDIRIMTD)
-	{
-		speedPath = rightSpeedPath;
-		lists = MyCommonMethods::ReadAllLines(speedPath);
-		for (QString line : lists)
-		{
-			QStringList split = line.split(" ");
-			if (split.size() <= 1)
-			{
-				split = line.split("\t");
-			}
-			if (split.size() > 1)
-			{
-				hasValue = true;
-				double value = split.at(1).toDouble();
-				if (split.at(1).compare("inf", Qt::CaseInsensitive) == 0 || value < 0)
-				{
-					RValue.push_back(0);
-				}
-				else
-				{
-					RValue.push_back(value);
-				}
-			}
-		}
-	}
-	if (!hasValue)
-	{
-		QStringList checkedPaths;
-		checkedPaths.append(leftSpeedPath);
-		if (m_project->get2DProject()->_IsDIRIMTD)
-		{
-			checkedPaths.append(rightSpeedPath);
-		}
 		reportExcelError(m_project->get2DProName()
-			+ QStringLiteral("\r\n未读取到车速数据，车速列将留空，不影响其他指标计算。\r\n检查文件：")
-			+ checkedPaths.join(QStringLiteral("\r\n")));
+			+ QStringLiteral("\r\n未读取到有效速度，不影响其他指标计算。\r\n请检查：%1 下的 Speed_10m.txt").arg(qstrRoot));
 		return false;
 	}
-	// 车速源文件固定为10米；输出行数和采集里程必须取自当前目标分段。
-	int len = miles.size();
-	std::unique_ptr<double[]> lval(new double[len] {0});
-	std::unique_ptr<double[]>rval(new double[len] {0});
-	QString LStrLine, RStrLine;
-	int startidx = 0, endidx = 0, ValStridx = 0;
-	double lastvalL = 0, lastvalR = 0;
-	BaseLen = 10;
-	for (int i = 0; i < len; i++)
+
+	// 缺测时沿用上一段的合并速度，仅在写入成果行时按报表精度舍入。
+	double dPrevious = 0.0;
+	for (int i = 0; i < miles.size(); ++i)
 	{
-		double suml = 0, sumr = 0;
-		QStringList tmtd;
-		int lvalnum = 0, rvalnum = 0;
-		double sdmi = miles[i].getStartDmi();
-		double edmi = miles[i].getEndDmi();
-		startidx = MyCommonMethods::MathRoundToInt((sdmi - 0.5) / BaseLen);
-		endidx = MyCommonMethods::MathRoundToInt((edmi) / BaseLen);
-		if (startidx >= endidx)
-		{
-			if (startidx < lValue.size())
-			{
-				lastvalL = lValue[startidx];
-
-				suml += lastvalL;
-				++lvalnum;
-			}
-			if (m_project->get2DProject()->_IsDIRIMTD)
-			{
-				if (startidx < RValue.size())
-				{
-					lastvalR = RValue[startidx];
-					sumr += lastvalR;
-					++rvalnum;
-				}
-			}
-
-		}
-		else
-		{
-			for (ValStridx = startidx; ValStridx < endidx; ValStridx++)
-			{
-				if (ValStridx < lValue.size())
-				{
-					lastvalL = lValue[ValStridx];
-					suml += lastvalL;
-					++lvalnum;
-				}
-				if (m_project->get2DProject()->_IsDIRIMTD)
-				{
-					if (ValStridx < RValue.size())
-					{
-						lastvalR = RValue[ValStridx];
-					}
-					sumr += lastvalR;
-					++rvalnum;
-				}
-			}
-		}
-		if (lvalnum > 0)
-		{
-			suml /= lvalnum;
-		}
-		if (rvalnum > 0)
-		{
-			sumr /= rvalnum;
-		}
-
-		if (lvalnum > 0)
-		{
-			lval[i] = suml;
-		}
-		if (rvalnum > 0)
-		{
-			rval[i] = sumr;
-		}
-	}
-	if (len >= 2)
-	{
-		if (lval[0] == 0)
-		{
-			lval[0] = lval[1];
-		}
-		if (lval[len - 1] == 0)
-		{
-			lval[len - 1] = lval[len - 2];
-		}
-		if (m_project->get2DProject()->_IsDIRIMTD)
-		{
-			if (rval[0] == 0)
-			{
-				rval[0] = rval[1];
-			}
-			if (rval[len - 1] == 0)
-			{
-				rval[len - 1] = rval[len - 2];
-			}
-		}
-	}
-
-	QVector<double> lValues;
-	double lastHasValue = 0;
-	for (int i = 0; i < len; ++i)
-	{
-		if (qAbs(lval[i]) < 0.0001)
-		{
-			lValues.push_back(lastHasValue);
-		}
-		else
-		{
-			lValues.push_back(lval[i]);
-			lastHasValue = lval[i];
-		}
-
-		miles[i].setSpeed(lValues[i]);
-	}
-	QVector<double> rValues;
-	if (m_project->get2DProject()->_IsDIRIMTD)
-	{
-		for (int i = 0; i < len; ++i)
-		{
-			if (qAbs(rval[i]) < 0.0001)
-			{
-				rValues.push_back(lastHasValue);
-			}
-			else
-			{
-				rValues.push_back(rval[i]);
-				lastHasValue = rval[i];
-			}
-			double value = (miles[i].getSpeed() + rValues[i]) / 2;
-
-			double minValue = qMin(lValues[i], rValues[i]);
-
-			miles[i].setSpeed(minValue);
-		}
+		dPrevious = speed.interval(miles[i].getStartDmi(), miles[i].getEndDmi(), dPrevious);
+		miles[i].setSpeed(dPrevious);
 	}
 	return true;
 }

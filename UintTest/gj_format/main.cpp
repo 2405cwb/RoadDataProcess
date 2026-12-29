@@ -1,5 +1,9 @@
 ﻿#include <QApplication>
 #include <QLocale>
+#include <QTemporaryDir>
+#include <QProcessEnvironment>
+#include <QDir>
+#include "../../hnRoadDataProcess/hnReportSpeed.h"
 #include "../../hnRoadDataProcess/hnGjBatchDialog.h"
 #include <QTextStream>
 #include "../../hnRoadDataProcess/hnGjNumberFormat.h"
@@ -44,6 +48,56 @@ int main(int argc, char** argv)
     if (dialog.result() != QDialog::Accepted || dialog.routeCodes().value(0) != QStringLiteral("S650")
         || dialog.routeCodes().value(2) != QStringLiteral("G12345") || dialog.routeCodes().contains(1))
         return 3;
-    QTextStream(stdout) << "PASS: mileage, batch dialog and route naming" << endl;
+    // 检查单侧目录、缺测占位、跨段平均与连续缺测回填。
+    QTemporaryDir dir;
+    QDir root(dir.path());
+    if (!dir.isValid() || !root.mkdir(QStringLiteral("DAQ1")) || hnReportSpeed(dir.path(), true).hasData())
+    {
+        return 4;
+    }
+    QFile right(root.filePath(QStringLiteral("DAQ1/Speed_10m.txt")));
+    if (!right.open(QIODevice::WriteOnly) || right.write("1 30\n2 inf\n3\t50\n4 0\n") < 0)
+    {
+        return 5;
+    }
+    right.close();
+    if (hnReportSpeed(dir.path(), false).interval(0, 10, 0) != 30
+        || hnReportSpeed(dir.path(), true).interval(0, 10, 0) != 30)
+    {
+        return 6;
+    }
+    QFile left(root.filePath(QStringLiteral("DAQ0/Speed_10m.txt")));
+    if (!root.mkdir(QStringLiteral("DAQ0")) || !left.open(QIODevice::WriteOnly)
+        || left.write("1  20\n2 40\n3 -1\n4 nan\n5 60\n") < 0)
+    {
+        return 7;
+    }
+    left.close();
+    hnReportSpeed speeds(dir.path(), true);
+    if (speeds.interval(0, 10, 0) != 25 || speeds.interval(10, 20, 25) != 40
+        || speeds.interval(20, 30, 40) != 50 || speeds.interval(30, 40, 50) != 50
+        || speeds.interval(40, 50, 50) != 60 || speeds.interval(50, 60, 60) != 60
+        || speeds.interval(0, 100, 0) != 40 || speeds.interval(0, 1000, 0) != 40
+        || speeds.interval(5.5, 5.6, 0) != 25 || speeds.interval(5.6, 5.7, 25) != 40)
+    {
+        return 8;
+    }
+    // 可选实测回放：直接读取 X587 两侧采集文件。
+    QString qstrRoot = QProcessEnvironment::systemEnvironment().value(QStringLiteral("HN_X587_IRI"));
+    if (!qstrRoot.isEmpty())
+    {
+        hnReportSpeed actual(qstrRoot, true);
+        double dExpected[] = {14.692, 14.33145, 12.3518, 7.715895};
+        for (int i = 0; i < 4; ++i)
+        {
+            double dValue = actual.interval(i * 10, i * 10 + 10, 0);
+            if (qAbs(dValue - dExpected[i]) > 1e-8)
+            {
+                return 9;
+            }
+        }
+        QTextStream(stdout) << "PASS: X587 dual-channel replay" << endl;
+    }
+    QTextStream(stdout) << "PASS: mileage, batch dialog, route naming and speed intervals" << endl;
     return 0;
 }

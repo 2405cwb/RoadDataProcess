@@ -1,6 +1,7 @@
 ﻿#include "hnGjConvertSourceService.h"
 
 #include "hnGjNumberFormat.h"
+#include "hnReportSpeed.h"
 #include "hnMeasurementChannels.h"
 #include <algorithm>
 #include <cmath>
@@ -577,16 +578,10 @@ namespace
 			{
 				const QString iriPath = project->get2DProject()->getIRIPath();
 				QStringList missingIriFiles;
-				QStringList missingSpeedFiles;
 				QStringList missingResampleFiles;
 				if (needIriInput && !isReadableDataFile(QDir(iriPath).filePath(primaryDaq + QStringLiteral("/IRI_10m.txt"))))
 				{
 					missingIriFiles << QDir(iriPath).filePath(primaryDaq + QStringLiteral("/IRI_10m.txt"));
-				}
-				if ((needIriInput || needLpInput || needPbInput || needRutProfileSpeed || needSmtdSpeed)
-					&& !isReadableDataFile(QDir(iriPath).filePath(primaryDaq + QStringLiteral("/Speed_10m.txt"))))
-				{
-					missingSpeedFiles << QDir(iriPath).filePath(primaryDaq + QStringLiteral("/Speed_10m.txt"));
 				}
 				if ((needLpInput || needPbInput)
 					&& !isReadableDataFile(QDir(iriPath).filePath(primaryDaq + QStringLiteral("/resample.txt"))))
@@ -598,11 +593,6 @@ namespace
 					if (needIriInput && !isReadableDataFile(QDir(iriPath).filePath(QStringLiteral("DAQ1/IRI_10m.txt"))))
 					{
 						missingIriFiles << QDir(iriPath).filePath(QStringLiteral("DAQ1/IRI_10m.txt"));
-					}
-					if ((needIriInput || needLpInput || needPbInput || needRutProfileSpeed || needSmtdSpeed)
-						&& !isReadableDataFile(QDir(iriPath).filePath(QStringLiteral("DAQ1/Speed_10m.txt"))))
-					{
-						missingSpeedFiles << QDir(iriPath).filePath(QStringLiteral("DAQ1/Speed_10m.txt"));
 					}
 					if ((needLpInput || needPbInput)
 						&& !isReadableDataFile(QDir(iriPath).filePath(QStringLiteral("DAQ1/resample.txt"))))
@@ -617,7 +607,9 @@ namespace
 					context.preflightWarnings << QStringLiteral("IRI 结果缺失、为空或不可读，已跳过 IRI。\n%1")
 						.arg(missingIriFiles.join(QStringLiteral("\n")));
 				}
-				if (!missingSpeedFiles.isEmpty())
+				// 只有两侧均无可用速度时才跳过依赖车速的成果。
+				if ((needIriInput || needLpInput || needPbInput || needRutProfileSpeed || needSmtdSpeed)
+					&& !hnReportSpeed(iriPath, project->get2DProject()->_IsDIRIMTD).hasData())
 				{
 					QStringList affectedOutputs;
 					if (outputSelection.iri) affectedOutputs << QStringLiteral("IRI");
@@ -633,8 +625,8 @@ namespace
 					if (!affectedOutputs.isEmpty())
 					{
 						context.skippedOutputs.append(affectedOutputs);
-						context.preflightWarnings << QStringLiteral("速度结果缺失、为空或不可读，已跳过：%1。\n%2")
-							.arg(affectedOutputs.join(QStringLiteral("、")), missingSpeedFiles.join(QStringLiteral("\n")));
+						context.preflightWarnings << QStringLiteral("没有有效的 Speed_10m.txt 速度数据，已跳过：%1。\n%2")
+							.arg(affectedOutputs.join(QStringLiteral("、")), iriPath);
 					}
 				}
 				if (!missingResampleFiles.isEmpty())
@@ -1050,20 +1042,17 @@ namespace
 		return true;
 	}
 
-	bool readSecondColumnValues(const QString& path, const QString& description,
-		QVector<double>& values, QString& errorMessage);
-
 	bool writeIriFile(const ExportContext& context, const QString& routeRoot,
 		const QVector<hnOutExcelMile>& rows, QString& errorMessage)
 	{
-		const QString iriRoot = context.project->get2DProject()->getIRIPath();
-		QVector<double> leftSpeeds;
-		QVector<double> rightSpeeds;
-		if (!readSecondColumnValues(QDir(iriRoot).filePath(hnMeasurementChannels::daq(context.primaryIriSide) + QStringLiteral("/Speed_10m.txt")),
-			QStringLiteral("左侧 Speed_10m.txt"), leftSpeeds, errorMessage)) return false;
-		if (context.project->get2DProject()->_IsDIRIMTD
-			&& !readSecondColumnValues(QDir(iriRoot).filePath(QStringLiteral("DAQ1/Speed_10m.txt")),
-				QStringLiteral("右侧 Speed_10m.txt"), rightSpeeds, errorMessage)) return false;
+		// 使用成果行对应的采集区间，按原始精度换算为 m/s。
+		hnReportSpeed speeds(context.project->get2DProject()->getIRIPath(), context.project->get2DProject()->_IsDIRIMTD);
+		if (!speeds.hasData())
+		{
+			errorMessage = QStringLiteral("IRI 无有效车速。");
+			return false;
+		}
+		double dPrevious = 0.0;
 		QFile file;
 		if (!openUtf8TextFile(file, QDir(routeRoot).filePath(QStringLiteral("IRI/"))
 			+ dataFileName(context, QStringLiteral("IRI")), errorMessage)
@@ -1078,13 +1067,11 @@ namespace
 			const double left = row.getLeftIriValue();
 			const double right = context.project->get2DProject()->_IsDIRIMTD ? row.getRightIriValue() : 0.0;
 			const double combined = context.project->get2DProject()->_IsDIRIMTD ? qMax(left, right) : left;
-			const double leftSpeed = leftSpeeds.at(qMin(rowIndex, leftSpeeds.size() - 1));
-			const double speed = rightSpeeds.isEmpty() ? leftSpeed
-				: (leftSpeed + rightSpeeds.at(qMin(rowIndex, rightSpeeds.size() - 1))) / 2.0;
+			dPrevious = speeds.interval(row.getStartDmi(), row.getEndDmi(), dPrevious);
 			const QString line = QStringLiteral("%1,%2,%3,%4,%5")
 				.arg(tenMetreMileText(context, row.getStartMile() * 0.001, mileDecimals), context.primaryIriSide == 0 ? fixed(left, 2) : QString(),
                     context.primaryIriSide == 1 ? fixed(left, 2) : (context.project->get2DProject()->_IsDIRIMTD ? fixed(right, 2) : QString()),
-					fixed(combined, 2), fixed(speed / 3.6, 2));
+					fixed(combined, 2), fixed(dPrevious / 3.6, 2));
 			if (!writeUtf8Line(file, line, errorMessage)) return false;
 		}
 		return true;
@@ -1271,40 +1258,6 @@ namespace
 		QVector<double> kValues;
 		QVector<double> bValues;
 	};
-
-	bool readSecondColumnValues(const QString& path, const QString& description,
-		QVector<double>& values, QString& errorMessage)
-	{
-		QFile file(path);
-		if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
-		{
-			errorMessage = QStringLiteral("无法读取%1：%2\n%3").arg(description, path, file.errorString());
-			return false;
-		}
-		QTextStream stream(&file);
-		int lineNumber = 0;
-		while (!stream.atEnd())
-		{
-			++lineNumber;
-			const QStringList fields = stream.readLine().trimmed().split(
-				QRegExp(QStringLiteral("\\s+")), QString::SkipEmptyParts);
-			bool ok = false;
-			const double value = fields.size() >= 2 ? fields.at(1).toDouble(&ok) : 0.0;
-			if (!ok || !std::isfinite(value))
-			{
-				errorMessage = QStringLiteral("%1第 %2 行格式无效，应为“段号 数值”：\n%3")
-					.arg(description).arg(lineNumber).arg(path);
-				return false;
-			}
-			values.append(value);
-		}
-		if (values.isEmpty())
-		{
-			errorMessage = QStringLiteral("%1为空：%2").arg(description, path);
-			return false;
-		}
-		return true;
-	}
 
 	bool readLpKbParameters(const QString& path, LpKbParameters& parameters, QString& errorMessage)
 	{
@@ -1701,37 +1654,6 @@ namespace
 		return true;
 	}
 
-	double meanSpeedForDmiInterval(const QVector<double>& values, double startDmi, double endDmi,
-		double previousValue)
-	{
-		if (values.isEmpty()) return previousValue;
-		// 对齐二维 C# Math.Round 的中点取偶规则：先消除二进制浮点尾差，
-		// 避免精确的 x.5 边界提前进入下一个 10 米速度段。
-		const double startRatio = std::round(((startDmi - 0.5) / 10.0) * 1000000000.0) / 1000000000.0;
-		const double endRatio = std::round((endDmi / 10.0) * 1000000000.0) / 1000000000.0;
-		const int startIndex = static_cast<int>(std::nearbyint(startRatio));
-		const int endIndex = static_cast<int>(std::nearbyint(endRatio));
-		double sum = 0.0;
-		int count = 0;
-		if (startIndex >= endIndex)
-		{
-			if (startIndex >= 0 && startIndex < values.size())
-			{
-				sum = values.at(startIndex);
-				count = 1;
-			}
-		}
-		else
-		{
-			for (int index = qMax(0, startIndex); index < endIndex && index < values.size(); ++index)
-			{
-				sum += values.at(index);
-				++count;
-			}
-		}
-		return count > 0 ? sum / count : previousValue;
-	}
-
 	// RDFile 仍按现有 10 米成果分段取速度，保持车辙断面文件的原有契约。
 	double speedAtDmi(const QVector<hnOutExcelMile>& rows, double dmi)
 	{
@@ -1753,13 +1675,13 @@ namespace
 		const QString iriRoot = context.project->get2DProject()->getIRIPath();
 		const QString leftRoot = QDir(iriRoot).filePath(hnMeasurementChannels::daq(context.primaryIriSide));
 		const QString rightRoot = QDir(iriRoot).filePath(QStringLiteral("DAQ1"));
-		QVector<double> leftSpeeds;
-		QVector<double> rightSpeeds;
-		if (!readSecondColumnValues(QDir(leftRoot).filePath(QStringLiteral("Speed_10m.txt")),
-			QStringLiteral("左侧 Speed_10m.txt"), leftSpeeds, errorMessage)) return false;
-		if (context.project->get2DProject()->_IsDIRIMTD
-			&& !readSecondColumnValues(QDir(rightRoot).filePath(QStringLiteral("Speed_10m.txt")),
-				QStringLiteral("右侧 Speed_10m.txt"), rightSpeeds, errorMessage)) return false;
+		// LP 的采样步长不变，输出速度与普通报表共用区间算法。
+		hnReportSpeed speeds(iriRoot, context.project->get2DProject()->_IsDIRIMTD);
+		if (!speeds.hasData())
+		{
+			errorMessage = QStringLiteral("LP 无有效车速。");
+			return false;
+		}
 
 		const double roadDistance = qAbs(context.endMile - context.startMile);
 		double effectiveDistance = roadDistance;
@@ -1796,12 +1718,12 @@ namespace
 			&& !readLpKbParameters(QDir(rightRoot).filePath(QStringLiteral("Coeff.dat")),
 				rightParameters, errorMessage)) return false;
 		if (!leftParameters.speedLimits.isEmpty())
-			applyLpKbEquivalentCorrection(leftProfile, leftSpeeds, leftParameters, decimals);
+			applyLpKbEquivalentCorrection(leftProfile, speeds.calibrationValues(false), leftParameters, decimals);
 		else roundLpProfile(leftProfile, decimals);
 		if (context.project->get2DProject()->_IsDIRIMTD)
 		{
 			if (!rightParameters.speedLimits.isEmpty())
-				applyLpKbEquivalentCorrection(rightProfile, rightSpeeds, rightParameters, decimals);
+				applyLpKbEquivalentCorrection(rightProfile, speeds.calibrationValues(true), rightParameters, decimals);
 			else roundLpProfile(rightProfile, decimals);
 		}
 		QFile file;
@@ -1812,8 +1734,7 @@ namespace
 			return false;
 		}
 
-		double previousLeftSpeed = leftSpeeds.first();
-		double previousRightSpeed = rightSpeeds.isEmpty() ? previousLeftSpeed : rightSpeeds.first();
+		double speedKmh = 0.0;
 		for (int index = 0; index < outputPointCount; ++index)
 		{
 			const double mile = context.startMile + context.direction * outputOffsets.at(index);
@@ -1821,11 +1742,7 @@ namespace
 				? context.startMile + context.direction * outputOffsets.at(index + 1) : mile;
 			const double startDmi = context.project->trueMileToEncl(mile);
 			const double endDmi = context.project->trueMileToEncl(nextMile);
-			previousLeftSpeed = meanSpeedForDmiInterval(leftSpeeds, startDmi, endDmi, previousLeftSpeed);
-			if (!rightSpeeds.isEmpty())
-				previousRightSpeed = meanSpeedForDmiInterval(rightSpeeds, startDmi, endDmi, previousRightSpeed);
-			const double speedKmh = rightSpeeds.isEmpty()
-				? previousLeftSpeed : (previousLeftSpeed + previousRightSpeed) / 2.0;
+			speedKmh = speeds.interval(startDmi, endDmi, speedKmh);
 			const double roundedSpeedKmh = roundLpValue(speedKmh, decimals);
 			const double rightValue = rightProfile.isEmpty() ? 0.0 : rightProfile.at(index);
 			const QString rightText = context.primaryIriSide == 1 ? lpHeightText(context, leftProfile.at(index))

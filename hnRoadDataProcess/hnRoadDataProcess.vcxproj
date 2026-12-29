@@ -155,6 +155,7 @@
     <ClCompile Include="hnCalRoadGeometry.cpp" />
     <ClCompile Include="hnGeometryCalculation.cpp" />
     <ClCompile Include="hnGjConvertSourceService.cpp" />
+    <ClCompile Include="hnReportSpeed.cpp" />
     <ClCompile Include="hnDBManagerDlg.cpp" />
     <ClCompile Include="hnResultDbOperations.cpp" />
     <ClCompile Include="hnDiseaseSeamRepair.cpp" />
@@ -266,6 +267,7 @@
     <ClInclude Include="hnCalRoadGeometry.h" />
     <ClInclude Include="hnGeometryCalculation.h" />
     <ClInclude Include="hnGjConvertSourceService.h" />
+    <ClInclude Include="hnReportSpeed.h" />
     <ClInclude Include="hnGjExportModeDialog.h" />
     <ClInclude Include="hnGjBatchDialog.h" />
     <ClInclude Include="hn2dDiseaseExchangeService.h" />
