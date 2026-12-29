@@ -5,7 +5,7 @@
 #include <QWheelEvent>
 
 hnSurfaceCanvas::hnSurfaceCanvas(QWidget* parent) : QWidget(parent),
-    m_indices(QOpenGLBuffer::IndexBuffer), m_program(nullptr), m_row(-1), m_column(-1), m_long(false), m_zoom(1), m_pitch(53), m_yaw(-57),
+    m_indices(QOpenGLBuffer::IndexBuffer), m_program(nullptr), m_row(-1), m_column(-1), m_long(false), m_zoom(1), m_pitch(59), m_yaw(0),
     m_mode(0), m_gain(20), m_indexCount(0), m_dirty(true), m_flipX(false), m_flipY(false)
 {
     // 停靠区只参与 QWidget 光栅绘制，不让 Qt 5.8 合成相邻面板的共享纹理。
@@ -70,6 +70,23 @@ void hnSurfaceCanvas::paintEvent(QPaintEvent*)
     {
         painter.drawImage(rect(), m_frame);
         drawSection(painter);
+
+        // 以采集里程递增方向为前进方向，随相机转动和点云纵向镜像一起变化。
+        QVector3D axis = m_matrix.mapVector(QVector3D(0, 1, 0));
+        QPointF dir(axis.x() * width(), -axis.y() * height());
+        dir /= QLineF(QPointF(), dir).length();
+        QPointF center(31, 25);
+        QPointF side(-dir.y(), dir.x());
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(12, 27, 44, 205));
+        painter.drawRoundedRect(QRectF(6, 6, 50, 63), 6, 6);
+        painter.setPen(QPen(QColor(104, 231, 213), 2.5, Qt::SolidLine, Qt::RoundCap));
+        painter.drawLine(center - dir * 11, center + dir * 11);
+        painter.drawLine(center + dir * 11, center + dir * 3 + side * 6);
+        painter.drawLine(center + dir * 11, center + dir * 3 - side * 6);
+        painter.setPen(Qt::white);
+        painter.drawText(QRect(6, 40, 50, 26), Qt::AlignCenter, QStringLiteral("前进"));
     }
     else if (!m_mesh.vertices.isEmpty())
     {
@@ -167,7 +184,8 @@ void hnSurfaceCanvas::drawMesh()
     if (m_dirty) upload();
     // 正交投影让跨里程浏览保持相同的画面比例与观察方向。
     const float fAspect = float(width()) / qMax(1, height());
-    const float fHalf = qMax(2.65f, 4.65f / fAspect) / m_zoom;
+    // 纵向视角按八米路段的投影高度留边，窄面板仍显示完整路宽。
+    const float fHalf = qMax(2.35f, 2.35f / fAspect) / m_zoom;
     QMatrix4x4 matrix;
     matrix.ortho(-fHalf * fAspect, fHalf * fAspect, -fHalf, fHalf, -100.f, 100.f);
     matrix.translate(float(m_pan.x()) * 2 * fHalf / height(), -float(m_pan.y()) * 2 * fHalf / height(), 0);
@@ -220,9 +238,9 @@ void hnSurfaceCanvas::setGain(int nGain)
 
 void hnSurfaceCanvas::resetCamera()
 {
-    // 恢复默认斜俯视。
-    m_pitch = 53;
-    m_yaw = -57;
+    // 复位时让点云影像上方对应模型远端，不再把横向偏移投到纵轴。
+    m_pitch = 59;
+    m_yaw = 0;
     m_zoom = 1;
     m_pan = QPointF();
     invalidateFrame();

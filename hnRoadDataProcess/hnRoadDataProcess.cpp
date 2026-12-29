@@ -763,6 +763,14 @@ void hnRoadDataProcess::createView()
         return snapshot;
     };
     auto* pSurface = new hnSurfacePanel(source, pSurfaceDock);
+    // 与点云影像共用里程差和工程校桩，未校桩时不将采集距离误作桩号。
+    pSurface->stationAt = [this](double dMeters)
+    {
+        auto* pManager = hnDataManager::getDataManager();
+        auto* pProject = pManager && pManager->isOpenProject() ? pManager->getCurrentProject() : nullptr;
+        if (!pProject || !pProject->get3DProject() || pProject->getCurrentMilePileVector().isEmpty()) return qQNaN();
+        return m_3dPixScrollWidget->getPixWidget()->encoderMileToTrueMile(dMeters);
+    };
     // 两个影像窗口均沿用各自 SDK 的帧索引、镜像与人工矫正，不切换原有绘制模式。
     auto bindSurface = [pSurface](hn2d3dPixBaseWidget* pImage)
     {

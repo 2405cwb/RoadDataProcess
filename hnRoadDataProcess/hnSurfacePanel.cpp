@@ -5,16 +5,32 @@
 #include <QtConcurrentRun>
 
 hnSurfacePanel::hnSurfacePanel(Source source, QWidget* parent) : QWidget(parent), m_source(source),
-    m_mode(new QComboBox(this)), m_follow(new QCheckBox(QStringLiteral("跟随"), this)),
+    m_mode(new QTabBar(this)), m_follow(new QCheckBox(QStringLiteral("跟随"), this)),
     m_status(new QLabel(this)), m_gain(new QSlider(Qt::Horizontal, this)), m_canvas(nullptr),
     m_busy(false), m_loaded(false), m_fine(false), m_profile(new hnSurfaceProfile(this)),
-    m_direction(new QComboBox(this)), m_pick(new QToolButton(this)), m_play(new QToolButton(this)),
+    m_direction(new QTabBar(this)), m_pick(new QToolButton(this)), m_play(new QToolButton(this)),
     m_export(new QToolButton(this)), m_position(new QLabel(this)), m_row(2000), m_column(1280),
     m_pendingRow(-1), m_exporting(false)
 {
     // 工具栏只控制本面板，不接管影像视图的病害绘制工具。
-    m_mode->addItems(QStringList() << QStringLiteral("相对高程") << QStringLiteral("路面纹理")
-        << QStringLiteral("激光强度") << QStringLiteral("点云"));
+    // 两组互斥选项直接显示，窄面板用短标签，保留完整模式名称。
+    for (auto* pTabs : { m_mode, m_direction })
+    {
+        pTabs->setDrawBase(false);
+        pTabs->setExpanding(false);
+        pTabs->setUsesScrollButtons(false);
+        pTabs->setStyleSheet(QStringLiteral("QTabBar::tab { padding:5px 8px; color:#284767; background:#e1ebf6; border:1px solid #a4bcd4; }"
+            "QTabBar::tab:selected { background:#2063a2; border-color:#2063a2; color:white; }"
+            "QTabBar::tab:!selected:hover { background:#c7def3; }"));
+    }
+    m_mode->setObjectName(QStringLiteral("surfaceMode"));
+    m_mode->addTab(QStringLiteral("高程"));
+    m_mode->addTab(QStringLiteral("纹理"));
+    m_mode->addTab(QStringLiteral("强度"));
+    m_mode->addTab(QStringLiteral("点云"));
+    m_mode->setTabToolTip(0, QStringLiteral("相对高程"));
+    m_mode->setTabToolTip(1, QStringLiteral("路面纹理"));
+    m_mode->setTabToolTip(2, QStringLiteral("激光强度"));
     m_follow->setChecked(true);
     m_gain->setRange(1, 30);
     m_gain->setValue(20);
@@ -40,14 +56,15 @@ hnSurfacePanel::hnSurfacePanel(Source source, QWidget* parent) : QWidget(parent)
     pLegend->setAlignment(Qt::AlignCenter);
     pLegend->setStyleSheet(QStringLiteral("color:#142331; padding:2px; background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #486ff1,stop:0.33 #14c2de,stop:0.5 #33d6a1,stop:0.67 #ffde64,stop:1 #f24024);"));
     pLayout->addWidget(pLegend);
-    connect(m_mode, &QComboBox::currentTextChanged, this, [this, pLegend]()
+    connect(m_mode, &QTabBar::currentChanged, this, [this, pLegend]()
     {
         pLegend->setVisible(m_mode->currentIndex() == 0 || m_mode->currentIndex() == 3);
     });
     // 断面与模型共用同一窗口；普通浏览时不接管影像点击。
     auto* pTools = new QHBoxLayout();
     m_direction->setObjectName(QStringLiteral("surfaceDirection"));
-    m_direction->addItems(QStringList() << QStringLiteral("横断面") << QStringLiteral("纵断面"));
+    m_direction->addTab(QStringLiteral("横断面"));
+    m_direction->addTab(QStringLiteral("纵断面"));
     m_pick->setText(QStringLiteral("拾取"));
     m_pick->setStyleSheet(QStringLiteral("QToolButton:checked { background:#2063a2; color:white; }"));
     m_pick->setObjectName(QStringLiteral("surfacePick"));
@@ -68,6 +85,7 @@ hnSurfacePanel::hnSurfacePanel(Source source, QWidget* parent) : QWidget(parent)
     pLayout->addWidget(m_status);
     m_position->setObjectName(QStringLiteral("surfacePosition"));
     m_position->setWordWrap(true);
+    m_position->setStyleSheet(QStringLiteral("color:#163959; background:#e2edf8; padding:4px 7px;"));
     m_position->setToolTip(QStringLiteral("传感器局部坐标，Z 为原始标定高程"));
     m_scanTimer.setInterval(80);
     connect(&m_scanTimer, &QTimer::timeout, this, &hnSurfacePanel::scanNext);
@@ -79,7 +97,7 @@ hnSurfacePanel::hnSurfacePanel(Source source, QWidget* parent) : QWidget(parent)
         else m_scanTimer.stop();
         updateLinks();
     });
-    connect(m_direction, &QComboBox::currentTextChanged, this, [this]()
+    connect(m_direction, &QTabBar::currentChanged, this, [this]()
     {
         m_play->setChecked(false);
         pick(m_row, m_column);
@@ -103,7 +121,7 @@ hnSurfacePanel::hnSurfacePanel(Source source, QWidget* parent) : QWidget(parent)
         pFactor->setText(QStringLiteral("%1×").arg(nGain));
         if (m_canvas) m_canvas->setGain(nGain);
     });
-    connect(m_mode, &QComboBox::currentTextChanged, this, [this]()
+    connect(m_mode, &QTabBar::currentChanged, this, [this]()
     {
         if (m_canvas) m_canvas->setMode(m_mode->currentIndex());
         refresh();
@@ -266,12 +284,23 @@ void hnSurfacePanel::pick(int nRow, int nColumn)
     m_profile->showSection(m_scan, nRow, nColumn, bLong, m_target.flipX);
     m_canvas->setSection(nRow, nColumn, bLong);
     const auto sample = m_scan.sample(nRow, nColumn);
-    QString qstrText = QStringLiteral("%1 m").arg((m_scan.start + nRow + 0.5) / 500.0, 0, 'f', 3);
+    // 桩号和采集距离含义不同，先按毫米取整再拆分公里，避免出现 Kxxx+1000。
+    double dMeters = (m_scan.start + nRow + 0.5) / 500.0;
+    double dStation = stationAt ? stationAt(dMeters) : qQNaN();
+    QString qstrStation = QStringLiteral("—");
+    if (qIsFinite(dStation))
+    {
+        qint64 nMm = qRound64(qAbs(dStation) * 1000);
+        qstrStation = QStringLiteral("K%1+%2.%3").arg(nMm / 1000000, 3, 10, QLatin1Char('0'))
+            .arg(nMm / 1000 % 1000, 3, 10, QLatin1Char('0')).arg(nMm % 1000, 3, 10, QLatin1Char('0'));
+        if (dStation < 0) qstrStation.prepend(QLatin1Char('-'));
+    }
+    QString qstrText = QStringLiteral("%1 m    Y 桩号 %2\n").arg(dMeters, 0, 'f', 3).arg(qstrStation);
     if (sample.valid)
     {
-        qstrText += QStringLiteral("    X %1 mm    Z %2 mm").arg(sample.x, 0, 'f', 1).arg(sample.z, 0, 'f', 1);
+        qstrText += QStringLiteral("X %1 mm    Z %2 mm").arg(sample.x, 0, 'f', 1).arg(sample.z, 0, 'f', 1);
     }
-    else qstrText += QStringLiteral("    无有效回波");
+    else qstrText += QStringLiteral("无有效回波");
     m_position->setText(qstrText);
     m_export->setEnabled(m_profile->hasData());
     updateLinks();
@@ -289,7 +318,7 @@ void hnSurfacePanel::exportSection()
     // 暂停扫描并固定数据快照，避免文件对话框期间路段被替换。
     m_play->setChecked(false);
     QScopedValueRollback<bool> guard(m_exporting, true);
-    QString qstrName = QStringLiteral("%1_%2_%3.csv").arg(m_direction->currentText()).arg(m_scan.start + m_row).arg(m_column);
+    QString qstrName = QStringLiteral("%1_%2_%3.csv").arg(m_direction->tabText(m_direction->currentIndex())).arg(m_scan.start + m_row).arg(m_column);
     QString qstrPath = QFileDialog::getSaveFileName(this, QStringLiteral("导出断面"), qstrName, QStringLiteral("CSV (*.csv)"));
     if (!qstrPath.isEmpty() && !m_profile->saveCsv(qstrPath))
     {

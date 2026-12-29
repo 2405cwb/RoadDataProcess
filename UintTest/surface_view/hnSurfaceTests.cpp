@@ -71,6 +71,8 @@ int main(int argc, char** argv)
     auto* pDock = new hn::CDockWidget(QStringLiteral("三维路面分析"), &window);
     auto& panel = *new hnSurfacePanel([&req]() { return req; }, pDock);
     // 以两个真实视口驱动拾取和标记回传，转换回调固定到已知原始点。
+    // 下行工程的桩号随采集距离减小，不能直接显示编码器里程。
+    panel.stationAt = [](double dMeters) { return 1115000.0 - dMeters; };
     QWidget owner;
     QGraphicsView roadView(&owner), cloudView(&owner);
     roadView.setObjectName(QStringLiteral("sdkImageView"));
@@ -149,6 +151,34 @@ int main(int argc, char** argv)
     if (!waitFor(QStringLiteral("812.00"))) return 17;
     QTest::qWait(200);
     window.grab().save(QStringLiteral("docks.png"));
+    // 实际渲染金色游标，检查镜像组合及跨块前后位置，不只比较内部行号。
+    hnSurfaceCanvas projected(nullptr);
+    projected.resize(500, 400);
+    projected.show();
+    auto marker = [&projected](int nRow, int nCol)
+    {
+        projected.setSection(nRow, nCol, false);
+        QImage image = projected.grab().toImage();
+        for (int y = 0; y < image.height(); y++)
+        {
+            for (int x = 0; x < image.width(); x++)
+            {
+                if (image.pixel(x,y) == qRgb(255, 189, 47)) return QPoint(x,y);
+            }
+        }
+        return QPoint(-1,-1);
+    };
+    for (int i = 0; i < 4; i++)
+    {
+        projected.setMesh(mesh, i & 1, i & 2);
+        QPoint a = marker(1000, 752);
+        QPoint b = marker(3000, 752);
+        QPoint c = marker(1000, 1800);
+        if (a.x() < 0 || b.x() < 0 || c.x() < 0) return 43;
+        if ((b.y() > a.y()) != bool(i & 2) || (c.x() < a.x()) != bool(i & 1)) return 44;
+        if (qAbs(a.x() - b.x()) > 8 || qAbs(a.y() - c.y()) > 20) return 45;
+    }
+    projected.hide();
     // 旋转后截图应改变，复位恢复原视角。
     QImage before = pCanvas->grab().toImage();
     int nRoad = 0;
@@ -172,7 +202,7 @@ int main(int argc, char** argv)
     // 默认点击不被捕获；开启拾取后追踪两侧游标和断面、扫描、反向点击。
     auto* pPick = panel.findChild<QToolButton*>(QStringLiteral("surfacePick"));
     auto* pPlay = panel.findChild<QToolButton*>(QStringLiteral("surfacePlay"));
-    auto* pDirection = panel.findChild<QComboBox*>(QStringLiteral("surfaceDirection"));
+    auto* pDirection = panel.findChild<QTabBar*>(QStringLiteral("surfaceDirection"));
     auto* pPosition = panel.findChild<QLabel*>(QStringLiteral("surfacePosition"));
     QTest::mouseClick(roadView.viewport(), Qt::LeftButton);
     if (nPicked != 0) return 27;
@@ -190,13 +220,15 @@ int main(int argc, char** argv)
     pPick->click();
     QTest::mouseClick(roadView.viewport(), Qt::LeftButton);
     QTest::mouseClick(cloudView.viewport(), Qt::LeftButton);
+    if (!pPosition->text().contains(QStringLiteral("K1114+184.447")) || !pPosition->text().contains(QStringLiteral("X -863.9"))) return 40;
     if (nPicked != 2 || !pPosition->text().contains(QStringLiteral("-2070.8"))) return 28;
     for (auto* pView : { &roadView, &cloudView })
     {
         auto* pMarker = pView->viewport()->findChild<QLabel*>();
         if (!pMarker || !pMarker->isVisible()) return 29;
     }
-    pDirection->setCurrentIndex(1);
+    QTest::mouseClick(pDirection, Qt::LeftButton, Qt::NoModifier, pDirection->tabRect(1).center());
+    if (pDirection->currentIndex() != 1) return 42;
     QTest::qWait(100);
     if (pRoadLine->geometry().center().x() != 75 || pCloudLine->geometry().center().x() != 180) return 37;
     if (pRoadLine->height() != roadView.viewport()->height() || !pRoadLine->testAttribute(Qt::WA_TransparentForMouseEvents)) return 38;
@@ -210,25 +242,30 @@ int main(int argc, char** argv)
     if (pRoadLine->geometry().center().x() == 75 || pCloudLine->geometry().center().x() == 180) return 39;
     QTest::mouseClick(panel.findChild<QWidget*>(QStringLiteral("surfaceProfile")), Qt::LeftButton);
     if (pPosition->text().startsWith(QStringLiteral("815.553"))) return 31;
-    pDirection->setCurrentIndex(0);
+    QTest::mouseClick(pDirection, Qt::LeftButton, Qt::NoModifier, pDirection->tabRect(0).center());
+    if (pDirection->currentIndex() != 0) return 42;
     QTest::mouseClick(pCanvas, Qt::LeftButton, Qt::NoModifier, pCanvas->rect().center());
     if (!pPosition->text().startsWith(QStringLiteral("816")) && !pPosition->text().startsWith(QStringLiteral("815"))) return 32;
     pPick->click();
-    auto pMode = panel.findChild<QComboBox*>();
+    auto pMode = panel.findChild<QTabBar*>(QStringLiteral("surfaceMode"));
+    if (!pMode || pMode->count() != 4 || panel.findChild<QComboBox*>()) return 41;
     auto pFollow = panel.findChild<QCheckBox*>();
     pFollow->click();
     req.center = 796;
-    pMode->setCurrentIndex(1);
+    QTest::mouseClick(pMode, Qt::LeftButton, Qt::NoModifier, pMode->tabRect(1).center());
+    if (pMode->currentIndex() != 1) return 42;
     if (!waitFor(QStringLiteral("812.00"))) return 7;
     QTest::qWait(350);
     panel.grab().save(QStringLiteral("photo.png"));
     pFollow->click();
     if (!waitFor(QStringLiteral("792.00"))) return 8;
-    pMode->setCurrentIndex(2);
+    QTest::mouseClick(pMode, Qt::LeftButton, Qt::NoModifier, pMode->tabRect(2).center());
+    if (pMode->currentIndex() != 2) return 42;
     QTest::qWait(500);
     panel.findChild<QSlider*>()->setValue(10);
     QTest::mouseClick(panel.findChild<QPushButton*>(), Qt::LeftButton);
-    pMode->setCurrentIndex(3);
+    QTest::mouseClick(pMode, Qt::LeftButton, Qt::NoModifier, pMode->tabRect(3).center());
+    if (pMode->currentIndex() != 3) return 42;
     QTest::qWait(500);
     panel.grab().save(QStringLiteral("points.png"));
     pDock->toggleView(false);

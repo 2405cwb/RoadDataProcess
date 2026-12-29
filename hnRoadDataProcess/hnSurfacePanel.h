@@ -3,7 +3,7 @@
 #include <QWidget>
 #include <functional>
 
-class QComboBox;
+class QTabBar;
 class QCheckBox;
 class QLabel;
 class QFrame;
@@ -31,6 +31,8 @@ public:
     ~hnSurfacePanel() override;
     // 绑定连续影像视图，只有开启拾取时才截取左键。
     void bindImage(const hnSurfaceLink& link);
+    // 仅由界面线程查询当前校桩结果，后台解码不持有工程对象。
+    std::function<double(double)> stationAt;
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -48,7 +50,7 @@ private:
     void scanNext();
     void exportSection();
     Source m_source;
-    QComboBox* m_mode;
+    QTabBar* m_mode;
     QCheckBox* m_follow;
     QLabel* m_status;
     QSlider* m_gain;
@@ -65,7 +67,7 @@ private:
     bool m_loaded;
     bool m_fine;
     hnSurfaceProfile* m_profile;
-    QComboBox* m_direction;
+    QTabBar* m_direction;
     QToolButton* m_pick;
     QToolButton* m_play;
     QToolButton* m_export;
