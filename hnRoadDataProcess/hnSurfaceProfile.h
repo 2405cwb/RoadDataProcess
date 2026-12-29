@@ -12,6 +12,7 @@ public:
     bool hasData() const { return !m_values.isEmpty(); }
     bool saveCsv(const QString& qstrFile) const;
     std::function<void(int)> selected;
+    int reviewMode = -1; // 指标复核仅叠加参考线，导出仍取原始断面。
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -23,6 +24,7 @@ private:
     double axis(int nIndex) const;
     hnSurfaceScan m_scan;
     QVector<hnSurfaceSample> m_values;
+    QVector<hnSurfaceSample> m_other;
     int m_row;
     int m_column;
     bool m_long;

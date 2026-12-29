@@ -1,5 +1,7 @@
 ﻿#include "hnViewModeHint.h"
 #include "hnSurfacePanel.h"
+#include "../hnCommon/hnDiseaseFrameMile.h"
+#include "../hnApplication/hn2d3dCoordinates.h"
 #include "../hnProject/hnPointCloudCamera.h"
 #include <QSaveFile>
 #include <QTemporaryDir>
@@ -788,6 +790,50 @@ void hnRoadDataProcess::createView()
     };
     bindSurface(m_2dPixScrollWidget->getPixWidget());
     bindSurface(m_3dPixScrollWidget->getPixWidget());
+    // 病害存储的是原图坐标，投影时不再套用屏幕镜像。
+    auto projectDisease = [pSurface,source](const hnRoadDiseaseInfo& disease) mutable
+    {
+        if (!pSurface->isVisible()) return;
+        auto state = source();
+        if (state.root.isEmpty()) return;
+        QVector<QPolygon> shapes;
+        QPolygon line;
+        bool linear = disease.nDrawType == 3;
+        for (const auto& rect : disease.vec3dRect)
+        {
+            QPolygon poly;
+            for (const auto& point : { rect.p0,rect.p1,rect.p2,rect.p3 })
+            {
+                poly << QPoint(point.x,point.bottomEncoderMile*500+4000-point.y);
+                if (linear) break;
+            }
+            if (linear) line << poly.first();
+            else shapes << (poly << poly.first());
+        }
+        if (disease.vec3dRect.empty() && state.frameLength > 0)
+        {
+            auto settings = hnDataManager::getDataManager()->getCurrentProject()->getCurProSetInfo();
+            hn2d3dCoordinates coords;
+            for (const auto& rect : disease.vec2dRect)
+            {
+                QPolygon poly;
+                for (const auto& point : { rect.p0,rect.p1,rect.p2,rect.p3 })
+                {
+                    double begin = hnCommon::hnDiseaseFrameMile().restore(point.m_dmi,state.frameLength);
+                    int row = state.forward ? point.y+1 : settings.picPixelY-point.y;
+                    double dmi = begin + row*settings.dRadioY - state.diff;
+                    poly << QPoint(coords.single2dXToSingle3dX(point.x),qRound(dmi*500));
+                    if (linear) break;
+                }
+                if (linear) line << poly.first();
+                else shapes << (poly << poly.first());
+            }
+        }
+        if (line.size() > 1) shapes << line;
+        pSurface->selectOutline(shapes,linear);
+    };
+    connect(m_2dPixScrollWidget->getPixWidget(), &hn2dPixWidget::signal_selectDisease,pSurface,projectDisease);
+    connect(m_3dPixScrollWidget->getPixWidget(), &hn3dPixWidget::signal_selectDisease,pSurface,projectDisease);
     pSurfaceDock->setWidget(pSurface);
     m_DockManager->addDockWidget(hn::RightDockWidgetArea, pSurfaceDock);
     pSurfaceDock->toggleView(false);
@@ -844,7 +890,40 @@ void hnRoadDataProcess::createView()
 	m_irmChartDockWidget = new hn::CDockWidget(QStringLiteral("IRM实时显示"), this);
 	m_irmChartDockWidget->setFeatures(tFeatures);
 	m_irmChartDockWidget->setWidget(m_IrmShowWidget);
-	m_DockManager->addDockWidget(hn::RightDockWidgetArea, m_irmChartDockWidget);
+	m_DockManager->addDockWidget(hn::BottomDockWidgetArea, m_irmChartDockWidget);
+    // 曲线定位使用工程 DMI，而非经校桩舍入后的桩号。
+    auto* review = m_IrmShowWidget->review();
+    review->mark = [this]() { slot_markInfoSlot(); };
+    connect(m_diseaseListWidget, &hnDiseaseListWidget::deleteDisease, pSurface, [pSurface]()
+    {
+        // 删除后不再保留旧病害的估量和轮廓。
+        pSurface->selectOutline(QVector<QPolygon>(),false);
+    });
+    review->changed = [pSurface](int mode) { pSurface->refreshMetric(mode); };
+    review->jump = [this,pSurface,pSurfaceDock](double dmi, int mode, int channel)
+    {
+        auto* manager = hnDataManager::getDataManager();
+        if (!manager->isOpenProject()) return;
+        auto* project = manager->getCurrentProject();
+        if (!project) return;
+        if (project->get2DProject()) m_2dPixScrollWidget->getPixWidget()->scrollToEncoderMile(dmi);
+        if (!project->get3DProject()) return;
+        double scanDmi = dmi - project->get2d3dMileDiff();
+        if (scanDmi >= 0 && scanDmi < project->get3DProject()->getAllImage().size()*8.0)
+            m_3dPixScrollWidget->getPixWidget()->scrollToEncoderMile(scanDmi);
+        pSurfaceDock->toggleView(true);
+        pSurface->seekMetric(dmi,mode,channel);
+    };
+    pSurface->report = [this,review](double dmi, double begin, double length)
+    {
+        m_IrmShowWidget->reloadProject();
+        review->track(dmi,begin,length);
+        return review->summary(dmi);
+    };
+    connect(m_irmChartDockWidget,&hn::CDockWidget::visibilityChanged,m_IrmShowWidget,[this](bool visible)
+    {
+        if (visible) m_IrmShowWidget->reloadProject();
+    });
 	m_pShowPaneMenu->addAction(m_irmChartDockWidget->toggleViewAction());
 #ifdef 地图
 
@@ -2276,7 +2355,12 @@ void hnRoadDataProcess::slot_calculateIrm()
 	//判断磁盘空间
 
 	calculateIrmForm* form = new calculateIrmForm(this);
-	connect(form, &calculateIrmForm::calculationFinished, m_IrmShowWidget, &IrmActualTimeShow::resetData);
+	connect(form, &calculateIrmForm::calculationFinished, m_IrmShowWidget, [this]()
+    {
+        // 重算结束即更新，避免继续显示旧结果。
+        m_IrmShowWidget->resetData();
+        m_IrmShowWidget->reloadProject();
+    });
 	form->exec();
 	delete form;
 
@@ -2391,7 +2475,10 @@ void hnRoadDataProcess::slot_compute()
 
 			if (result.status == GeometryCalculationStatus::Success)
 			{
-				QString message = QStringLiteral("几何线型数据计算完毕，共生成%1个10米结果，可进行报表输出！")
+				// 更新几何通道的有效性与区间。
+                m_IrmShowWidget->resetData();
+                m_IrmShowWidget->reloadProject();
+                QString message = QStringLiteral("几何线型数据计算完毕，共生成%1个10米结果，可进行报表输出！")
 					.arg(result.outputSamples.size());
 				if (!result.warningMessage.isEmpty())
 				{
@@ -2456,7 +2543,10 @@ void hnRoadDataProcess::slot_clearIrm()
 		MyCommonMethods::deleteFile(project->get2DProject()->getBasePath() + "\\camera0\\imu.hon.HeightSlope");
 	}
 
-	QMessageBox::information(this, QStringLiteral("提示窗口"), QStringLiteral("IRM数据清空完成,请进行下一步计算！"),
+	// 清除已删除文件的趋势缓存。
+    m_IrmShowWidget->resetData();
+    m_IrmShowWidget->reloadProject();
+    QMessageBox::information(this, QStringLiteral("提示窗口"), QStringLiteral("IRM数据清空完成,请进行下一步计算！"),
 		QString::fromLocal8Bit("确定"));
 }
 

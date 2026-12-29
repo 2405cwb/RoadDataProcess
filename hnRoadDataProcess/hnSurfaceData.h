@@ -1,18 +1,22 @@
 ﻿#pragma once
 #include <QtCore>
 #include <QImage>
+#include <QPolygon>
 
 // 主线程拍下当前工程参数；工作线程不持有工程或视图对象。
 struct hnSurfaceRequest
 {
     QString root;
     QStringList photos;
+    QVector<QPolygon> outlines; // 病害坐标：原始列、绝对扫描行。
+    bool linear = false;
     double center = 0;
     double diff = 0;
     double frameLength = 0;
     double width2d = 0;
     double width3d = 0;
     int frames = 0;
+    int length = 8; // 显示窗口与八米采集块独立。
     bool forward = false;
     bool flipX = false;
     bool flipY = false;
@@ -22,7 +26,7 @@ struct hnSurfaceRequest
     // 比较同一显示窗口，预览和精细网格可共享目标，不比较采样级别。
     bool sameWindow(const hnSurfaceRequest& other) const
     {
-        return root == other.root && center == other.center && diff == other.diff &&
+        return linear == other.linear && outlines == other.outlines && length == other.length && root == other.root && center == other.center && diff == other.diff &&
             frameLength == other.frameLength && width2d == other.width2d && width3d == other.width3d &&
             flipX == other.flipX && flipY == other.flipY && forward == other.forward &&
             texture == other.texture && frames == other.frames && photos == other.photos;
@@ -47,7 +51,9 @@ struct hnSurfaceSample
 struct hnSurfaceScan
 {
     int start = 0;
+    int lines = 4000;
     QMap<int, QByteArray> blocks;
+    QString measure(const QVector<QPolygon>& outlines, double width) const;
     QByteArray xTable;
     QByteArray zTable;
     // 输入窗口内行号与原始列号，返回传感器局部坐标（毫米）。
@@ -61,6 +67,8 @@ struct hnSurfaceMesh
     int columns = 0;
     int rows = 0;
     QString error;
+    QVector<QPolygon> outlines;
+    QString estimate;
     bool missingTexture = false;
 };
 
@@ -69,7 +77,7 @@ class hnSurfaceReader
 {
 public:
     hnSurfaceReader();
-    // 读取以三维编码器距离（米）为中心的 8 米网格，失败时返回 error。
+    // 读取以三维编码器距离（米）为中心的指定长度网格，失败时返回 error。
     hnSurfaceMesh read(const hnSurfaceRequest& request);
 
 private:

@@ -1,6 +1,7 @@
 ﻿#include "hnSurfaceData.h"
 #include "../3rd/snappy/include/snappy-c.h"
 #include <QImageReader>
+#include <QRegion>
 #include <algorithm>
 #include <cmath>
 
@@ -12,7 +13,7 @@ namespace
     const int nBytes = nWidth * nLines * sizeof(quint16);
 }
 
-hnSurfaceReader::hnSurfaceReader() : m_blocks(3), m_photos(10)
+hnSurfaceReader::hnSurfaceReader() : m_blocks(8), m_photos(10)
 {
 }
 
@@ -82,7 +83,7 @@ hnSurfaceSample hnSurfaceScan::sample(int nRow, int nColumn) const
 {
     // 按绝对行号跨越 DAT 接缝，缺测保持空值。
     hnSurfaceSample result;
-    if (nRow < 0 || nRow >= nLines || nColumn < 0 || nColumn >= nWidth) return result;
+    if (nRow < 0 || nRow >= lines || nColumn < 0 || nColumn >= nWidth) return result;
     const int nGlobal = start + nRow;
     auto it = blocks.constFind(nGlobal / nLines);
     if (it == blocks.constEnd() || it.value().size() < nBytes) return result;
@@ -98,6 +99,64 @@ hnSurfaceSample hnSurfaceScan::sample(int nRow, int nColumn) const
     return result;
 }
 
+QString hnSurfaceScan::measure(const QVector<QPolygon>& outlines, double width) const
+{
+    // 合并相交框，按行取病害外两侧各 16 列的中位高程作为局部弦线端点。
+    QRegion region;
+    for (const auto& polygon : outlines) region |= QRegion(polygon);
+    if (region.isEmpty()) return QString();
+    if (!QRect(16,start,2528,lines).contains(region.boundingRect()))
+        return QStringLiteral("病害范围或参考边界不完整");
+    double area = 0, volume = 0, maximum = 0, rise = 0;
+    int count = 0, valid = 0;
+    double cell = width / nWidth * 0.002;
+    for (const QRect& rect : region.rects())
+    {
+        count += rect.width() * rect.height();
+        for (int y = rect.top(); y <= rect.bottom(); y++)
+        {
+            double z[2] = {};
+            bool usable = true;
+            for (int side = 0; side < 2; side++)
+            {
+                double samples[16];
+                int size = 0;
+                for (int j = 1; j <= 16; j++)
+                {
+                    int col = side ? rect.right()+j : rect.left()-j;
+                    if (region.contains(QPoint(col,y))) continue;
+                    auto s = sample(y-start,col);
+                    if (s.valid) samples[size++] = s.z;
+                }
+                if (size < 8)
+                {
+                    usable = false;
+                    break;
+                }
+                std::sort(samples,samples+size);
+                z[side] = samples[size/2];
+            }
+            if (!usable) continue;
+            for (int x = rect.left(); x <= rect.right(); x++)
+            {
+                auto s = sample(y-start,x);
+                if (!s.valid) continue;
+                double ref = z[0] + (z[1]-z[0])*(x-rect.left()+8.5)/(rect.width()+16.0);
+                double depth = ref - s.z;
+                maximum = qMax(maximum,depth);
+                rise = qMax(rise,-depth);
+                area += cell;
+                volume += cell*qMax(0.0,depth);
+                valid++;
+            }
+        }
+    }
+    // 不对缺测区域外推体积；低覆盖率拒绝输出估值。
+    if (!valid || valid < count*0.9) return QStringLiteral("病害有效覆盖不足 90%");
+    return QStringLiteral("弦线估算  有效 %1 m²  凹 %2 mm  凸 %3 mm  平均凹深 %4 mm  凹量 %5 L")
+        .arg(area,0,'f',3).arg(maximum,0,'f',1).arg(rise,0,'f',1).arg(volume/area,0,'f',1).arg(volume,0,'f',2);
+}
+
 hnSurfaceMesh hnSurfaceReader::read(const hnSurfaceRequest& request)
 {
     hnSurfaceMesh mesh;
@@ -109,11 +168,28 @@ hnSurfaceMesh hnSurfaceReader::read(const hnSurfaceRequest& request)
     // 与 single2dXToSingle3dX 保持相同的居中取整边界；高程和强度仍展示完整扫描宽度。
     const int nSpan = int(nWidth * (request.width2d / request.width3d));
     const int nLeft = int(0.5 * (request.width3d - request.width2d) / (request.width3d / nWidth));
-    const int nStart = qRound((request.center - 4) * 500);
+    // 首尾块可能只包含一行，先完整绑定原始块，避免显示抽稀漏掉断面数据。
+    const int nStart = qRound((request.center - request.length * 0.5) * 500);
+    mesh.scan.lines = request.length * 500;
+    for (int i = nStart / nLines; i <= (nStart + mesh.scan.lines - 1) / nLines; i++)
+    {
+        const auto* pBlock = block(i);
+        if (!pBlock)
+        {
+            mesh.error = QStringLiteral("扫描块 %1 缺失或损坏").arg(i);
+            return mesh;
+        }
+        mesh.scan.blocks.insert(i, *pBlock);
+    }
     // QByteArray 隐式共享只读块，切换窗口后旧断面不引用已淘汰的缓存指针。
     mesh.scan.start = nStart;
     mesh.scan.xTable = m_x;
     mesh.scan.zTable = m_z;
+    mesh.outlines = request.outlines;
+    if (request.fine && !request.linear && !request.outlines.isEmpty())
+    {
+        mesh.estimate = mesh.scan.measure(request.outlines, request.width3d);
+    }
     mesh.columns = request.fine ? 768 : 192;
     mesh.rows = request.fine ? 1600 : 400;
     mesh.vertices.resize(mesh.columns * mesh.rows);
@@ -127,19 +203,11 @@ hnSurfaceMesh hnSurfaceReader::read(const hnSurfaceRequest& request)
     for (int r = 0; r < mesh.rows; r++)
     {
         // 同一窗口可跨越两个 DAT；按绝对扫描行定位，不在边界重复或跳行。
-        const int nRow = nStart + (2 * r + 1) * nLines / (2 * mesh.rows);
+        const int nRow = nStart + (2 * r + 1) * mesh.scan.lines / (2 * mesh.rows);
         const int nBlock = nRow / nLines;
         if (nBlock != nLastBlock)
         {
-            const QByteArray* pData = block(nBlock);
-            if (!pData)
-            {
-                mesh.error = QStringLiteral("扫描块 %1 缺失或损坏").arg(nBlock);
-                mesh.vertices.clear();
-                return mesh;
-            }
-            mesh.scan.blocks.insert(nBlock, *pData);
-            pRaw = reinterpret_cast<const quint16*>(pData->constData());
+            pRaw = reinterpret_cast<const quint16*>(mesh.scan.blocks.constFind(nBlock).value().constData());
             nLastBlock = nBlock;
         }
         const quint16* pLine = pRaw + (nRow % nLines) * nWidth;
@@ -194,7 +262,7 @@ hnSurfaceMesh hnSurfaceReader::read(const hnSurfaceRequest& request)
             std::sort(heights, heights + nSamples);
             v.valid = 1;
             v.x = float(dPosition / nSamples * 0.001);
-            v.y = float((nRow + 0.5 - nStart) * 0.002 - 4);
+            v.y = float((nRow + 0.5 - nStart) * 0.002 - request.length * 0.5);
             v.height = heights[nSamples / 2];
             v.intensity = qMin(1.f, float(std::sqrt(double(nIntensity) / nSamples) * 0.14));
             v.red = v.green = v.blue = v.intensity;

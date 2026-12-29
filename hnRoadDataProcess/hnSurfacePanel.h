@@ -33,6 +33,10 @@ public:
     void bindImage(const hnSurfaceLink& link);
     // 仅由界面线程查询当前校桩结果，后台解码不持有工程对象。
     std::function<double(double)> stationAt;
+    std::function<QString(double,double,double)> report;
+    void refreshMetric(int mode);
+    void seekMetric(double dmi, int mode, int channel);
+    void selectOutline(const QVector<QPolygon>& shapes, bool linear);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -50,6 +54,7 @@ private:
     void scanNext();
     void exportSection();
     Source m_source;
+    QTabBar* m_range;
     QTabBar* m_mode;
     QCheckBox* m_follow;
     QLabel* m_status;
@@ -72,6 +77,7 @@ private:
     QToolButton* m_play;
     QToolButton* m_export;
     QLabel* m_position;
+    QLabel* m_metric;
     QVector<hnSurfaceLink> m_links;
     QTimer m_scanTimer;
     hnSurfaceScan m_scan;

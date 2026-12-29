@@ -5,16 +5,16 @@
 #include <QtConcurrentRun>
 
 hnSurfacePanel::hnSurfacePanel(Source source, QWidget* parent) : QWidget(parent), m_source(source),
-    m_mode(new QTabBar(this)), m_follow(new QCheckBox(QStringLiteral("跟随"), this)),
+    m_range(new QTabBar(this)), m_mode(new QTabBar(this)), m_follow(new QCheckBox(QStringLiteral("跟随"), this)),
     m_status(new QLabel(this)), m_gain(new QSlider(Qt::Horizontal, this)), m_canvas(nullptr),
     m_busy(false), m_loaded(false), m_fine(false), m_profile(new hnSurfaceProfile(this)),
     m_direction(new QTabBar(this)), m_pick(new QToolButton(this)), m_play(new QToolButton(this)),
-    m_export(new QToolButton(this)), m_position(new QLabel(this)), m_row(2000), m_column(1280),
+    m_export(new QToolButton(this)), m_position(new QLabel(this)), m_metric(new QLabel(this)), m_row(2000), m_column(1280),
     m_pendingRow(-1), m_exporting(false)
 {
     // 工具栏只控制本面板，不接管影像视图的病害绘制工具。
     // 两组互斥选项直接显示，窄面板用短标签，保留完整模式名称。
-    for (auto* pTabs : { m_mode, m_direction })
+    for (auto* pTabs : { m_mode, m_direction, m_range })
     {
         pTabs->setDrawBase(false);
         pTabs->setExpanding(false);
@@ -50,6 +50,24 @@ hnSurfacePanel::hnSurfacePanel(Source source, QWidget* parent) : QWidget(parent)
     QVBoxLayout* pLayout = new QVBoxLayout(this);
     pLayout->setContentsMargins(6, 5, 6, 5);
     pLayout->addLayout(pBar);
+    m_range->setObjectName(QStringLiteral("surfaceRange"));
+    for (int length : { 2, 5, 8, 10, 20, 50 })
+    {
+        int idx = m_range->addTab(QStringLiteral("%1 m").arg(length));
+        m_range->setTabData(idx, length);
+    }
+    m_range->setCurrentIndex(3);
+    pLayout->addWidget(m_range);
+    connect(m_range, &QTabBar::currentChanged, this, [this]()
+    {
+        // 缩短窗口时锁定已选绝对行，避免下次跟随立即冲掉位置。
+        if (!m_scan.blocks.isEmpty())
+        {
+            m_pendingRow = m_scan.start + m_row;
+            m_follow->setChecked(false);
+        }
+        refresh();
+    });
     pLayout->addLayout(pScale);
     // 色阶两端为饱和色，显示毫米值与放大倍率无关。
     auto* pLegend = new QLabel(QStringLiteral("-6 mm                 0                 +6 mm"), this);
@@ -82,6 +100,11 @@ hnSurfacePanel::hnSurfacePanel(Source source, QWidget* parent) : QWidget(parent)
     pLayout->addLayout(pTools);
     pLayout->addWidget(m_profile);
     pLayout->addWidget(m_position);
+    m_metric->setWordWrap(true);
+    m_metric->setToolTip(QStringLiteral("轮迹参考列初始距中心约 0.8 m，弦差为局部复核值，非设备车辙结果"));
+    m_metric->setStyleSheet(QStringLiteral("font-family:Microsoft YaHei; font-size:13px; color:#086778; font-weight:bold;"));
+    m_metric->hide();
+    pLayout->addWidget(m_metric);
     pLayout->addWidget(m_status);
     m_position->setObjectName(QStringLiteral("surfacePosition"));
     m_position->setWordWrap(true);
@@ -112,6 +135,7 @@ hnSurfacePanel::hnSurfacePanel(Source source, QWidget* parent) : QWidget(parent)
     };
     clearSection();
     m_status->setWordWrap(true);
+    m_status->setStyleSheet(QStringLiteral("font-family:Microsoft YaHei; font-size:13px; color:#355675;"));
     connect(pReset, &QPushButton::clicked, this, [this]()
     {
         if (m_canvas) m_canvas->resetCamera();
@@ -164,6 +188,8 @@ void hnSurfacePanel::reset()
 {
     // 切换工程或关闭面板时清空旧位置和缓存，后台结果按读取器代次丢弃。
     m_pick->setChecked(false);
+    m_profile->reviewMode = -1;
+    if (m_canvas) m_canvas->reviewMode = -1;
     m_pendingRow = -1;
     m_row = 2000;
     m_column = 1280;
@@ -194,16 +220,21 @@ void hnSurfacePanel::refresh()
         return;
     }
     if (!m_reader) m_reader.reset(new hnSurfaceReader());
-    // 锁定时保留中心；首尾不足半窗时向内平移，始终显示完整 8 米。
-    next.center = qBound(4.0, qRound(next.center * 4) / 4.0, next.frames * 8.0 - 4.0);
+    // 窗口首尾内移，不跨工程。跳转位置按绝对扫描行定位。
+    next.length = qMin(m_range->tabData(m_range->currentIndex()).toInt(), next.frames * 8);
+    double half = next.length * 0.5;
     if (!m_follow->isChecked() && !m_target.root.isEmpty()) next.center = m_target.center;
-    // 点击位于当前八米窗口外的影像时将所选里程移入分析区。
+    else next.center = qRound(next.center * 4) / 4.0;
+    if (m_pendingRow >= 0) next.center = m_pendingRow / 500.0;
+    next.center = qBound(half, next.center, next.frames * 8.0 - half);
     if (m_pendingRow >= 0)
     {
-        next.center = qBound(4.0, m_pendingRow / 500.0, next.frames * 8.0 - 4);
-        m_row = m_pendingRow - qRound((next.center - 4) * 500);
+        m_row = m_pendingRow - qRound((next.center - half) * 500);
         m_pendingRow = -1;
     }
+    else if (m_target.root.isEmpty() || m_target.length != next.length) m_row = next.length * 250;
+    next.outlines = m_target.outlines;
+    next.linear = m_target.linear;
     next.texture = m_mode->currentIndex() == 1;
     if (!next.sameWindow(m_target))
     {
@@ -249,9 +280,10 @@ void hnSurfacePanel::finished()
     m_direction->setEnabled(true);
     m_pick->setEnabled(true);
     pick(m_row, m_column);
-    QString qstrInfo = QStringLiteral("三维 %1 – %2 m").arg(m_running.center - 4, 0, 'f', 2).arg(m_running.center + 4, 0, 'f', 2);
+    QString qstrInfo = QStringLiteral("三维 %1 – %2 m").arg(m_running.center - m_running.length * 0.5, 0, 'f', 2).arg(m_running.center + m_running.length * 0.5, 0, 'f', 2);
     if (mesh.missingTexture) qstrInfo += QStringLiteral(" · 缺图处显示强度");
     if (!m_fine) qstrInfo += QStringLiteral(" · 预览");
+    if (!mesh.estimate.isEmpty()) qstrInfo += QStringLiteral("\n") + mesh.estimate;
     m_status->setText(qstrInfo);
 }
 
@@ -264,6 +296,7 @@ void hnSurfacePanel::clearSection()
     m_export->setEnabled(false);
     m_pick->setEnabled(false);
     m_position->clear();
+    m_metric->hide();
     m_scan = hnSurfaceScan();
     m_profile->showSection(m_scan, 0, 0, false, false);
     if (m_canvas) m_canvas->setSection(-1, -1, false);
@@ -277,7 +310,7 @@ void hnSurfacePanel::clearSection()
 void hnSurfacePanel::pick(int nRow, int nColumn)
 {
     // 输入为窗口内原始扫描行列，三个视图和曲线共用一个选点。
-    if (m_scan.blocks.isEmpty() || nRow < 0 || nRow >= 4000 || nColumn < 0 || nColumn >= 2560) return;
+    if (m_scan.blocks.isEmpty() || nRow < 0 || nRow >= m_scan.lines || nColumn < 0 || nColumn >= 2560) return;
     m_row = nRow;
     m_column = nColumn;
     const bool bLong = m_direction->currentIndex() == 1;
@@ -303,13 +336,91 @@ void hnSurfacePanel::pick(int nRow, int nColumn)
     else qstrText += QStringLiteral("无有效回波");
     m_position->setText(qstrText);
     m_export->setEnabled(m_profile->hasData());
+    if (report)
+    {
+        // 只增加一次人工里程差，IRM 与二维均使用工程编码距离。
+        m_metric->setText(report(dMeters + m_target.diff, m_scan.start / 500.0 + m_target.diff, m_target.length));
+        m_metric->setVisible(!m_metric->text().isEmpty());
+    }
     updateLinks();
+}
+
+void hnSurfacePanel::refreshMetric(int mode)
+{
+    // 切换指标时保留用户当前行列，更新参考线与区间读数。
+    if (!isVisible() || !m_canvas) return;
+    m_canvas->reviewMode = m_profile->reviewMode = mode;
+    m_direction->setCurrentIndex(mode == 0 || mode == 5 ? 0 : 1);
+    if (!m_scan.blocks.isEmpty()) pick(m_row,m_column);
+}
+
+void hnSurfacePanel::selectOutline(const QVector<QPolygon>& shapes, bool linear)
+{
+    // 仅在分析面板展开时复核所选病害，不改工程标注或数据库面积。
+    if (!isVisible()) return;
+    refresh();
+    if (m_target.root.isEmpty()) return;
+    if (m_target.outlines == shapes && m_target.linear == linear) return;
+    m_target.outlines = shapes;
+    m_target.linear = linear;
+    m_fine = m_loaded = false;
+    m_idle.restart();
+    QRect bounds;
+    for (const auto& shape : shapes) bounds |= shape.boundingRect();
+    if (bounds.isValid() && bounds.center().y() >= 0 && bounds.center().y() < m_target.frames * 4000)
+    {
+        m_pick->setChecked(false);
+        m_play->setChecked(false);
+        m_follow->setChecked(false);
+        m_pendingRow = bounds.center().y();
+        m_column = qBound(0,bounds.center().x(),2559);
+    }
+    refresh();
+}
+
+void hnSurfacePanel::seekMetric(double dmi, int mode, int channel)
+{
+    // 曲线跳转锁定断面；没有扫描覆盖时不把影像外的记录吸附到边缘。
+    if (!isVisible() || !m_canvas) return;
+    refresh();
+    double meters = dmi - m_target.diff;
+    m_play->setChecked(false);
+    if (meters < 0 || meters >= m_target.frames * 8.0)
+    {
+        // 避免关联到上一次有效网格。
+        m_follow->setChecked(false);
+        m_pick->setChecked(false);
+        m_metric->setText(QStringLiteral("当前指标超出三维覆盖范围"));
+        m_metric->show();
+        return;
+    }
+    m_follow->setChecked(false);
+    m_canvas->reviewMode = m_profile->reviewMode = mode;
+    m_direction->setCurrentIndex(mode == 0 || mode == 5 ? 0 : 1);
+    // 左右轮迹为浏览参考位置，用户仍可在模型上精确重选。
+    if (!m_target.outlines.isEmpty())
+    {
+        m_target.outlines.clear();
+        m_fine = m_loaded = false;
+        m_idle.restart();
+    }
+    m_column = 1280;
+    if (channel >= 0 && channel < 2 && mode < 4)
+    {
+        int delta = qRound(0.8 * 2560 / m_target.width3d);
+        m_column += (channel == 0) != m_target.flipX ? -delta : delta;
+        m_column = qBound(0,m_column,2559);
+    }
+    m_pendingRow = qFloor(meters * 500);
+    refresh();
+    m_pick->setChecked(true);
+    if (!m_scan.blocks.isEmpty()) pick(m_row,m_column);
 }
 
 void hnSurfacePanel::scanNext()
 {
     // 横断面沿里程前进，纵断面按显示方向逐列平移。
-    if (m_direction->currentIndex() == 0) pick((m_row + 20) % 4000, m_column);
+    if (m_direction->currentIndex() == 0) pick((m_row + 20) % m_scan.lines, m_column);
     else pick(m_row, (m_column + (m_target.flipX ? 2550 : 10)) % 2560);
 }
 
@@ -378,7 +489,7 @@ void hnSurfacePanel::updateLine(const hnSurfaceLink& link, bool bPointVisible)
 {
     // 按实际断面范围反投影，复用两幅影像各自的镜像、里程差及宽度裁剪。
     bool bLong = m_direction->currentIndex() == 1;
-    int nCount = bLong ? 4000 : 2560;
+    int nCount = bLong ? m_scan.lines : 2560;
     int nAnchor = bLong ? m_row : m_column;
     auto locate = [&](int nIndex, QPoint& pos)
     {
@@ -446,7 +557,7 @@ bool hnSurfacePanel::eventFilter(QObject* watched, QEvent* event)
             return true;
         }
         const int nGlobal = qFloor(dMeters * 500);
-        if (nGlobal >= m_scan.start && nGlobal < m_scan.start + 4000) pick(nGlobal - m_scan.start, nColumn);
+        if (nGlobal >= m_scan.start && nGlobal < m_scan.start + m_scan.lines) pick(nGlobal - m_scan.start, nColumn);
         else
         {
             m_follow->setChecked(false);

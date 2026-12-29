@@ -1,4 +1,5 @@
 ﻿#include "hnSurfacePanel.h"
+#include "hnIrmReview.h"
 #include "hnSurfaceProfile.h"
 #include "hnSurfaceCanvas.h"
 #include <QtWidgets>
@@ -36,6 +37,42 @@ int main(int argc, char** argv)
             req.photos << folder.filePath(qstrFile);
         }
     }
+    // 工程车辙每十厘米一条，IRI 第 126 段落在 1250–1260 米。
+    hnIrmReview review(nullptr);
+    QString root = base.filePath(road.first());
+    review.load(root,root + QStringLiteral("/IRIMTD"),req.diff);
+    review.resize(720,310);
+    review.show();
+    if (!review.summary(0.1).contains(QStringLiteral("4.25")) && !review.summary(0.1).contains(QStringLiteral("4.26"))) return 49;
+    if (!review.summary(2296).contains(QStringLiteral("5.85"))) return 50;
+    review.track(1255,1250,10);
+    auto* tabs = review.findChild<QTabBar*>();
+    tabs->setCurrentIndex(1);
+    if (!review.summary(1255).contains(QStringLiteral("9.61"))) return 51;
+    double jump = -1;
+    review.jump = [&jump](double pos, int, int) { jump = pos; };
+    for (auto* button : review.findChildren<QToolButton*>())
+    {
+        if (button->text() == QStringLiteral("窗内峰值")) button->click();
+    }
+    if (jump != 1255) return 52;
+    review.grab().save(QStringLiteral("irm.png"));
+    // 曲线单击与前后巡检应往返同一区间，缺测不能跨段跳位。
+    auto* chart = review.findChild<QWidget*>(QStringLiteral("irmPlot"));
+    if (!chart) return 60;
+    jump = -1;
+    QTest::mouseClick(chart,Qt::LeftButton,Qt::NoModifier,QPoint(chart->width()/2+17,60));
+    if (jump != 1255) return 61;
+    for (auto* b : review.findChildren<QToolButton*>()) if (b->text() == QStringLiteral("下一处")) b->click();
+    if (jump <= 1255) return 62;
+    for (auto* b : review.findChildren<QToolButton*>()) if (b->text() == QStringLiteral("上一处")) b->click();
+    if (jump != 1255) return 63;
+    for (int i = 2; i < 7; i++)
+    {
+        tabs->setCurrentIndex(i);
+        if (review.summary(25).contains(QStringLiteral("无数据"))) return 53;
+    }
+    review.hide();
     hnSurfaceReader reader;
     auto mesh = reader.read(req);
     if (!mesh.error.isEmpty() || mesh.vertices.size() != 76800) return 3;
@@ -137,6 +174,16 @@ int main(int argc, char** argv)
         }
         return false;
     };
+    if (!waitFor(QStringLiteral("811.00"))) return 46;
+    auto* pRange = panel.findChild<QTabBar*>(QStringLiteral("surfaceRange"));
+    if (!pRange || pRange->count() != 6) return 47;
+    for (int i : { 0, 1, 4, 5, 2 })
+    {
+        pRange->setCurrentIndex(i);
+        int length = pRange->tabData(i).toInt();
+        if (!waitFor(QString::number(816 - length * 0.5, 'f', 2))) return 48;
+    }
+    if (!panel.findChild<QCheckBox*>()->isChecked()) panel.findChild<QCheckBox*>()->click();
     if (!waitFor(QStringLiteral("812.00"))) return 5;
     QTest::qWait(240);
     panel.grab().save(QStringLiteral("surface.png"));
@@ -268,6 +315,42 @@ int main(int argc, char** argv)
     if (pMode->currentIndex() != 3) return 42;
     QTest::qWait(500);
     panel.grab().save(QStringLiteral("points.png"));
+    // 实测曲线往返：项目里程扣除偏移后锁定扫描行，复核后反查原记录。
+    pMode->setCurrentIndex(0);
+    pRange->setCurrentIndex(3);
+    tabs->setCurrentIndex(1);
+    panel.report = [&review](double dmi, double begin, double length)
+    {
+        review.track(dmi,begin,length);
+        return review.summary(dmi);
+    };
+    panel.seekMetric(1255,1,0);
+    // 原始采样中心距为 2 mm，窗口起点按厘米四舍五入。
+    if (!waitFor(QStringLiteral("1235.33"))) return 54;
+    if (!waitFor(QStringLiteral("9.61"))) return 59;
+    QTest::qWait(500);
+    panel.grab().save(QStringLiteral("dual.png"));
+    tabs->setCurrentIndex(0);
+    review.track(830,825,10);
+    review.jump = [&panel,&jump](double dmi,int mode,int channel)
+    {
+        jump = dmi;
+        panel.seekMetric(dmi,mode,channel);
+    };
+    for (auto* b : review.findChildren<QToolButton*>()) if (b->text() == QStringLiteral("窗内峰值")) b->click();
+    if (jump < 825 || jump >= 835 || pDirection->currentIndex() != 0) return 55;
+    if (!waitFor(QStringLiteral("811.23"))) return 64;
+    QTest::qWait(250);
+    panel.grab().save(QStringLiteral("rut.png"));
+    // 选区采用测试轮廓，底层为原始采样数据；越过窗口边界时禁止整块估量。
+    QPolygon poly(QRect(950,407800,520,460),true);
+    if (!mesh.scan.measure({ poly },req.width3d).contains(QStringLiteral("凹量"))) return 56;
+    if (!mesh.scan.measure({ poly.translated(0,5000) },req.width3d).contains(QStringLiteral("不完整"))) return 57;
+    panel.selectOutline({ poly },false);
+    if (!waitFor(QStringLiteral("凹量"))) return 58;
+    panel.grab().save(QStringLiteral("defect.png"));
+    pRange->setCurrentIndex(2);
+    if (!pFollow->isChecked()) pFollow->click();
     pDock->toggleView(false);
     req.center = 4;
     pDock->toggleView(true);

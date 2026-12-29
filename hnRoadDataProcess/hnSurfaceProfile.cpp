@@ -3,8 +3,9 @@
 #include <QtMath>
 #include <QPainter>
 #include <QPainterPath>
+#include <algorithm>
 
-hnSurfaceProfile::hnSurfaceProfile(QWidget* parent) : QWidget(parent), m_row(0), m_column(0),
+hnSurfaceProfile::hnSurfaceProfile(QWidget* parent) : QWidget(parent), m_other(), m_row(0), m_column(0),
     m_long(false), m_flip(false), m_left(0), m_right(1), m_low(0), m_high(1)
 {
     // 保留轴刻度空间，窄停靠区也能显示。
@@ -35,9 +36,10 @@ void hnSurfaceProfile::showSection(const hnSurfaceScan& scan, int nRow, int nCol
     m_long = bLong;
     m_flip = !bLong && bFlipX;
     m_values.clear();
+    m_other.clear();
     if (!scan.blocks.isEmpty())
     {
-        const int nSize = bLong ? 4000 : 2560;
+        const int nSize = bLong ? scan.lines : 2560;
         m_values.reserve(nSize);
         m_low = m_left = 1e10;
         m_high = m_right = -1e10;
@@ -45,6 +47,17 @@ void hnSurfaceProfile::showSection(const hnSurfaceScan& scan, int nRow, int nCol
         {
             const auto sample = bLong ? scan.sample(i, nColumn) : scan.sample(nRow, i);
             m_values.append(sample);
+            // 以当前列的对称列作为比较测线，并非设备实际轮迹坐标。
+            if (bLong && reviewMode >= 1 && reviewMode <= 3)
+            {
+                auto other = scan.sample(i,2559-nColumn);
+                m_other.append(other);
+                if (other.valid)
+                {
+                    m_low = qMin(m_low,other.z);
+                    m_high = qMax(m_high,other.z);
+                }
+            }
             if (!sample.valid) continue;
             m_low = qMin(m_low, sample.z);
             m_high = qMax(m_high, sample.z);
@@ -109,6 +122,74 @@ void hnSurfaceProfile::paintEvent(QPaintEvent*)
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setPen(QPen(QColor(66, 218, 189), 1.2));
     painter.drawPath(path);
+    // 双纵断面使用相同坐标轴，避免独立缩放造成幅值错觉。
+    if (!m_other.isEmpty())
+    {
+        QPainterPath compare;
+        bool start = true;
+        for (int i = 0; i < m_other.size(); i++)
+        {
+            const auto& sample = m_other[i];
+            if (!sample.valid)
+            {
+                start = true;
+                continue;
+            }
+            QPointF pos(box.left()+box.width()*(axis(i)-m_left)/(m_right-m_left),
+                box.top()+box.height()*(m_high-sample.z)/(m_high-m_low));
+            if (start) compare.moveTo(pos);
+            else compare.lineTo(pos);
+            start = false;
+        }
+        painter.setPen(QPen(QColor("#fa9968"),1));
+        painter.drawPath(compare);
+        painter.drawText(QRect(65,1,width()-75,19),Qt::AlignRight,QStringLiteral("对称参考列 %1").arg(2559-m_column));
+    }
+    if (!m_long && reviewMode == 0)
+    {
+        // 各半幅内取两侧稳定点连弦，标出局部最大弦差，不能替代工程 RUT。
+        painter.setPen(QPen(QColor("#ffb567"),1.4,Qt::DashLine));
+        for (int side = 0; side < 2; side++)
+        {
+            int a = 1280*side+160;
+            int b = a+960;
+            auto median = [&](int index)
+            {
+                QVector<double> values;
+                for (int j = index-15; j <= index+15; j++)
+                {
+                    if (m_values[j].valid) values.append(m_values[j].z);
+                }
+                std::sort(values.begin(),values.end());
+                return values.size() >= 16 ? values[values.size()/2] : qQNaN();
+            };
+            double za = median(a), zb = median(b);
+            if (!m_values[a].valid || !m_values[b].valid || !qIsFinite(za+zb) || axis(a) == axis(b)) continue;
+            auto point = [&](int index,double z)
+            {
+                return QPointF(box.left()+box.width()*(axis(index)-m_left)/(m_right-m_left),
+                    box.top()+box.height()*(m_high-z)/(m_high-m_low));
+            };
+            painter.drawLine(point(a,za),point(b,zb));
+            double depth = 0, ref = 0;
+            int best = a;
+            for (int j = a+1; j < b; j++)
+            {
+                if (!m_values[j].valid) continue;
+                double z = za+(zb-za)*(axis(j)-axis(a))/(axis(b)-axis(a));
+                // 采用局部中位数，避免单个激光飞点成为峰值。
+                if ((j-a)%5 != 0) continue;
+                double local = median(j);
+                if (!qIsFinite(local) || z-local <= depth) continue;
+                depth = z-local;
+                best = j;
+                ref = z;
+            }
+            if (depth > 0) painter.drawLine(point(best,ref),point(best,ref-depth));
+            int x = int((point(a,za).x()+point(b,zb).x())/2);
+            painter.drawText(QRect(x-62,1,124,19),Qt::AlignCenter,QStringLiteral("弦差 %1 mm").arg(depth,0,'f',1));
+        }
+    }
     if (cursor.isNull()) return;
     painter.setPen(QColor(255, 189, 47));
     painter.drawLine(QPointF(cursor.x(), box.top()), QPointF(cursor.x(), box.bottom()));

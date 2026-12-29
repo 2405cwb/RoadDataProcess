@@ -21,6 +21,7 @@ public:
     // 窗口内原始扫描坐标，负数清除断面线。
     void setSection(int nRow, int nColumn, bool bLong);
     std::function<void(int, int)> picked;
+    int reviewMode = -1; // 仅在指标复核时显示辅助测线。
 
 protected:
     void paintEvent(QPaintEvent* event) override;

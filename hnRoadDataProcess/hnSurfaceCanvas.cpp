@@ -70,6 +70,38 @@ void hnSurfaceCanvas::paintEvent(QPaintEvent*)
     {
         painter.drawImage(rect(), m_frame);
         drawSection(painter);
+        // 沿原始列与绝对扫描行投影病害轮廓，跨缺测或窗口外的部分断开。
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(QColor(255,108,154),2));
+        for (const auto& polygon : m_mesh.outlines)
+        {
+            QPainterPath path;
+            bool begin = true;
+            for (int i = 1; i < polygon.size(); i++)
+            {
+                QLineF edge(polygon[i-1],polygon[i]);
+                int steps = qBound(2,int(edge.length()/5),6000);
+                for (int j = 0; j <= steps; j++)
+                {
+                    QPoint point = edge.pointAt(double(j)/steps).toPoint();
+                    int row = point.y() - m_mesh.scan.start;
+                    if (row < 0 || row >= m_mesh.scan.lines || point.x() < 0 || point.x() >= 2560)
+                    {
+                        begin = true;
+                        continue;
+                    }
+                    int index = row*m_mesh.rows/m_mesh.scan.lines*m_mesh.columns + point.x()*m_mesh.columns/2560;
+                    const auto& v = m_mesh.vertices.at(index);
+                    if (v.valid)
+                    {
+                        if (begin) path.moveTo(project(v));
+                        else path.lineTo(project(v));
+                    }
+                    begin = !v.valid;
+                }
+            }
+            painter.drawPath(path);
+        }
 
         // 以采集里程递增方向为前进方向，随相机转动和点云纵向镜像一起变化。
         QVector3D axis = m_matrix.mapVector(QVector3D(0, 1, 0));
@@ -185,7 +217,7 @@ void hnSurfaceCanvas::drawMesh()
     // 正交投影让跨里程浏览保持相同的画面比例与观察方向。
     const float fAspect = float(width()) / qMax(1, height());
     // 纵向视角按八米路段的投影高度留边，窄面板仍显示完整路宽。
-    const float fHalf = qMax(2.35f, 2.35f / fAspect) / m_zoom;
+    const float fHalf = qMax(qMax(1.1f, m_mesh.scan.lines * 0.00057f), 2.35f / fAspect) / m_zoom;
     QMatrix4x4 matrix;
     matrix.ortho(-fHalf * fAspect, fHalf * fAspect, -fHalf, fHalf, -100.f, 100.f);
     matrix.translate(float(m_pan.x()) * 2 * fHalf / height(), -float(m_pan.y()) * 2 * fHalf / height(), 0);
@@ -281,9 +313,31 @@ void hnSurfaceCanvas::drawSection(QPainter& painter)
 {
     // 游标按原始行列定位至最近显示网格，断面读数始终取原始数据。
     if (m_row < 0 || m_column < 0 || m_mesh.vertices.isEmpty()) return;
-    int r = m_row * m_mesh.rows / 4000;
+    int r = m_row * m_mesh.rows / m_mesh.scan.lines;
     int c = m_column * m_mesh.columns / 2560;
     const int nSelected = r * m_mesh.columns + c;
+    // 对比测线与断面图同列，参考带不修改原始传感器坐标。
+    if (reviewMode >= 0 && reviewMode <= 3)
+    {
+        painter.setPen(QPen(QColor("#fa9968"),1.5,Qt::DashLine));
+        for (int col : { c, m_mesh.columns-1-c })
+        {
+            if (m_long && col == c) continue;
+            bool start = true;
+            QPainterPath track;
+            for (int i = 0; i < m_mesh.rows; i++)
+            {
+                const auto& v = m_mesh.vertices.at(i*m_mesh.columns+col);
+                if (v.valid)
+                {
+                    if (start) track.moveTo(project(v));
+                    else track.lineTo(project(v));
+                }
+                start = !v.valid;
+            }
+            painter.drawPath(track);
+        }
+    }
     QPainterPath line;
     bool bStart = true;
     const int nCount = m_long ? m_mesh.rows : m_mesh.columns;
@@ -331,7 +385,7 @@ void hnSurfaceCanvas::mouseReleaseEvent(QMouseEvent* event)
     if (nBest < 0) return;
     const int r = nBest / m_mesh.columns;
     const int c = nBest % m_mesh.columns;
-    picked((2 * r + 1) * 4000 / (2 * m_mesh.rows), (2 * c + 1) * 2560 / (2 * m_mesh.columns));
+    picked((2 * r + 1) * m_mesh.scan.lines / (2 * m_mesh.rows), (2 * c + 1) * 2560 / (2 * m_mesh.columns));
 }
 
 void hnSurfaceCanvas::mouseMoveEvent(QMouseEvent* event)
