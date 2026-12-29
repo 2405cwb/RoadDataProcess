@@ -267,6 +267,7 @@
     <ClInclude Include="hnGeometryCalculation.h" />
     <ClInclude Include="hnGjConvertSourceService.h" />
     <ClInclude Include="hnGjExportModeDialog.h" />
+    <ClInclude Include="hnGjBatchDialog.h" />
     <ClInclude Include="hn2dDiseaseExchangeService.h" />
     <ClInclude Include="hnLedgerSamples.h" />
     <ClInclude Include="hnLedgerTable.h" />

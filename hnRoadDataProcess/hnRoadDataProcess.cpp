@@ -114,6 +114,8 @@
 #include "../hnQtCommon/BusyLoadingDialog.h"
 #include "hnGjConvertSourceService.h"
 #include "hnGjExportModeDialog.h"
+#include "hnGjBatchDialog.h"
+#include "hnReportProjectInfo.h"
 #include "hn2dDiseaseExchangeService.h"
 #include "hnDiseaseSeamRepair.h"
 #include "hnDiseaseAreaReview.h"
@@ -3854,52 +3856,29 @@ void hnRoadDataProcess::slot_exportGjDatas()
 		return;
 	}
 	const hnGjExportStandard exportStandard = modeDialog.selectedStandard();
-	const hnGjOutputSelection outputSelection = modeDialog.selectedOutputSelection();
-	auto reply = QMessageBox::question(this, QStringLiteral("生成国检转换中间数据"),
-		QStringLiteral("国检转换一次只能处理同一个县区的工程。\n\n"
-			"请确认当前导入的全部道路都属于同一个县级行政区，程序随后只需输入一次县级行政区划代码。\n\n"
-			"将对全部已导入工程按【%1】生成 ConverSource。\n"
-			"单工程生成成功后会直接替换该二维工程原有的 ConverSource，是否继续？")
-		.arg(hnGjConvertSourceService::standardDisplayName(exportStandard)),
-		QMessageBox::Yes | QMessageBox::No);
-
-	if (reply != QMessageBox::Yes)
-		return;
-	QSet<QString> existingCountyCodes;
-	for (hnPro::hnProject* project : allPorject)
+	// 仅采集本次导出参数，不保存到工程数据库。
+	hnGjBatchDialog batchDialog(this);
+	for (int nIndex = 0; nIndex < static_cast<int>(allPorject.size()); ++nIndex)
 	{
-		if (!project)
-		{
+		hnPro::hnProject* pProject = allPorject[nIndex];
+		hnCommon::hnProjectSetInfo info;
+		if (!pProject || !pProject->get2DProject() || !hnReportProjectInfo::readDatabaseInfo(pProject, info))
 			continue;
-		}
-		const QString existingCode = hnGjConvertSourceService::readCountyCode(project);
-		if (!existingCode.isEmpty()) existingCountyCodes.insert(existingCode);
+		batchDialog.addProject(nIndex, pProject->get2DProName(), hnGjConvertSourceService::readCountyCode(pProject),
+			QString::fromLocal8Bit(info.strNumber).trimmed());
 	}
-	if (existingCountyCodes.size() > 1)
-	{
-		QMessageBox::critical(this, QStringLiteral("工程县区不一致"),
-			QStringLiteral("当前批次工程中检测到多个县级行政区划代码：%1。\n\n"
-				"国检转换一次只能处理同一个县区，请重新导入同一县区的道路工程。")
-			.arg(QStringList(existingCountyCodes.toList()).join(QStringLiteral("、"))));
+	if (batchDialog.exec() != QDialog::Accepted)
 		return;
-	}
 
-	bool countyCodeAccepted = false;
-	const QString defaultCountyCode = existingCountyCodes.isEmpty() ? QString() : *existingCountyCodes.constBegin();
-	const QString batchCountyCode = QInputDialog::getText(this, QStringLiteral("输入县级行政区划代码"),
-		QStringLiteral("当前批次共 %1 条道路，必须全部属于同一个县区。\n"
-			"请输入本批次统一使用的 6 位县级行政区划代码：").arg(allPorject.size()),
-		QLineEdit::Normal, defaultCountyCode, &countyCodeAccepted).trimmed();
-	if (!countyCodeAccepted)
-	{
+	const QString batchCountyCode = batchDialog.countyCode();
+	hnGjOutputSelection outputSelection = modeDialog.selectedOutputSelection();
+	outputSelection.mapRouteCodes = batchDialog.routeCodes();
+	if (QMessageBox::question(this, QStringLiteral("生成国检转换中间数据"),
+		QStringLiteral("全部工程按【%1】使用区划代码 %2，忽略工程原区划代码。\n"
+			"生成成功后将替换对应工程的 ConverSource，是否继续？")
+			.arg(hnGjConvertSourceService::standardDisplayName(exportStandard), batchCountyCode),
+		QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
 		return;
-	}
-	if (!QRegExp(QStringLiteral("^\\d{6}$")).exactMatch(batchCountyCode))
-	{
-		QMessageBox::warning(this, QStringLiteral("行政区划代码无效"),
-			QStringLiteral("县级行政区划代码必须为 6 位数字，当前输入：%1").arg(batchCountyCode));
-		return;
-	}
 
 	// 国检格式按桩号分段并保留校桩；临时覆盖设置会在函数退出时自动恢复。
 	QScopedValueRollback<bool> restoreMileWithMark(m_xrSetting->outMileWithMark, true);

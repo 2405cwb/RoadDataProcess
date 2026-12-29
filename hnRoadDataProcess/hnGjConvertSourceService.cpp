@@ -405,8 +405,8 @@ namespace
 		bool& canceled)
 	{
 		QSet<QString> routeNames;
-		const QString normalizedBatchCountyCode = digitsOnly(batchCountyCode);
-		if (normalizedBatchCountyCode.size() != 6)
+		const QString normalizedBatchCountyCode = batchCountyCode.trimmed();
+		if (!hnGjNaming::validCounty(normalizedBatchCountyCode))
 		{
 			errors.append(QStringLiteral("本批次县级行政区划代码无效，必须为 6 位数字：%1")
 				.arg(batchCountyCode));
@@ -486,19 +486,15 @@ namespace
 					.arg(context.basePath));
 			}
 			const QString infoPath = project->getDbResultFilePath();
-			const QString routeCode = routeCodeFromDatabase(databaseInfo);
-			const QString projectCountyCode = countyCodeFromDatabase(databaseInfo);
+			// 国检命名只使用本次确认的数据，不回写工程设置。
+			const QString routeCode = requestedSelection.mapRouteCodes.value(
+				context.sourceIndex, routeCodeFromDatabase(databaseInfo)).trimmed();
 			const QString countyCode = normalizedBatchCountyCode;
-			if (routeCode.size() < 4)
+			const bool bValidRoute = hnGjNaming::validRoute(routeCode);
+			if (!bValidRoute)
 			{
-				projectErrors.append(QStringLiteral("工程【%1】：路线编号无效，至少需要 4 位。\n%2")
+				projectErrors.append(QStringLiteral("工程【%1】：路线编号为空或包含文件名禁用字符。\n%2")
 					.arg(context.projectName, infoPath));
-			}
-			if (!projectCountyCode.isEmpty() && projectCountyCode != countyCode)
-			{
-				projectErrors.append(QStringLiteral("工程【%1】：工程内县级行政区划代码为 %2，与本批次输入的 %3 不一致。"
-					"国检转换一次只能处理同一个县区，请重新选择工程。\n%4")
-					.arg(context.projectName).arg(projectCountyCode).arg(countyCode).arg(infoPath));
 			}
 			if (context.direction != 1 && context.direction != -1)
 			{
@@ -699,11 +695,9 @@ namespace
 				}
 			}
 
-		if (routeCode.size() >= 4 && countyCode.size() == 6
-				&& (context.direction == 1 || context.direction == -1))
+			if (bValidRoute && (context.direction == 1 || context.direction == -1))
 			{
-				context.routeName = routeCode.left(4) + countyCode
-					+ (context.direction == 1 ? QStringLiteral("A") : QStringLiteral("B"));
+				context.routeName = hnGjNaming::routeName(routeCode, countyCode, context.direction);
 				const QString duplicateKey = context.routeName.toUpper();
 				if (routeNames.contains(duplicateKey))
 				{

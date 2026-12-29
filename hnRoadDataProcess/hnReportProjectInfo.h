@@ -14,7 +14,7 @@ namespace hnReportProjectInfo
 		QString laneType = QStringLiteral("\u53CC\u5411\u56DB\u8F66\u9053");
 		QString taskYear = QStringLiteral("2024");
 		QString inspectionCount = QStringLiteral("1-\u4E00\u6B21");
-		QString regionCode = QStringLiteral("620122");
+		QString regionCode;
 	};
 
 	inline bool readDatabaseInfo(hnPro::hnProject* project, hnCommon::hnProjectSetInfo& info)

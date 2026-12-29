@@ -695,7 +695,7 @@ public:
          << QApplication::translate("hnOutputExcelDialog", "6-\345\205\255\346\254\241", Q_NULLPTR)
         );
         label_11->setText(QApplication::translate("hnOutputExcelDialog", "\350\241\214\346\224\277\345\214\272\345\210\222\344\273\243\347\240\201", Q_NULLPTR));
-        lineEdit_8->setText(QApplication::translate("hnOutputExcelDialog", "620122", Q_NULLPTR));
+
         tabWidget->setTabText(tabWidget->indexOf(tab_1), QApplication::translate("hnOutputExcelDialog", "\345\207\272\350\241\250\350\256\276\347\275\256", Q_NULLPTR));
         groupBox_4->setTitle(QApplication::translate("hnOutputExcelDialog", "\346\240\207\345\207\206\345\214\272\351\227\264\351\200\211\346\213\251", Q_NULLPTR));
         groupBox_7->setTitle(QApplication::translate("hnOutputExcelDialog", "\350\207\252\345\256\232\344\271\211\345\214\272\351\227\264\350\256\276\347\275\256", Q_NULLPTR));
