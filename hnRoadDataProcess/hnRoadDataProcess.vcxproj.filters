@@ -118,6 +118,9 @@
     </QtRcc>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="hnSurfaceCanvas.cpp" />
+    <ClCompile Include="hnSurfaceData.cpp" />
+    <ClCompile Include="hnSurfacePanel.cpp" />
     <ClCompile Include="main.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -298,6 +301,9 @@
     <QtMoc Include="hnwidget3dview.h">
       <Filter>Header Files</Filter>
     </QtMoc>
+    <ClInclude Include="hnSurfaceCanvas.h" />
+    <ClInclude Include="hnSurfaceData.h" />
+    <ClInclude Include="hnSurfacePanel.h" />
     <ClInclude Include="hnDiseaseSeamRepair.h">
       <Filter>Header Files</Filter>
     </ClInclude>

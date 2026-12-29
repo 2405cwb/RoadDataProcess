@@ -1,4 +1,5 @@
 ﻿#include "hnViewModeHint.h"
+#include "hnSurfacePanel.h"
 #include "../hnProject/hnPointCloudCamera.h"
 #include <QSaveFile>
 #include <QTemporaryDir>
@@ -714,6 +715,57 @@ void hnRoadDataProcess::createView()
 	m_DockManager->addDockWidget(hn::RightDockWidgetArea, m_3dPixScrollDocWidget);
 	m_pShowPaneMenu->addAction(m_3dPixScrollDocWidget->toggleViewAction());
 
+    // 分析面板独立于原有局部/全局点云；隐藏时不读取扫描文件。
+    auto* pSurfaceDock = new hn::CDockWidget(QStringLiteral("三维路面分析"), this);
+    pSurfaceDock->setFeatures(tFeatures);
+    hnSurfaceRequest snapshot;
+    auto source = [this, snapshot]() mutable -> hnSurfaceRequest
+    {
+        // 仅在界面线程访问当前工程，按工程缓存帧数和路径，不在滚动时遍历所有影像。
+        auto* pManager = hnDataManager::getDataManager();
+        auto* pProject = pManager && pManager->isOpenProject() ? pManager->getCurrentProject() : nullptr;
+        if (!pProject || !pProject->get3DProject())
+        {
+            snapshot = hnSurfaceRequest();
+            return snapshot;
+        }
+        auto* pScan = pProject->get3DProject();
+        auto* pRoad = pProject->get2DProject();
+        QString qstrRoot = QFileInfo(pScan->getXDCloudPath()).absolutePath();
+        if (snapshot.root != qstrRoot || (!pRoad && !snapshot.photos.isEmpty()))
+        {
+            snapshot = hnSurfaceRequest();
+            snapshot.root = qstrRoot;
+            snapshot.frames = pScan->getAllImage().size();
+        }
+        snapshot.width3d = pScan->getRoadWidth();
+        snapshot.flipX = pScan->getIsHMirrored();
+        snapshot.flipY = pScan->getIsVMirrored();
+        snapshot.diff = pProject->get2d3dMileDiff();
+        if (pRoad)
+        {
+            snapshot.width2d = pProject->getCurProSetInfo().dRoadWidth;
+            snapshot.frameLength = pRoad->_RoadImgDis;
+            snapshot.photos = pRoad->getRoadPicturePath();
+            QSettings direction(QDir(pProject->get2DProPath()).filePath(QStringLiteral("mirroredSetting.ini")), QSettings::IniFormat);
+            snapshot.forward = direction.value(QStringLiteral("CONFIG/RoadYIncreasesWithMileage"),
+                direction.value(QStringLiteral("CONFIG/VMirrored"), false)).toBool();
+        }
+        // 以正在浏览的点云影像中心为准；仅显示二维时扣除已保存的人工里程差。
+        if (pRoad && !m_3dPixScrollWidget->isVisible())
+        {
+            snapshot.center = m_2dPixScrollWidget->getPixWidget()->currentCenterEncoderMile() - snapshot.diff;
+        }
+        else
+        {
+            snapshot.center = m_3dPixScrollWidget->getPixWidget()->currentCenterEncoderMile();
+        }
+        return snapshot;
+    };
+    pSurfaceDock->setWidget(new hnSurfacePanel(source, pSurfaceDock));
+    m_DockManager->addDockWidget(hn::RightDockWidgetArea, pSurfaceDock);
+    pSurfaceDock->toggleView(false);
+    m_pShowPaneMenu->addAction(pSurfaceDock->toggleViewAction());
 
 	//景观影像视图;
 	if (!m_pStreetViewWidget)

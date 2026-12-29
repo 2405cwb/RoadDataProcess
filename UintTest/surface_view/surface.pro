@@ -1,0 +1,10 @@
+QT += widgets concurrent testlib
+CONFIG += release console c++11
+CONFIG -= debug app_bundle
+TARGET = hnSurfaceTests
+INCLUDEPATH += ../../hnRoadDataProcess
+SOURCES += hnSurfaceTests.cpp ../../hnRoadDataProcess/hnSurfacePanel.cpp ../../hnRoadDataProcess/hnSurfaceData.cpp ../../hnRoadDataProcess/hnSurfaceCanvas.cpp
+LIBS += -L$$PWD/../../3rd/snappy/lib/x64-release -lsnappy64
+LIBS += -L$$PWD/../../bin/Release-x64 -lqtadvanceddocking
+INCLUDEPATH += $$PWD/../../QtAdvancedDocking
+RESOURCES += $$PWD/../../hnRoadDataProcess/qss.qrc
