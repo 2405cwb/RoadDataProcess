@@ -3,40 +3,80 @@
 #include <QPainter>
 #include <QWheelEvent>
 
-hnSurfaceCanvas::hnSurfaceCanvas(QWidget* parent) : QOpenGLWidget(parent),
+hnSurfaceCanvas::hnSurfaceCanvas(QWidget* parent) : QWidget(parent),
     m_indices(QOpenGLBuffer::IndexBuffer), m_program(nullptr), m_zoom(1), m_pitch(53), m_yaw(-57),
     m_mode(0), m_gain(20), m_indexCount(0), m_dirty(true), m_flipX(false), m_flipY(false)
 {
-    // 与主程序的 OpenGL ES 上下文兼容，深度缓冲用于陡峭路面遮挡。
-    QSurfaceFormat fmt = format();
-    fmt.setDepthBufferSize(24);
-    setFormat(fmt);
+    // 停靠区只参与 QWidget 光栅绘制，不让 Qt 5.8 合成相邻面板的共享纹理。
+    setAttribute(Qt::WA_OpaquePaintEvent);
     setMinimumSize(240, 180);
 }
 
 hnSurfaceCanvas::~hnSurfaceCanvas()
 {
-    // 在 Qt 回收窗口上下文之前释放 GPU 对象。
-    if (context()) disconnect(context(), nullptr, this, nullptr);
-    releaseResources();
-}
-
-void hnSurfaceCanvas::releaseResources()
-{
-    // 浮动、重新停靠时上下文可能重建；保留 CPU 网格。
+    // 所有显存对象都归属独立上下文，在销毁离屏表面之前释放。
     if (!m_program) return;
-    makeCurrent();
+    bool bCurrent = m_context.makeCurrent(&m_surface);
+    m_target.reset();
     m_indices.destroy();
     m_vertices.destroy();
     delete m_program;
-    m_program = nullptr;
-    doneCurrent();
+    if (bCurrent) m_context.doneCurrent();
+}
+
+void hnSurfaceCanvas::invalidateFrame()
+{
+    // 参数改变时才重新渲染；遮挡恢复时只重绘已有图像。
+    m_frame = QImage();
+    update();
+}
+
+QImage hnSurfaceCanvas::renderFrame(const QSize& size)
+{
+    // 与主窗体和其他视图区隔离，浮动、切换标签时无需替换原生窗口。
+    if (!m_context.isValid())
+    {
+        if (!m_context.create()) return QImage();
+        m_surface.setFormat(m_context.format());
+        m_surface.create();
+    }
+    if (!m_surface.isValid() || !m_context.makeCurrent(&m_surface)) return QImage();
+    if (!m_program) initializeGL();
+    if (!m_target || m_target->size() != size)
+    {
+        m_target.reset(new QOpenGLFramebufferObject(size, QOpenGLFramebufferObject::Depth));
+    }
+    QImage image;
+    if (m_program->isLinked() && m_target->isValid() && m_target->bind())
+    {
+        glViewport(0, 0, size.width(), size.height());
+        drawMesh();
+        image = m_target->toImage();
+        m_target->release();
+    }
+    m_context.doneCurrent();
+    return image;
+}
+
+void hnSurfaceCanvas::paintEvent(QPaintEvent*)
+{
+    // 每次完整覆盖脏区，空工程、窗口切换和渲染失败时也不露出旧的底图。
+    const QSize pixels = size() * devicePixelRatioF();
+    if (!m_mesh.vertices.isEmpty() && m_frame.size() != pixels) m_frame = renderFrame(pixels);
+    QPainter painter(this);
+    painter.fillRect(rect(), QColor(14, 23, 36));
+    if (!m_frame.isNull()) painter.drawImage(rect(), m_frame);
+    else if (!m_mesh.vertices.isEmpty())
+    {
+        painter.setPen(Qt::white);
+        painter.drawText(rect(), Qt::AlignCenter, QStringLiteral("当前显卡不支持路面渲染"));
+    }
 }
 
 void hnSurfaceCanvas::initializeGL()
 {
+    // 首次加载有效路段后才分配 GPU 缓冲。
     initializeOpenGLFunctions();
-    connect(context(), &QOpenGLContext::aboutToBeDestroyed, this, &hnSurfaceCanvas::releaseResources, Qt::DirectConnection);
     m_vertices.create();
     m_indices.create();
     m_program = new QOpenGLShaderProgram();
@@ -75,19 +115,19 @@ void hnSurfaceCanvas::setMesh(const hnSurfaceMesh& mesh, bool bFlipX, bool bFlip
 {
     // 更新路段只更换网格，保留旋转、缩放和平移。
     m_mesh = mesh;
-    if (mesh.vertices.isEmpty() && m_program && m_vertices.isCreated())
+    if (mesh.vertices.isEmpty() && m_program && m_context.makeCurrent(&m_surface))
     {
         // 关闭面板后释放大网格显存，浮动重开时按需重建。
-        makeCurrent();
+        m_target.reset();
         m_vertices.bind();
         m_vertices.allocate(0);
         m_vertices.release();
-        doneCurrent();
+        m_context.doneCurrent();
     }
     m_flipX = bFlipX;
     m_flipY = bFlipY;
     m_dirty = true;
-    update();
+    invalidateFrame();
 }
 
 void hnSurfaceCanvas::upload()
@@ -115,18 +155,10 @@ void hnSurfaceCanvas::upload()
     m_dirty = false;
 }
 
-void hnSurfaceCanvas::paintGL()
+void hnSurfaceCanvas::drawMesh()
 {
     glClearColor(0.055f, 0.092f, 0.14f, 1.f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    if (m_mesh.vertices.isEmpty()) return;
-    if (!m_program || !m_program->isLinked())
-    {
-        QPainter painter(this);
-        painter.setPen(Qt::white);
-        painter.drawText(rect(), Qt::AlignCenter, QStringLiteral("当前显卡不支持路面渲染"));
-        return;
-    }
     if (m_dirty) upload();
     // 正交投影让跨里程浏览保持相同的画面比例与观察方向。
     const float fAspect = float(width()) / qMax(1, height());
@@ -170,14 +202,14 @@ void hnSurfaceCanvas::setMode(int nMode)
 {
     // 颜色与点云模式共用同一网格。
     m_mode = nMode;
-    update();
+    invalidateFrame();
 }
 
 void hnSurfaceCanvas::setGain(int nGain)
 {
     // 不修改原始高度值。
     m_gain = nGain;
-    update();
+    invalidateFrame();
 }
 
 void hnSurfaceCanvas::resetCamera()
@@ -187,14 +219,14 @@ void hnSurfaceCanvas::resetCamera()
     m_yaw = -57;
     m_zoom = 1;
     m_pan = QPointF();
-    update();
+    invalidateFrame();
 }
 
 void hnSurfaceCanvas::wheelEvent(QWheelEvent* event)
 {
     // 缩放仅作用于当前分析视图。
     m_zoom = qBound(0.4f, m_zoom * float(qPow(1.15, event->angleDelta().y() / 120.0)), 24.f);
-    update();
+    invalidateFrame();
     event->accept();
 }
 
@@ -215,7 +247,7 @@ void hnSurfaceCanvas::mouseMoveEvent(QMouseEvent* event)
         m_pitch = qBound(0.f, m_pitch + delta.y() * 0.5f, 88.f);
     }
     if (event->buttons() & Qt::MiddleButton) m_pan += delta;
-    update();
+    invalidateFrame();
 }
 
 void hnSurfaceCanvas::mouseDoubleClickEvent(QMouseEvent*)

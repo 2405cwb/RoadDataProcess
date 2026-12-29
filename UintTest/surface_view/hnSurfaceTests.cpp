@@ -2,6 +2,7 @@
 #include "hnSurfaceCanvas.h"
 #include <QtWidgets>
 #include <QtTest>
+#include "../../QtAdvancedDocking/DockAreaWidget.h"
 #include "../../QtAdvancedDocking/DockManager.h"
 #include "../../QtAdvancedDocking/DockWidget.h"
 
@@ -53,7 +54,18 @@ int main(int argc, char** argv)
     auto* pDock = new hn::CDockWidget(QStringLiteral("三维路面分析"), &window);
     auto& panel = *new hnSurfacePanel([&req]() { return req; }, pDock);
     pDock->setWidget(&panel);
-    pManager->addDockWidget(hn::RightDockWidgetArea, pDock);
+    // 用醒目的独立色块模拟相邻影像及覆盖分析窗口的标签页，检验重绘隔离。
+    auto* pImage = new hn::CDockWidget(QStringLiteral("点云影像视图"), &window);
+    auto* pMarker = new QLabel(QStringLiteral("邻窗"), pImage);
+    pMarker->setStyleSheet(QStringLiteral("background:#ff00ff"));
+    pImage->setWidget(pMarker);
+    pManager->addDockWidget(hn::LeftDockWidgetArea, pImage);
+    auto* pArea = pManager->addDockWidget(hn::RightDockWidgetArea, pDock);
+    auto* pOther = new hn::CDockWidget(QStringLiteral("景观影像视图"), &window);
+    auto* pCover = new QLabel(QStringLiteral("覆盖"), pOther);
+    pCover->setStyleSheet(QStringLiteral("background:#ff00ff"));
+    pOther->setWidget(pCover);
+    pManager->addDockWidgetTabToArea(pOther, pArea);
     pDock->toggleView(false);
     window.resize(820, 610);
     window.show();
@@ -75,17 +87,37 @@ int main(int argc, char** argv)
     if (!waitFor(QStringLiteral("812.00"))) return 5;
     QTest::qWait(240);
     panel.grab().save(QStringLiteral("surface.png"));
-    auto pCanvas = panel.findChild<QOpenGLWidget*>();
-    if (!pCanvas || !pCanvas->isValid()) return 6;
+    if (panel.findChild<QOpenGLWidget*>()) return 15;
+    QWidget* pCanvas = panel.layout()->itemAt(1)->widget();
+    if (!pCanvas || !pCanvas->testAttribute(Qt::WA_OpaquePaintEvent)) return 6;
+    pArea->setCurrentDockWidget(pOther);
+    window.resize(1040, 640);
+    QTest::qWait(120);
+    if (panel.isVisible()) return 16;
+    pArea->setCurrentDockWidget(pDock);
+    if (!waitFor(QStringLiteral("812.00"))) return 17;
+    QTest::qWait(200);
+    window.grab().save(QStringLiteral("docks.png"));
     // 旋转后截图应改变，复位恢复原视角。
-    QImage before = pCanvas->grabFramebuffer();
+    QImage before = pCanvas->grab().toImage();
+    int nRoad = 0;
+    for (int y = 0; y < before.height(); y++)
+    {
+        for (int x = 0; x < before.width(); x++)
+        {
+            QRgb color = before.pixel(x, y);
+            if (qAlpha(color) != 255 || color == qRgb(255, 0, 255)) return 18;
+            if (qGreen(color) > 130) nRoad++;
+        }
+    }
+    if (nRoad < 1000) return 19;
     QTest::mousePress(pCanvas, Qt::LeftButton, Qt::NoModifier, QPoint(100, 100));
     QMouseEvent drag(QEvent::MouseMove, QPointF(200, 120), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
     QApplication::sendEvent(pCanvas, &drag);
     QTest::mouseRelease(pCanvas, Qt::LeftButton, Qt::NoModifier, QPoint(200, 120));
-    if (pCanvas->grabFramebuffer() == before) return 12;
+    if (pCanvas->grab().toImage() == before) return 12;
     panel.findChild<QPushButton*>()->click();
-    if (pCanvas->grabFramebuffer() != before) return 13;
+    if (pCanvas->grab().toImage() != before) return 13;
     auto pMode = panel.findChild<QComboBox*>();
     auto pFollow = panel.findChild<QCheckBox*>();
     pFollow->click();

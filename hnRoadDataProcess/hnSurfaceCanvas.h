@@ -1,11 +1,14 @@
 ﻿#pragma once
 #include "hnSurfaceData.h"
-#include <QOpenGLWidget>
+#include <QWidget>
+#include <QOffscreenSurface>
+#include <QOpenGLContext>
+#include <QOpenGLFramebufferObject>
 #include <QOpenGLFunctions>
 #include <QOpenGLShaderProgram>
 #include <QOpenGLBuffer>
 
-class hnSurfaceCanvas : public QOpenGLWidget, protected QOpenGLFunctions
+class hnSurfaceCanvas : public QWidget, protected QOpenGLFunctions
 {
 public:
     explicit hnSurfaceCanvas(QWidget* parent);
@@ -16,16 +19,23 @@ public:
     void resetCamera();
 
 protected:
-    void initializeGL() override;
-    void paintGL() override;
+    void paintEvent(QPaintEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseDoubleClickEvent(QMouseEvent* event) override;
 
 private:
-    void releaseResources();
+    // 独立离屏上下文，按物理像素输出；失败时返回空图，不能复用旧路段。
+    QImage renderFrame(const QSize& size);
+    void initializeGL();
+    void drawMesh();
+    void invalidateFrame();
     void upload();
+    QOpenGLContext m_context;
+    QOffscreenSurface m_surface;
+    QScopedPointer<QOpenGLFramebufferObject> m_target;
+    QImage m_frame;
     hnSurfaceMesh m_mesh;
     QOpenGLBuffer m_vertices;
     QOpenGLBuffer m_indices;
